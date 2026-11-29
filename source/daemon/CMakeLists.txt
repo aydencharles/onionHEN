@@ -28,7 +28,7 @@ set(CMAKE_CXX_FLAGS "${CMAKE_C_FLAGS} -gfull -gdwarf-2 -pedantic -pedantic-error
 set(CMAKE_C_FLAGS_RELEASE "-Os -DNDEBUG")
 set(CMAKE_CXX_FLAGS_RELEASE "-Os -DNDEBUG")
 
-target_sources(${PROJECT_NAME} PRIVATE ${SrcFiles} "${ONIONHEN_COMMON_DIR}/elfldr_remote.c")
+target_sources(${PROJECT_NAME} PRIVATE ${SrcFiles} "${ONIONHEN_COMMON_DIR}/elfldr_remote.c" "${PROJECT_ROOT}/libonion_detour/source/x64_relocator.cpp")
 # .incbin in embedded_payloads.c is invisible to the compiler dependency scanner.
 # Without OBJECT_DEPENDS, embedded payload rebuilds do not re-embed into daemon.elf.
 if(DEFINED ONIONHEN_OUT_BIN)
@@ -56,6 +56,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 	"${PROJECT_ROOT}/libonion_ipc/include"
 	"${PROJECT_ROOT}/libonion_proc/include"
 	"${PROJECT_ROOT}/libonion_fps/include"
+	"${PROJECT_ROOT}/libonion_detour/include"
 	"${PROJECT_ROOT}/libonion_lifecycle/include"
 	"${PROJECT_ROOT}/libonion_sprx/include"
 	"${PROJECT_ROOT}/libonion_platform/include"

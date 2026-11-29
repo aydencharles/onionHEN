@@ -2,6 +2,7 @@
 
 #include "app_lifecycle_runtime.hpp"
 #include "daemon_ops.hpp"
+#include "force_120hz.hpp"
 #include "sprx_plugin_manager_runtime.hpp"
 
 #include <onion/app_lifecycle.hpp>
@@ -40,6 +41,25 @@ public:
                title_id);
     }
     return completed;
+  }
+};
+
+class Force120HzLifecycleSubscriber final
+    : public onion::lifecycle::ISubscriber {
+public:
+  int priority() const noexcept override { return 20; }
+
+  bool on_event(const onion::lifecycle::Event &event) noexcept override {
+    switch (event.type) {
+    case onion::lifecycle::EventType::BigAppStarted:
+      onion::daemon::force_120hz::on_big_app_started(event.app.pid,
+                                                       event.app.title_id);
+      break;
+    case onion::lifecycle::EventType::BigAppExited:
+      onion::daemon::force_120hz::on_big_app_exited(event.app.pid);
+      break;
+    }
+    return true;
   }
 };
 
@@ -91,12 +111,14 @@ public:
 
 struct Runtime {
   AppJailbreakLifecycleSubscriber app_jailbreak;
+  Force120HzLifecycleSubscriber force_120hz;
   XmlPatchLifecycleSubscriber xml_patch;
   SprxLifecycleSubscriber sprx;
   onion::lifecycle::Dispatcher dispatcher;
 
   Runtime() : dispatcher(32) {
     (void)dispatcher.subscribe(app_jailbreak);
+    (void)dispatcher.subscribe(force_120hz);
     (void)dispatcher.subscribe(xml_patch);
     (void)dispatcher.subscribe(sprx);
   }

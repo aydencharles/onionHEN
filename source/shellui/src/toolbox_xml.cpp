@@ -886,7 +886,11 @@ void append_toolbox_game_group(ps5ui::Group& g) {
               toolbox_i18n::tr("cheats.repo.download.desc"), std::nullopt,
               kIconDownload, ps5ui::Style::None,
               toolbox_i18n::tr("cheats.repo.download.confirm"),
-              toolbox_i18n::tr("cheats.repo.download.confirm_phrase"));
+              toolbox_i18n::tr("cheats.repo.download.confirm_phrase"))
+      .toggle("id_force_120hz", toolbox_i18n::tr("display.force_120hz"),
+              toolbox_on("id_force_120hz"),
+              toolbox_i18n::tr("display.force_120hz.sub"), std::nullopt,
+              kIconGame);
 }
 
 void append_toolbox_network_group(ps5ui::Group& g) {
@@ -1250,6 +1254,9 @@ void append_toolbox_about_group(ps5ui::Group& g) {
                        ps5ui::Style::Center)
                 .label("id_project_9",
                        "miniz / Keystone (cheats engine)",
+                       ps5ui::Style::Center)
+                .label("id_project_10",
+                       toolbox_i18n::tr("about.project.ps_patch_system"),
                        ps5ui::Style::Center);
           },
           toolbox_i18n::tr("about.projects.sub"), kIconProject);

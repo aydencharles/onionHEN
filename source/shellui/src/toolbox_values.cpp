@@ -93,6 +93,8 @@ const ExactValueEntry kExactValues[] = {
      }},
     {"id_custom_game_opts",
      +[]() -> std::string { return bool_str(g_settings.onionhen_game_opts); }},
+    {"id_force_120hz",
+     +[]() -> std::string { return bool_str(g_settings.force_120hz); }},
     {"id_overlay_change_pos",
      +[]() -> std::string { return int_str(g_settings.overlay_pos); }},
     {"id_overlay_align",

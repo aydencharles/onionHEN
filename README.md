@@ -71,7 +71,9 @@ OnionHEN is a practical homebrew stack for jailbroken PS5 consoles.
 - **User payload manager** — start and stop user-provided `.elf` payloads, with optional auto-start
 - **Custom PKG Installer** — scan up to eight configured `/data` or `/mnt` folders for PS4 PKG files and submit them to the system installer
 - **Game overlay** — an in-game bar for FPS, CPU, GPU, RAM, temperatures, and network info
-- **Cheat engine** — local JSON, SHN, MC4, ShnExt, and Illusion PS-Game-Patch XML files that can be toggled at runtime
+- **Cheat engine** — local JSON, SHN, MC4, and ShnExt files in `/data/OnionHEN/cheats/` that can be toggled while a game is running
+- **Game Patches (XML)** — standalone menu and lifecycle for `PS-Game-Patch` XML files in `/data/OnionHEN/patches/xml/`, with persistent per-game toggle state and automatic application on game launch
+- **Forced 120Hz output** — optional global switch (off by default) that unlocks `kHFR`/`kVRR` app attributes in `SceShellCore` and forces `120Hz` VideoOut on game launch (credit: [illusionyy / ps-patch-system](https://github.com/illusionyy/ps-patch-system))
 - **DPI v2** — available as the optional external `onionHEN-dpiv2-plugin`
 - **Console tools** — account activation, external HDD, Title IDs, fan control, shortcuts, and game options
 - **App jailbreak** — allowlisted homebrew can ask the daemon for extra privileges through a sandbox FIFO
@@ -175,39 +177,33 @@ optional process and 8-hex source ID:
 /data/OnionHEN/cheats/<TITLE_ID>_<VERSION>[_<PROCESS>][_<SOURCE_ID>].shn
 /data/OnionHEN/cheats/<TITLE_ID>_<VERSION>[_<PROCESS>][_<SOURCE_ID>].mc4
 /data/OnionHEN/cheats/<TITLE_ID>_<VERSION>[_<PROCESS>][_<SOURCE_ID>].ShnExt
-/data/OnionHEN/cheats/<TITLE_ID>_<VERSION>.xml
-/data/OnionHEN/cheats/<TITLE_ID>.xml
 ```
 
 `PROCESS` is optional. `SOURCE_ID` is a stable physical-source discriminator.
 OnionHEN loads every compatible source for the title/version/process, so
-independent JSON, SHN, MC4, ShnExt, and Illusion XML files can coexist. A source
-with an explicit process is only used for that process; a source without one is
-generic.
+independent JSON, SHN, MC4, and ShnExt files can coexist. A source with an
+explicit process is only used for that process; a source without one is generic.
 
-Illusion PS-Game-Patch XML files use the active title ID and version to select
-matching `TitleID` and `AppVer` metadata; comma-separated versions and
-`AppVer="mask"` are accepted. Put upstream files in
-`/data/OnionHEN/cheats/` with their `<TITLE_ID>.xml` names, or use the local
-`<TITLE_ID>_<VERSION>.xml` form. XML catalogs are not downloaded by
-`DOWNLOAD_CHEATS`. Direct addresses are resolved relative to the
-metadata's `ImageBase` (default `0x00400000`) and then to its `AppElf` module.
-The direct types `byte`, `bytes16`, `bytes32`, `bytes64`, `bytes`, `float32`,
-`float64`, `utf8`, and `utf16` are supported; `bytes` values may contain up to
-255 bytes. Pattern types `mask` and `mask_jump32` use two-digit hex byte pairs.
-Use `?` or `??` for wildcards; whitespace between pairs is optional. Both types
-accept a signed `Offset` from the match start. `mask` must resolve uniquely in
-readable module ranges. For `mask_jump32`, both the source pattern and exact
-`Target` code-cave signature must resolve uniquely in executable ranges, and
-both write ranges must remain executable. Its optional `Size` (minimum 5,
-default 5) controls the branch and NOP padding. If a pattern or target is
-missing or ambiguous, the entry is not applied. Disabling one-way patches
-restores the bytes captured when they were enabled; if live bytes changed,
-OnionHEN refuses to overwrite them.
-Integer line values accept decimal numbers or hexadecimal values prefixed with
-`0x`, `#`, or `$`; values outside the selected type's width are rejected.
-String values support the format's `\n`, `\t`, `\r`, `\0`, `\\`, and
-`\xHH` escapes.
+Cheats load from disk. If a file changes, OnionHEN reloads it without restarting the whole stack.
+
+`DOWNLOAD_CHEATS` downloads a cheat catalog ZIP over HTTPS (GitHub or cnb.cool), extracts the `cheats/` tree, and copies `json/`, `shn/`, and `mc4/` files into this directory with their original names. `[cheats] mirror=auto` uses cnb.cool when the UI/system language is Simplified Chinese, otherwise GitHub.
+
+### Game Patches (XML)
+
+Game patches are intentionally separated from Cheats because their lifecycles differ: cheats only live while a game is running, whereas XML patches are pre-configured per title and applied automatically as soon as the game starts.
+
+Place Illusion `PS-Game-Patch` XML files in:
+
+```text
+/data/OnionHEN/patches/xml/<TITLE_ID>.xml
+/data/OnionHEN/patches/xml/<TITLE_ID>_<VERSION>.xml
+```
+
+You can also import `.xml` files into `/user/data/OnionHEN/patches/xml/` through the built-in File Browser. Persistent per-game toggle state is stored in `/data/OnionHEN/patches/state/<TITLE_ID>.json`. Online XML catalog sync is not included.
+
+Open **Toolbox → Game → Game Patches (XML)** or press `Options` on a game tile on the PS5 home screen (**★ OnionHEN Game Patches**) to browse installed XML patches, pre-toggle patches before launching a title, or toggle patches live while a game is running.
+
+XML patches match active `TitleID` and `AppVer` metadata (comma-separated versions and `AppVer="mask"` are supported). Direct addresses are resolved relative to `ImageBase` (default `0x00400000`) and `AppElf`. Supported types are `byte`, `bytes16`, `bytes32`, `bytes64`, `bytes` (up to 1024 bytes), `float32`, `float64`, `utf8`, and `utf16`, plus pattern types `mask` and `mask_jump32` (two-digit hex pairs with `?`/`??` wildcards, signed `Offset`, and `Size` >= 5 for `mask_jump32`). Both the source pattern and exact `Target` code-cave signature in `mask_jump32` must resolve uniquely in executable ranges. Integer literals accept decimal, `0x`/`#`/`$`-prefixed hex, and unprefixed hex literals used in `PS-Game-Patch` XMLs; strings support `\n`, `\t`, `\r`, `\0`, `\\`, and `\xHH` escapes. Disabling a patch restores the original bytes captured before enabling (refusing to overwrite if live memory was modified elsewhere).
 
 For example, a `CUSA00001_01.00.xml` file can contain:
 
@@ -221,10 +217,6 @@ For example, a `CUSA00001_01.00.xml` file can contain:
   </Metadata>
 </Patch>
 ```
-
-Cheats load from disk. If a file changes, OnionHEN reloads it without restarting the whole stack.
-
-`DOWNLOAD_CHEATS` downloads a cheat catalog ZIP over HTTPS (GitHub or cnb.cool), extracts the `cheats/` tree, and copies `json/`, `shn/`, and `mc4/` files into this directory with their original names. `[cheats] mirror=auto` uses cnb.cool when the UI/system language is Simplified Chinese, otherwise GitHub.
 
 <br>
 
@@ -329,6 +321,7 @@ Firmware-specific package support still needs console validation.
 | `startup.open_after_load` | `none` | `none`, `home_menu` |
 | `home_screen.show_title_ids` | `false` | `true`, `false` |
 | `game_menu.show_onionhen_options` | `true` | `true`, `false` |
+| `display.force_120hz` | `false` | `true`, `false` |
 | `rest_mode.resume_reinject_delay_seconds` | `10` | `0` through `255` seconds |
 | `cheats.mirror` | `auto` | `auto`, `github`, `cnb` |
 | `app_jailbreak.debug_notifications` | `false` | `true`, `false` |
@@ -460,6 +453,8 @@ OnionHEN exists because of the PS5 homebrew and reverse-engineering community.
 - [ps5-payload-manager](https://github.com/itsplk/ps5-payload-manager) — itsplk; listen-socket rebind after Rest Mode (Unix IPC and TCP accept-fail self-heal) follows this project
 - [HEN-Cheats-Collection](https://github.com/TeeKay87/HEN-Cheats-Collection) — TeeKay87; the community cheat collection downloaded by the built-in cheat sync
 - [PHU Games Tools](https://github.com/ArkSama) — ArkSama; the in-game FPS counter follows PHU Games Tools skip-hook sampling (`/dev/dce` scanout and DMAP reads of `libSceAgcDriver`)
+- [PS-Game-Patch](https://github.com/illusionyy/PS-Game-Patch) — **illusionyy** and contributors; XML game patch format and community patch conventions
+- [ps-patch-system](https://github.com/illusionyy/ps-patch-system) — **illusionyy**; Forced 120Hz output (`SceShellCore` `kHFR`/`kVRR` attribute unlock, `libSceVideoOut` `120Hz` configuration, and `libSceVideodec2` Nathan Drake Collection cutscene flip-rate fix) is not original work by OnionHEN and is directly based on illusionyy's design and signatures
 
 ### Used or embedded
 

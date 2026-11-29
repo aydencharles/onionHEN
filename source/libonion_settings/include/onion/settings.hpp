@@ -294,9 +294,10 @@ struct Settings {
   bool debug_app_jb_msg = false;
   AppJailbreakAllowlist app_jailbreak_allowlist{};
 
-  // [home_screen], [game_menu]
+  // [home_screen], [game_menu], [display]
   bool display_tids = false;
   bool onionhen_game_opts = true;
+  bool force_120hz = false;
 
   // [cooling]
   bool enable_fan_speed = false;

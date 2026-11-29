@@ -4,6 +4,7 @@
  */
 
 #include "daemon_ops.hpp"
+#include "force_120hz.hpp"
 #include "globalconf.hpp"
 #include <onion/platform.h>
 #include <onion/notify_i18n.h>
@@ -71,6 +72,7 @@ bool LoadSettings(bool force) {
 
   g_settings.store(s);
   app_jailbreak_set_enabled(s.app_jailbreak_enabled);
+  onion::daemon::force_120hz::sync_settings(s.force_120hz);
 
   /* Immediate apply on config change. fan_maintenance_thread keeps rewriting
      the threshold so firmware cannot silently restore its own curve. */

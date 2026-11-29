@@ -823,6 +823,8 @@ bool apply_parser(const IniDoc *parser, Settings *out) {
   out->onionhen_game_opts =
       parse_bool(ini_get(parser, "game_menu.show_onionhen_options"),
                  out->onionhen_game_opts);
+  out->force_120hz =
+      parse_bool(ini_get(parser, "display.force_120hz"), out->force_120hz);
   out->rest_mode_delay_seconds = static_cast<uint64_t>(parse_int_range(
       ini_get(parser, "rest_mode.resume_reinject_delay_seconds"),
       static_cast<int>(out->rest_mode_delay_seconds), kRestModeDelayMinSeconds,
@@ -980,6 +982,12 @@ std::string settings_serialize(const Settings &in) {
   b += "# show_onionhen_options adds OnionHEN entries to the game options menu.\n";
   b += "# Available values: true, false\n";
   b += "show_onionhen_options=" + bool_text(in.onionhen_game_opts) + "\n";
+  b += "\n";
+  b += "[display]\n";
+  b += "# force_120hz unlocks 120Hz/VRR app attributes and forces 120Hz VideoOut.\n";
+  b += "# Based on ps-patch-system by illusionyy.\n";
+  b += "# Available values: true, false\n";
+  b += "force_120hz=" + bool_text(in.force_120hz) + "\n";
   b += "\n";
   b += "[rest_mode]\n";
   b += "# resume_reinject_delay_seconds waits after trophy SPRX are ready,\n";

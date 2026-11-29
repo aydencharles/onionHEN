@@ -1,10 +1,10 @@
-/* Host tests for ShellUI startup input guard, main-thread handoff, and staggered RNPS reload. */
+/* Host tests for ShellUI startup input guard, main-thread handoff, and HomeUI RNPS reload. */
 #include "test_harness.h"
 #include "startup_guard.hpp"
 
 using namespace onion::shellui;
 
-static int test_staggered_reload_with_bundle_events() {
+static int test_home_reload_with_bundle_event() {
   StartupTimingConfig cfg{};
   cfg.pre_reload_settle_frames = 2;
   cfg.post_bundle_settle_frames = 3;
@@ -27,7 +27,7 @@ static int test_staggered_reload_with_bundle_events() {
   TEST_ASSERT_TRUE(!coord.try_claim_main_thread_init());
   TEST_ASSERT_TRUE(coord.should_suppress_input(1010));
 
-  coord.mark_main_thread_init_done(/*need_home=*/true, /*need_cc=*/true, 1020);
+  coord.mark_main_thread_init_done(/*need_home=*/true, 1020);
   TEST_ASSERT_EQ_INT(static_cast<int>(coord.phase()),
                      static_cast<int>(StartupPhase::SettlingBeforeHomeReload));
   TEST_ASSERT_TRUE(coord.should_suppress_input(1020));
@@ -49,32 +49,20 @@ static int test_staggered_reload_with_bundle_events() {
   TEST_ASSERT_EQ_INT(static_cast<int>(coord.phase()),
                      static_cast<int>(StartupPhase::ReloadingHome));
 
-  /* ioctl_hook observes HomeUI bundle decrypt; 3 settle frames then CC reload. */
+  /* ioctl_hook observes HomeUI bundle decrypt; 3 settle frames then Completed. */
   coord.on_rnps_bundle_decrypted();
   TEST_ASSERT_EQ_INT(static_cast<int>(coord.tick_ui_frame(1116)),
                      static_cast<int>(StartupTickAction::None));
   TEST_ASSERT_EQ_INT(static_cast<int>(coord.tick_ui_frame(1132)),
                      static_cast<int>(StartupTickAction::None));
   TEST_ASSERT_EQ_INT(static_cast<int>(coord.tick_ui_frame(1148)),
-                     static_cast<int>(StartupTickAction::ReloadControlCenter));
-  TEST_ASSERT_EQ_INT(static_cast<int>(coord.phase()),
-                     static_cast<int>(StartupPhase::ReloadingControlCenter));
-  TEST_ASSERT_TRUE(coord.should_suppress_input(1148));
-
-  /* ioctl_hook observes Control Center bundle decrypt; 3 settle frames then Completed. */
-  coord.on_rnps_bundle_decrypted();
-  TEST_ASSERT_EQ_INT(static_cast<int>(coord.tick_ui_frame(1164)),
-                     static_cast<int>(StartupTickAction::None));
-  TEST_ASSERT_EQ_INT(static_cast<int>(coord.tick_ui_frame(1180)),
-                     static_cast<int>(StartupTickAction::None));
-  TEST_ASSERT_EQ_INT(static_cast<int>(coord.tick_ui_frame(1196)),
                      static_cast<int>(StartupTickAction::None));
   TEST_ASSERT_TRUE(coord.is_completed());
-  TEST_ASSERT_TRUE(!coord.should_suppress_input(1196));
+  TEST_ASSERT_TRUE(!coord.should_suppress_input(1148));
   return 0;
 }
 
-static int test_reload_timeout_without_ioctl_and_cc_skip() {
+static int test_reload_timeout_and_skip_without_home_reload() {
   StartupTimingConfig cfg{};
   cfg.pre_reload_settle_frames = 0;
   cfg.post_bundle_settle_frames = 5;
@@ -84,7 +72,7 @@ static int test_reload_timeout_without_ioctl_and_cc_skip() {
   StartupCoordinator coord(cfg);
   coord.begin(100);
   TEST_ASSERT_TRUE(coord.try_claim_main_thread_init());
-  coord.mark_main_thread_init_done(/*need_home=*/true, /*need_cc=*/false, 110);
+  coord.mark_main_thread_init_done(/*need_home=*/true, 110);
 
   TEST_ASSERT_EQ_INT(static_cast<int>(coord.tick_ui_frame(120)),
                      static_cast<int>(StartupTickAction::ReloadHome));
@@ -92,11 +80,18 @@ static int test_reload_timeout_without_ioctl_and_cc_skip() {
                      static_cast<int>(StartupTickAction::None));
   TEST_ASSERT_TRUE(!coord.is_completed());
 
-  /* At +500 ms timeout with no ioctl and no CC reload, completes directly. */
+  /* At +500 ms timeout with no ioctl, completes directly. */
   TEST_ASSERT_EQ_INT(static_cast<int>(coord.tick_ui_frame(620)),
                      static_cast<int>(StartupTickAction::None));
   TEST_ASSERT_TRUE(coord.is_completed());
   TEST_ASSERT_TRUE(!coord.should_suppress_input(620));
+
+  /* When no Home reload is needed, completes immediately after init. */
+  coord.begin(700);
+  TEST_ASSERT_TRUE(coord.try_claim_main_thread_init());
+  coord.mark_main_thread_init_done(/*need_home=*/false, 710);
+  TEST_ASSERT_TRUE(coord.is_completed());
+  TEST_ASSERT_TRUE(!coord.should_suppress_input(710));
   return 0;
 }
 
@@ -141,7 +136,7 @@ static int test_hard_input_cap_and_force_complete_timeout() {
   TEST_ASSERT_TRUE(!coord.force_complete_timeout());
   TEST_ASSERT_TRUE(coord.try_claim_main_thread_init());
   TEST_ASSERT_TRUE(!coord.force_complete_timeout());
-  coord.mark_main_thread_init_done(/*need_home=*/true, /*need_cc=*/true, 1100);
+  coord.mark_main_thread_init_done(/*need_home=*/true, 1100);
   TEST_ASSERT_TRUE(coord.force_complete_timeout());
   TEST_ASSERT_TRUE(coord.is_completed());
   TEST_ASSERT_TRUE(!coord.force_complete_timeout());
@@ -153,10 +148,10 @@ static int test_hard_input_cap_and_force_complete_timeout() {
 
 extern "C" int test_startup_guard_suite(void) {
   int failures = 0;
-  failures += onion_test_run("startup_guard.staggered_reload",
-                             test_staggered_reload_with_bundle_events);
-  failures += onion_test_run("startup_guard.timeout_and_cc_skip",
-                             test_reload_timeout_without_ioctl_and_cc_skip);
+  failures += onion_test_run("startup_guard.home_reload",
+                             test_home_reload_with_bundle_event);
+  failures += onion_test_run("startup_guard.timeout_and_skip",
+                             test_reload_timeout_and_skip_without_home_reload);
   failures += onion_test_run("startup_guard.fallback_and_failure",
                              test_worker_fallback_and_failure_release_input);
   failures += onion_test_run("startup_guard.hard_cap_and_force_complete",

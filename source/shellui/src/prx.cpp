@@ -18,13 +18,11 @@ along with this program; see the file COPYING. If not, see
 #include "debug_settings_route_runtime.hpp"
 #include "dynamic_ui_runtime.hpp"
 #include "hooked_funcs.hpp"
-#include "control_center_sdk.hpp"
 #include "defs.h"
 #include "external_symbols.hpp"
 #include "homeui_top_nav_patch.hpp"
 #include "ipc.hpp"
 #include "onion_icon_source_hook.hpp"
-#include "onion_web_server.hpp"
 #include "plugin_ui_bridge_client.hpp"
 #include "proc.h"
 #include "ps5/kernel.h"
@@ -36,6 +34,7 @@ along with this program; see the file COPYING. If not, see
 #include <onion/proc_query.h>
 #include <onion/ready.h>
 
+#include <atomic>
 #include <cstring>
 #include <cstdint>
 #include <string>
@@ -786,11 +785,9 @@ bool run_deferred_shellui_init(const char* thread_tag) {
   toolbox_i18n::apply_system_or_ui_lang(g_settings.ui_lang);
 
   shellui_hooks_publish_ready();
-  onion::control_center::initialize_builtin_control();
   /*
    * Home already cached pre-inject state. Display-TID spoof and the top-nav
-   * RNPS patch both need NPXS40002 ReloadApp on the UI thread (OnRender),
-   * staggered ahead of NPXS40003 Control Center reload.
+   * RNPS patch both need NPXS40002 ReloadApp on the UI thread (OnRender).
    */
   shellui_request_home_reload();
   return true;
@@ -811,10 +808,9 @@ void run_keep_alive() {
 
 void shellui_startup_on_render_tick(void) {
   using namespace onion::shellui;
-  thread_local bool in_startup_tick = false;
-  if (in_startup_tick)
+  static std::atomic<bool> in_startup_tick{false};
+  if (in_startup_tick.exchange(true, std::memory_order_acq_rel))
     return;
-  in_startup_tick = true;
 
   auto& coordinator = global_startup_coordinator();
   const uint64_t now_ms = startup_monotonic_ms();
@@ -822,34 +818,25 @@ void shellui_startup_on_render_tick(void) {
   if (coordinator.try_claim_main_thread_init()) {
     if (run_deferred_shellui_init("UI main thread")) {
       const bool need_home = shellui_has_pending_home_reload();
-      const bool need_cc = onion::control_center::has_pending_reload();
-      coordinator.mark_main_thread_init_done(need_home, need_cc, now_ms);
-      LOG_DEBUG("Main-thread init complete (need_home=%d need_cc=%d)",
-                need_home ? 1 : 0, need_cc ? 1 : 0);
+      coordinator.mark_main_thread_init_done(need_home, now_ms);
+      LOG_DEBUG("Main-thread init complete (need_home=%d)",
+                need_home ? 1 : 0);
     } else {
       shellui_hooks_publish_failed();
       coordinator.mark_failed();
       LOG_ERROR("Main-thread ShellUI init failed");
     }
-    in_startup_tick = false;
+    in_startup_tick.store(false, std::memory_order_release);
     return;
   }
 
   const StartupTickAction action = coordinator.tick_ui_frame(now_ms);
-  switch (action) {
-  case StartupTickAction::ReloadHome:
-    LOG_DEBUG("Startup staggered reload: triggering NPXS40002 (HomeUI)");
+  if (action == StartupTickAction::ReloadHome) {
+    LOG_DEBUG("Startup reload: triggering NPXS40002 (HomeUI)");
     (void)shellui_poll_home_reload();
-    break;
-  case StartupTickAction::ReloadControlCenter:
-    LOG_DEBUG("Startup staggered reload: triggering NPXS40003 (Control Center)");
-    (void)onion::control_center::poll_reload();
-    break;
-  case StartupTickAction::None:
-    break;
   }
 
-  in_startup_tick = false;
+  in_startup_tick.store(false, std::memory_order_release);
 }
 
 // ---------------------------------------------------------------------------
@@ -930,13 +917,6 @@ int main(int argc, char const* argv[]) {
   }
   LOG_DEBUG("Shellui Root Domain: %p", static_cast<void *>(Root_Domain));
   mono_thread_attach(Root_Domain);
-
-  /*
-   * Bring the loopback web UI up before registering the built-in control. The
-   * control-center tile's popup is a native WebViewPS pointed at web_ui::url(),
-   * so the server has to be listening before the UI thread registers the tile.
-   */
-  onion::web_ui::start();
 
   probe_hv_bypass();
   shellui_hooks_begin_install();

@@ -12,7 +12,6 @@ void StartupCoordinator::reset() noexcept {
   guard_start_ms_.store(0, std::memory_order_release);
   rnps_decrypt_seq_.store(0, std::memory_order_release);
   need_home_reload_ = false;
-  need_cc_reload_ = false;
   bundle_seen_ = false;
   settle_frames_left_ = 0;
   phase_baseline_seq_ = 0;
@@ -21,7 +20,6 @@ void StartupCoordinator::reset() noexcept {
 
 void StartupCoordinator::begin(uint64_t now_ms) noexcept {
   need_home_reload_ = false;
-  need_cc_reload_ = false;
   bundle_seen_ = false;
   settle_frames_left_ = 0;
   phase_baseline_seq_ = 0;
@@ -46,15 +44,13 @@ bool StartupCoordinator::try_claim_worker_fallback_init() noexcept {
 }
 
 void StartupCoordinator::mark_main_thread_init_done(bool need_home_reload,
-                                                    bool need_cc_reload,
                                                     uint64_t now_ms) noexcept {
   need_home_reload_ = need_home_reload;
-  need_cc_reload_ = need_cc_reload;
   bundle_seen_ = false;
   phase_start_ms_ = now_ms;
   phase_baseline_seq_ = rnps_decrypt_seq_.load(std::memory_order_acquire);
 
-  if (!need_home_reload_ && !need_cc_reload_) {
+  if (!need_home_reload_) {
     settle_frames_left_ = 0;
     phase_.store(static_cast<uint8_t>(StartupPhase::Completed),
                  std::memory_order_release);
@@ -80,30 +76,24 @@ void StartupCoordinator::on_rnps_bundle_decrypted() noexcept {
   rnps_decrypt_seq_.fetch_add(1, std::memory_order_release);
 }
 
-bool StartupCoordinator::enter_reload_phase(StartupPhase expected,
-                                            StartupPhase target,
-                                            uint64_t now_ms) noexcept {
+bool StartupCoordinator::enter_home_reload(uint64_t now_ms) noexcept {
   bundle_seen_ = false;
   settle_frames_left_ = config_.post_bundle_settle_frames;
   phase_start_ms_ = now_ms;
   phase_baseline_seq_ = rnps_decrypt_seq_.load(std::memory_order_acquire);
 
-  uint8_t expected_raw = static_cast<uint8_t>(expected);
+  uint8_t expected =
+      static_cast<uint8_t>(StartupPhase::SettlingBeforeHomeReload);
   return phase_.compare_exchange_strong(
-      expected_raw, static_cast<uint8_t>(target), std::memory_order_acq_rel,
-      std::memory_order_acquire);
+      expected, static_cast<uint8_t>(StartupPhase::ReloadingHome),
+      std::memory_order_acq_rel, std::memory_order_acquire);
 }
 
-bool StartupCoordinator::advance_from_reload(StartupPhase current,
-                                             StartupPhase next,
-                                             uint64_t now_ms) noexcept {
-  if (next == StartupPhase::ReloadingControlCenter) {
-    return enter_reload_phase(current, next, now_ms);
-  }
-  uint8_t expected_raw = static_cast<uint8_t>(current);
+bool StartupCoordinator::complete_from(StartupPhase expected) noexcept {
+  uint8_t expected_raw = static_cast<uint8_t>(expected);
   return phase_.compare_exchange_strong(
-      expected_raw, static_cast<uint8_t>(next), std::memory_order_acq_rel,
-      std::memory_order_acquire);
+      expected_raw, static_cast<uint8_t>(StartupPhase::Completed),
+      std::memory_order_acq_rel, std::memory_order_acquire);
 }
 
 StartupTickAction StartupCoordinator::tick_ui_frame(uint64_t now_ms) noexcept {
@@ -115,61 +105,40 @@ StartupTickAction StartupCoordinator::tick_ui_frame(uint64_t now_ms) noexcept {
       return StartupTickAction::None;
     }
     if (need_home_reload_) {
-      if (enter_reload_phase(StartupPhase::SettlingBeforeHomeReload,
-                             StartupPhase::ReloadingHome, now_ms)) {
+      if (enter_home_reload(now_ms)) {
         return StartupTickAction::ReloadHome;
       }
       return StartupTickAction::None;
     }
-    if (need_cc_reload_) {
-      if (enter_reload_phase(StartupPhase::SettlingBeforeHomeReload,
-                             StartupPhase::ReloadingControlCenter, now_ms)) {
-        return StartupTickAction::ReloadControlCenter;
-      }
-      return StartupTickAction::None;
-    }
-    (void)advance_from_reload(StartupPhase::SettlingBeforeHomeReload,
-                              StartupPhase::Completed, now_ms);
+    (void)complete_from(StartupPhase::SettlingBeforeHomeReload);
     return StartupTickAction::None;
   }
 
-  if (cur == StartupPhase::ReloadingHome ||
-      cur == StartupPhase::ReloadingControlCenter) {
+  if (cur == StartupPhase::ReloadingHome) {
     const uint32_t seq = rnps_decrypt_seq_.load(std::memory_order_acquire);
     if (!bundle_seen_ && seq != phase_baseline_seq_) {
       bundle_seen_ = true;
     }
 
-    bool ready_to_advance = false;
+    bool ready_to_complete = false;
     if (bundle_seen_) {
       if (settle_frames_left_ > 0) {
         --settle_frames_left_;
       }
       if (settle_frames_left_ == 0) {
-        ready_to_advance = true;
+        ready_to_complete = true;
       }
     }
 
     const uint64_t elapsed_ms =
         (now_ms >= phase_start_ms_) ? (now_ms - phase_start_ms_) : 0;
     if (elapsed_ms >= config_.reload_phase_timeout_ms) {
-      ready_to_advance = true;
+      ready_to_complete = true;
     }
 
-    if (!ready_to_advance) {
-      return StartupTickAction::None;
+    if (ready_to_complete) {
+      (void)complete_from(StartupPhase::ReloadingHome);
     }
-
-    if (cur == StartupPhase::ReloadingHome && need_cc_reload_) {
-      if (advance_from_reload(StartupPhase::ReloadingHome,
-                              StartupPhase::ReloadingControlCenter, now_ms)) {
-        return StartupTickAction::ReloadControlCenter;
-      }
-      return StartupTickAction::None;
-    }
-
-    (void)advance_from_reload(cur, StartupPhase::Completed, now_ms);
-    return StartupTickAction::None;
   }
 
   return StartupTickAction::None;
@@ -180,8 +149,7 @@ bool StartupCoordinator::force_complete_timeout() noexcept {
     uint8_t cur_raw = phase_.load(std::memory_order_acquire);
     const StartupPhase cur = static_cast<StartupPhase>(cur_raw);
     if (cur != StartupPhase::SettlingBeforeHomeReload &&
-        cur != StartupPhase::ReloadingHome &&
-        cur != StartupPhase::ReloadingControlCenter) {
+        cur != StartupPhase::ReloadingHome) {
       return false;
     }
     if (phase_.compare_exchange_weak(
@@ -200,7 +168,6 @@ bool StartupCoordinator::should_suppress_input(uint64_t now_ms) const noexcept {
   case StartupPhase::RunningWorkerFallbackInit:
   case StartupPhase::SettlingBeforeHomeReload:
   case StartupPhase::ReloadingHome:
-  case StartupPhase::ReloadingControlCenter:
     break;
   case StartupPhase::Idle:
   case StartupPhase::Completed:

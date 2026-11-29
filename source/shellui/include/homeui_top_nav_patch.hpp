@@ -25,9 +25,7 @@ along with this program; see the file COPYING. If not, see
  *   -D SHELLUI_HOMEUI_TOP_NAV_PATCH=0
  * or CMake: -DONIONHEN_SHELLUI_HOMEUI_TOP_NAV_PATCH=OFF
  *
- * The SetIconSource focus-icon mirror lives in onion_icon_source_hook.hpp now:
- * the Control Center host needs it too, and neither A/B switch may blank the
- * other feature's focused icon.
+ * The SetIconSource focus-icon mirror lives in onion_icon_source_hook.hpp.
  */
 #ifndef SHELLUI_HOMEUI_TOP_NAV_PATCH
 #define SHELLUI_HOMEUI_TOP_NAV_PATCH 1

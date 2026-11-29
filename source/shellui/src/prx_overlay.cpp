@@ -2,7 +2,6 @@
 
 
 #include "hooked_funcs.hpp"
-#include "control_center_sdk.hpp"
 #include "ipc.hpp"
 #include "external_symbols.hpp"
 #include "overlay_text_metrics.hpp"
@@ -600,10 +599,8 @@ void OnRender_Hook(MonoObject* instance) {
     return;
   }
 
-  /* Steady-state UI thread reloads: stagger HomeUI and Control Center across frames. */
-  if (!shellui_poll_home_reload()) {
-    (void)onion::control_center::poll_reload();
-  }
+  /* Steady-state UI thread HomeUI reload (e.g. display-TID toggle). */
+  (void)shellui_poll_home_reload();
 
   static bool inited = false;
   static unsigned int idle_thread_id[kCpuCores] = {};

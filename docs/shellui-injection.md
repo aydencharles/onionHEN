@@ -83,13 +83,12 @@ controller input and concurrent mutation:
   PUI UI main thread inside `OnRender_Hook` rather than racing the UI thread
   from the inject worker. An atomic fallback runs on the worker only if PUI
   cannot be hooked or does not tick within the handoff window.
-- **Staggered RNPS reloads & deferred readiness**: `NPXS40002` (HomeUI) and
-  `NPXS40003` (Control Center) `ReloadApp` calls are staggered across separate
-  frames, waiting for `ioctl_hook` (`DECRYPT_RNPS_BUNDLE`) plus settle frames
-  (or a bounded per-phase timeout). Input suppression lifts and
-  `/system_tmp/onionhen/ready/toolbox` is published only after both reloads
-  settle, preventing `apply_startup_destination()` from colliding with a
-  mid-reload HomeUI.
+- **Deferred RNPS reload & readiness**: `NPXS40002` (HomeUI) `ReloadApp` runs
+  after pre-reload settle frames, waiting for `ioctl_hook`
+  (`DECRYPT_RNPS_BUNDLE`) plus settle frames (or a bounded timeout). Input
+  suppression lifts and `/system_tmp/onionhen/ready/toolbox` is published only
+  after HomeUI settles, preventing `apply_startup_destination()` from colliding
+  with a mid-reload HomeUI.
 - Hook callbacks remain pass-through while lifecycle state is `Installing`.
   The payload publishes `Ready` only after all detours and shared dependencies
   are initialized.

@@ -5,7 +5,12 @@
 #include "sprx_plugin_manager_runtime.hpp"
 
 #include <onion/app_lifecycle.hpp>
+#include <onion/ipc_client.hpp>
 #include <onion/log.h>
+
+extern "C" {
+int sceKernelGetProcessName(int pid, char *name);
+}
 
 namespace onion::daemon::app_lifecycle {
 namespace {
@@ -38,6 +43,33 @@ public:
   }
 };
 
+class XmlPatchLifecycleSubscriber final
+    : public onion::lifecycle::ISubscriber {
+public:
+  int priority() const noexcept override { return 50; }
+
+  bool on_event(const onion::lifecycle::Event &event) noexcept override {
+    switch (event.type) {
+    case onion::lifecycle::EventType::BigAppStarted: {
+      char proc_name[64] = {};
+      if (event.app.pid > 0) {
+        (void)sceKernelGetProcessName(event.app.pid, proc_name);
+      }
+      std::string status;
+      (void)IPC_Client::getInstance(true).ApplyGamePatches(
+          event.app.pid, event.app.app_id, event.app.title_id, proc_name,
+          status);
+      break;
+    }
+    case onion::lifecycle::EventType::BigAppExited:
+      (void)IPC_Client::getInstance(true).ClearGamePatches(event.app.pid,
+                                                           event.app.title_id);
+      break;
+    }
+    return true;
+  }
+};
+
 class SprxLifecycleSubscriber final : public onion::lifecycle::ISubscriber {
 public:
   int priority() const noexcept override { return 100; }
@@ -59,11 +91,13 @@ public:
 
 struct Runtime {
   AppJailbreakLifecycleSubscriber app_jailbreak;
+  XmlPatchLifecycleSubscriber xml_patch;
   SprxLifecycleSubscriber sprx;
   onion::lifecycle::Dispatcher dispatcher;
 
   Runtime() : dispatcher(32) {
     (void)dispatcher.subscribe(app_jailbreak);
+    (void)dispatcher.subscribe(xml_patch);
     (void)dispatcher.subscribe(sprx);
   }
 };

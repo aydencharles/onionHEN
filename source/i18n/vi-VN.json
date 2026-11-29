@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Mở thư mục",
     "file_browser.action.install_pkg": "Chọn để cài đặt",
     "file_browser.action.import_payload": "Chọn để nhập làm Payload",
-    "file_browser.action.import_patch": "Chọn để nhập làm Cheat / Bản vá",
+    "file_browser.action.import_patch": "Nhập vào Bản vá XML",
     "file_browser.action.import_sprx": "Chọn để nhập làm SPRX",
     "file_browser.root.internal": "Bộ nhớ trong",
     "file_browser.root.external": "Ổ đĩa ngoài",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "%s đã có trong «Plugin». Ghi đè không?",
     "file_browser.confirm.import_sprx_fmt": "Nhập %s vào «SPRX»?\nSau đó bạn có thể bật từ danh sách SPRX.",
     "file_browser.confirm.replace_sprx_fmt": "%s đã có trong «SPRX». Ghi đè không?",
-    "file_browser.confirm.import_patch_fmt": "Nhập %s vào «Cheat»?\nMở menu Cheat trong game để sử dụng.",
-    "file_browser.confirm.replace_patch_fmt": "%s đã có trong «Cheat». Ghi đè không?",
+    "file_browser.confirm.import_patch_fmt": "Nhập %s vào Bản vá game XML (/data/OnionHEN/patches/xml/)?",
+    "file_browser.confirm.replace_patch_fmt": "%s đã có trong Bản vá game XML. Thay thế?",
     "file_browser.confirm_phrase.install": "Cài đặt,Hủy",
     "file_browser.confirm_phrase.import": "Nhập,Hủy",
-    "file_browser.confirm_phrase.replace": "Ghi đè,Hủy"
+    "file_browser.confirm_phrase.replace": "Ghi đè,Hủy",
+    "patches.link": "Bản vá game (XML)",
+    "patches.link.sub": "Bật sẵn bản vá XML cho game (tự động áp dụng khi mở game)",
+    "patches.game_menu": "★ Bản vá game OnionHEN",
+    "patches.title_fmt": "Bản vá game OnionHEN - %s - %s",
+    "patches.missing": "Không tìm thấy bản vá XML phù hợp (đặt tệp .xml vào /data/OnionHEN/patches/xml/)",
+    "patches.next_launch_hint": "Các bản vá đã bật sẽ tự động áp dụng trong lần mở game tiếp theo.",
+    "patches.status.applied": "Đang hoạt động trong game",
+    "patches.status.enabled_next": "Đã bật (áp dụng lần mở sau)",
+    "patches.empty_dir": "Chưa có bản vá XML nào. Chép tệp .xml vào /data/OnionHEN/patches/xml/ hoặc nhập bằng Trình quản lý tệp.",
+    "patches.enabled_count_fmt": "Đã bật %d",
+    "file_browser.action.import_cheat": "Nhập vào thư viện Cheat",
+    "file_browser.confirm.import_cheat_fmt": "Nhập %s vào thư viện Cheat?",
+    "file_browser.confirm.replace_cheat_fmt": "%s đã có trong thư viện Cheat. Thay thế?"
   },
   "notifications": {
     "notify.payload.config_invalid": "Nhập số nguyên từ 0 đến %d.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s đã tồn tại",
     "notify.file_browser.too_large_fmt": "%s quá lớn để nhập",
     "notify.file_browser.import_failed_fmt": "Không thể nhập %s. Hãy kiểm tra tệp và thử lại",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nKhông hỗ trợ mở trực tiếp loại tệp này"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nKhông hỗ trợ mở trực tiếp loại tệp này",
+    "notify.patches.auto_applied": "Đã tự động áp dụng %d bản vá game (%s)",
+    "notify.patches.auto_failed": "Áp dụng thất bại %d bản vá game (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "Đã bật %s (áp dụng lần mở sau)",
+    "notify.patches.toggle_disabled": "Đã tắt %s",
+    "notify.patches.toggle_failed": "Cập nhật bản vá thất bại: %s"
   }
 }

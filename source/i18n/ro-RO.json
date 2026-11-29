@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Deschide folderul",
     "file_browser.action.install_pkg": "Selectează pentru instalare",
     "file_browser.action.import_payload": "Importă ca Payload",
-    "file_browser.action.import_patch": "Importă ca cheat / patch",
+    "file_browser.action.import_patch": "Importă la patch-uri XML",
     "file_browser.action.import_sprx": "Importă ca SPRX",
     "file_browser.root.internal": "Stocare internă",
     "file_browser.root.external": "Unitate externă",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "%s există deja în «Plugin-uri». Îl înlocuiești?",
     "file_browser.confirm.import_sprx_fmt": "Imporți %s în «SPRX»?\nÎl vei putea activa apoi din lista SPRX.",
     "file_browser.confirm.replace_sprx_fmt": "%s există deja în «SPRX». Îl înlocuiești?",
-    "file_browser.confirm.import_patch_fmt": "Imporți %s în «Cheat-uri»?\nDeschide meniul Cheat-uri în joc pentru a-l folosi.",
-    "file_browser.confirm.replace_patch_fmt": "%s există deja în «Cheat-uri». Îl înlocuiești?",
+    "file_browser.confirm.import_patch_fmt": "Imporți %s în patch-urile XML (/data/OnionHEN/patches/xml/)?",
+    "file_browser.confirm.replace_patch_fmt": "%s există deja în patch-urile XML. Înlocuiești?",
     "file_browser.confirm_phrase.install": "Instalează,Anulare",
     "file_browser.confirm_phrase.import": "Importă,Anulare",
-    "file_browser.confirm_phrase.replace": "Înlocuiește,Anulare"
+    "file_browser.confirm_phrase.replace": "Înlocuiește,Anulare",
+    "patches.link": "Patch-uri joc (XML)",
+    "patches.link.sub": "Preconfigurează patch-urile XML (aplicate automat la pornirea jocului)",
+    "patches.game_menu": "★ Patch-uri joc OnionHEN",
+    "patches.title_fmt": "Patch-uri joc OnionHEN - %s - %s",
+    "patches.missing": "Nu s-au găsit patch-uri XML compatibile (pune fișierele .xml în /data/OnionHEN/patches/xml/)",
+    "patches.next_launch_hint": "Patch-urile activate se aplică automat la următoarea pornire a acestui joc.",
+    "patches.status.applied": "Activ în jocul curent",
+    "patches.status.enabled_next": "Activat (la următoarea pornire)",
+    "patches.empty_dir": "Nu există patch-uri XML. Copiază fișiere .xml în /data/OnionHEN/patches/xml/ sau importă-le prin Managerul de fișiere.",
+    "patches.enabled_count_fmt": "%d activat(e)",
+    "file_browser.action.import_cheat": "Importă la coduri",
+    "file_browser.confirm.import_cheat_fmt": "Imporți %s în biblioteca de coduri?",
+    "file_browser.confirm.replace_cheat_fmt": "%s există deja în biblioteca de coduri. Înlocuiești?"
   },
   "notifications": {
     "notify.payload.config_invalid": "Introduceți un număr întreg de la 0 la %d.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s există deja",
     "notify.file_browser.too_large_fmt": "%s este prea mare pentru import",
     "notify.file_browser.import_failed_fmt": "Importul pentru %s a eșuat. Verifică dacă fișierul poate fi citit și încearcă din nou",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nAcest tip de fișier nu poate fi deschis direct"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nAcest tip de fișier nu poate fi deschis direct",
+    "notify.patches.auto_applied": "S-au aplicat %d patch-uri de joc (%s)",
+    "notify.patches.auto_failed": "Nu s-au putut aplica %d patch-uri (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s activat (la următoarea pornire)",
+    "notify.patches.toggle_disabled": "%s dezactivat",
+    "notify.patches.toggle_failed": "Actualizarea patch-ului a eșuat: %s"
   }
 }

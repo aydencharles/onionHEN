@@ -88,6 +88,7 @@ PROD_CXX_SRCS := \
 	$(UTIL_ROOT)/source/cheats/cheat_parser_factory.cpp \
 	$(UTIL_ROOT)/source/cheats/cheat_repository.cpp \
 	$(UTIL_ROOT)/source/cheats/cheat_applier.cpp \
+	$(UTIL_ROOT)/source/cheats/xml_patch_service.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/catalog_hen_collection.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/catalog_registry.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/mirror_github.cpp \
@@ -173,6 +174,7 @@ TEST_CXX_SRCS := \
 	test_trampoline_arena.cpp \
 	test_hook_lifecycle.cpp \
 	test_startup_guard.cpp \
+	test_xml_patch_service.cpp \
 	test_hotpatch.cpp \
 	test_x64_relocator.cpp \
 	test_main.cpp

@@ -16,6 +16,8 @@ RouteResult resolve_resource(const RouteInput &in) {
   out.flags.is_payloads = (in.resource == in.names.payloads_xml);
   out.flags.is_debug_settings = (in.resource == in.names.debug_settings_xml);
   out.flags.is_cheats = (in.resource == in.names.cheats_xml);
+  out.flags.is_patches = (in.resource == kPatchesXml);
+  out.flags.is_patch_game = parse_patch_game_resource(in.resource, nullptr);
   out.flags.is_auto_payload = (in.resource == kAutoPayloadsXml);
   out.flags.is_plugins = (in.resource == kPluginsXml);
   const bool is_file_browser =
@@ -36,7 +38,11 @@ RouteResult resolve_resource(const RouteInput &in) {
   out.flags.is_remote_play = (in.resource == kRemotePlayXml);
   out.flags.is_su_menu = (in.resource == kSuperuserXml);
 
-  if (in.cheats_shortcut || in.cheats_shortcut_not_open) {
+  if (in.patches_shortcut_not_open) {
+    out.flags.is_debug_settings = false;
+    out.flags.is_patches = true;
+    out.shortcut_forced_patches = true;
+  } else if (in.cheats_shortcut || in.cheats_shortcut_not_open) {
     out.flags.is_debug_settings = false;
     out.flags.is_cheats = true;
     out.shortcut_forced_cheats = true;
@@ -62,6 +68,11 @@ RouteResult resolve_resource(const RouteInput &in) {
     out.page = Page::SprxConfig;
   } else if (out.flags.is_plugin_config) {
     out.page = Page::PluginConfig;
+  } else if (out.flags.is_patches) {
+    out.page = Page::Patches;
+    out.clear_patch_shortcuts_after = true;
+  } else if (out.flags.is_patch_game) {
+    out.page = Page::PatchGame;
   } else if (out.flags.is_cheats) {
     out.page = Page::Cheats;
     out.clear_cheat_shortcuts_after = true;

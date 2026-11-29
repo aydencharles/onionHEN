@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Відкрити теку",
     "file_browser.action.install_pkg": "Натисніть для встановлення",
     "file_browser.action.import_payload": "Імпортувати як Payload",
-    "file_browser.action.import_patch": "Імпортувати як чит / патч",
+    "file_browser.action.import_patch": "Імпортувати в XML-патчі",
     "file_browser.action.import_sprx": "Імпортувати як SPRX",
     "file_browser.root.internal": "Внутрішня пам’ять",
     "file_browser.root.external": "Зовнішній диск",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "%s уже є в «Плагіни». Замінити?",
     "file_browser.confirm.import_sprx_fmt": "Імпортувати %s у «SPRX»?\nПісля цього його можна ввімкнути зі списку SPRX.",
     "file_browser.confirm.replace_sprx_fmt": "%s уже є в «SPRX». Замінити?",
-    "file_browser.confirm.import_patch_fmt": "Імпортувати %s у «Чити»?\nВідкрийте меню читів у грі, щоб скористатися ним.",
-    "file_browser.confirm.replace_patch_fmt": "%s уже є в «Чити». Замінити?",
+    "file_browser.confirm.import_patch_fmt": "Імпортувати %s до XML-патчів (/data/OnionHEN/patches/xml/)?",
+    "file_browser.confirm.replace_patch_fmt": "%s вже є в XML-патчах. Замінити?",
     "file_browser.confirm_phrase.install": "Встановити,Скасувати",
     "file_browser.confirm_phrase.import": "Імпорт,Скасувати",
-    "file_browser.confirm_phrase.replace": "Замінити,Скасувати"
+    "file_browser.confirm_phrase.replace": "Замінити,Скасувати",
+    "patches.link": "Патчі ігор (XML)",
+    "patches.link.sub": "Попереднє налаштування XML-патчів (застосовуються автоматично під час запуску)",
+    "patches.game_menu": "★ Патчі ігор OnionHEN",
+    "patches.title_fmt": "Патчі ігор OnionHEN - %s - %s",
+    "patches.missing": "Відповідні XML-патчі не знайдено (помістіть .xml у /data/OnionHEN/patches/xml/)",
+    "patches.next_launch_hint": "Увімкнені патчі автоматично застосуються під час наступного запуску гри.",
+    "patches.status.applied": "Активний у запущеній грі",
+    "patches.status.enabled_next": "Увімкнено (з наступного запуску)",
+    "patches.empty_dir": "XML-патчів немає. Скопіюйте .xml у /data/OnionHEN/patches/xml/ або імпортуйте через файловий менеджер.",
+    "patches.enabled_count_fmt": "Увімкнено: %d",
+    "file_browser.action.import_cheat": "Імпортувати в чіти",
+    "file_browser.confirm.import_cheat_fmt": "Імпортувати %s до бібліотеки чітів?",
+    "file_browser.confirm.replace_cheat_fmt": "%s вже є у бібліотеці чітів. Замінити?"
   },
   "notifications": {
     "notify.payload.config_invalid": "Введіть ціле число від 0 до %d.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s уже існує",
     "notify.file_browser.too_large_fmt": "Файл %s завеликий для імпорту",
     "notify.file_browser.import_failed_fmt": "Не вдалося імпортувати %s. Перевірте файл і спробуйте ще раз",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nЦей тип файлу не можна відкрити напряму"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nЦей тип файлу не можна відкрити напряму",
+    "notify.patches.auto_applied": "Застосовано патчів: %d (%s)",
+    "notify.patches.auto_failed": "Помилка застосування патчів: %d (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s увімкнено (при наступному запуску)",
+    "notify.patches.toggle_disabled": "%s вимкнено",
+    "notify.patches.toggle_failed": "Не вдалося оновити патч: %s"
   }
 }

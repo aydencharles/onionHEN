@@ -457,6 +457,123 @@ bool IPC_Client::ToggleGameCheat(const std::string &session_id,
   return true;
 }
 
+bool IPC_Client::ListPatchGames(std::string &out_path) {
+  if (!require_util("ListPatchGames")) {
+    return false;
+  }
+  constexpr int kPatchListTimeoutMs = 5000;
+  if (!IPCSendCommand(BREW_UTIL_LIST_PATCH_GAMES, out_path, "{}",
+                      kPatchListTimeoutMs)) {
+    LOG_ERROR("Failed to list installed XML patch games");
+    return false;
+  }
+  return true;
+}
+
+bool IPC_Client::GetGamePatches(const std::string &tid, std::string &out_path,
+                                const std::string &mode, int pid, int appid,
+                                const std::string &process,
+                                uint64_t generation) {
+  if (!require_util("GetGamePatches")) {
+    return false;
+  }
+  cJSON *request = cJSON_CreateObject();
+  cJSON_AddStringToObject(request, "tid", tid.c_str());
+  cJSON_AddStringToObject(request, "mode", mode.c_str());
+  if (pid > 0) {
+    cJSON_AddNumberToObject(request, "pid", pid);
+  }
+  if (appid > 0) {
+    cJSON_AddNumberToObject(request, "appid", appid);
+  }
+  if (!process.empty()) {
+    cJSON_AddStringToObject(request, "process", process.c_str());
+  }
+  if (generation != 0) {
+    cJSON_AddStringToObject(request, "generation",
+                            std::to_string(generation).c_str());
+  }
+  std::string json = json_object_str(request);
+  constexpr int kPatchListTimeoutMs = 5000;
+  if (!IPCSendCommand(BREW_UTIL_GET_GAME_PATCHES, out_path, json,
+                      kPatchListTimeoutMs)) {
+    LOG_ERROR("Failed to get XML patches for %s", tid.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool IPC_Client::SetGamePatch(const std::string &tid,
+                              const std::string &patch_key, bool enabled,
+                              std::string &patch_status, int pid, int appid,
+                              const std::string &process, uint64_t generation) {
+  if (!require_util("SetGamePatch")) {
+    return false;
+  }
+  cJSON *j = cJSON_CreateObject();
+  cJSON_AddStringToObject(j, "tid", tid.c_str());
+  cJSON_AddStringToObject(j, "patch_key", patch_key.c_str());
+  cJSON_AddBoolToObject(j, "enabled", enabled);
+  if (pid > 0) {
+    cJSON_AddNumberToObject(j, "pid", pid);
+  }
+  if (appid > 0) {
+    cJSON_AddNumberToObject(j, "appid", appid);
+  }
+  if (!process.empty()) {
+    cJSON_AddStringToObject(j, "process", process.c_str());
+  }
+  if (generation != 0) {
+    cJSON_AddStringToObject(j, "generation",
+                            std::to_string(generation).c_str());
+  }
+  std::string json = json_object_str(j);
+  if (!IPCSendCommand(BREW_UTIL_SET_GAME_PATCH, patch_status, json)) {
+    LOG_ERROR("Failed to set XML patch '%s' for %s", patch_key.c_str(),
+              tid.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool IPC_Client::ApplyGamePatches(int pid, uint32_t appid,
+                                  const std::string &tid,
+                                  const std::string &process,
+                                  std::string &status) {
+  if (!require_util("ApplyGamePatches")) {
+    return false;
+  }
+  cJSON *j = cJSON_CreateObject();
+  cJSON_AddNumberToObject(j, "pid", pid);
+  cJSON_AddNumberToObject(j, "appid", static_cast<double>(appid));
+  cJSON_AddStringToObject(j, "tid", tid.c_str());
+  if (!process.empty()) {
+    cJSON_AddStringToObject(j, "process", process.c_str());
+  }
+  std::string json = json_object_str(j);
+  constexpr int kApplyTimeoutMs = 6000;
+  if (!IPCSendCommand(BREW_UTIL_APPLY_GAME_PATCHES, status, json,
+                      kApplyTimeoutMs)) {
+    LOG_WARN("ApplyGamePatches IPC failed for %s pid=%d", tid.c_str(), pid);
+    return false;
+  }
+  return true;
+}
+
+bool IPC_Client::ClearGamePatches(int pid, const std::string &tid) {
+  if (!require_util("ClearGamePatches")) {
+    return false;
+  }
+  cJSON *j = cJSON_CreateObject();
+  cJSON_AddNumberToObject(j, "pid", pid);
+  cJSON_AddStringToObject(j, "tid", tid.c_str());
+  std::string json = json_object_str(j);
+  std::string out;
+  constexpr int kClearTimeoutMs = 2000;
+  return IPCSendCommand(BREW_UTIL_CLEAR_GAME_PATCHES, out, json,
+                        kClearTimeoutMs);
+}
+
 bool IPC_Client::DownloadCheats(const char *catalog, const char *mirror,
                                 std::string &out) {
   if (!require_util("DownloadCheats")) {

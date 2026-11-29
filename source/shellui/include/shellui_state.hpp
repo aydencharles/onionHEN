@@ -22,12 +22,14 @@ struct ToolboxUiState {
 
   bool cheats_shortcut_activated = false;
   bool cheats_shortcut_activated_not_open = false;
+  bool patches_shortcut_activated_not_open = false;
 
   bool is_game_open = true;
   bool is_current_game_open = true;
   std::string current_menu_tid;
   /* SettingPage.OnCreating ignores XML toggle values; bind from here. */
   std::unordered_map<std::string, char> cheat_toggle_state;
+  std::unordered_map<std::string, char> patch_toggle_state;
 
   std::vector<PayloadEntry> payloads_list;
 
@@ -78,6 +80,10 @@ struct ToolboxUiState {
     cheats_shortcut_activated_not_open = false;
   }
 
+  void clear_patch_shortcuts() {
+    patches_shortcut_activated_not_open = false;
+  }
+
   bool any_cheat_shortcut() const {
     return cheats_shortcut_activated || cheats_shortcut_activated_not_open;
   }
@@ -96,6 +102,26 @@ struct ToolboxUiState {
   bool cheat_toggle_value(const std::string &id, bool *out) const {
     const auto it = cheat_toggle_state.find(id);
     if (it == cheat_toggle_state.end())
+      return false;
+    if (out)
+      *out = it->second != 0;
+    return true;
+  }
+
+  static bool is_patch_toggle_id(const std::string &id) {
+    return id.compare(0, 9, "id_patch_") == 0 &&
+           id.find('|') != std::string::npos;
+  }
+
+  void set_patch_toggle(const std::string &id, bool enabled) {
+    if (!is_patch_toggle_id(id))
+      return;
+    patch_toggle_state[id] = enabled ? 1 : 0;
+  }
+
+  bool patch_toggle_value(const std::string &id, bool *out) const {
+    const auto it = patch_toggle_state.find(id);
+    if (it == patch_toggle_state.end())
       return false;
     if (out)
       *out = it->second != 0;

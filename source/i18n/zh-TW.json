@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "開啟資料夾",
     "file_browser.action.install_pkg": "點擊安裝",
     "file_browser.action.import_payload": "點擊匯入為 Payload",
-    "file_browser.action.import_patch": "點擊匯入為金手指/修補程式",
+    "file_browser.action.import_patch": "匯入至遊戲補丁庫",
     "file_browser.action.import_sprx": "點擊匯入為 SPRX",
     "file_browser.root.internal": "本機儲存空間",
     "file_browser.root.external": "外接硬碟",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "「外掛」裡已有同名檔案 %s，要覆蓋取代嗎？",
     "file_browser.confirm.import_sprx_fmt": "確定要將 %s 匯入到「SPRX」嗎？\n匯入後可在 SPRX 列表中啟用。",
     "file_browser.confirm.replace_sprx_fmt": "「SPRX」裡已有同名檔案 %s，要覆蓋取代嗎？",
-    "file_browser.confirm.import_patch_fmt": "確定要將 %s 匯入到「金手指」嗎？\n匯入後進入對應遊戲即可在金手指選單中使用。",
-    "file_browser.confirm.replace_patch_fmt": "「金手指」裡已有同名檔案 %s，要覆蓋取代嗎？",
+    "file_browser.confirm.import_patch_fmt": "確定要將 %s 匯入至 XML 遊戲補丁庫（/data/OnionHEN/patches/xml/）嗎？",
+    "file_browser.confirm.replace_patch_fmt": "XML 遊戲補丁庫中已存在 %s，要覆蓋嗎？",
     "file_browser.confirm_phrase.install": "安裝,取消",
     "file_browser.confirm_phrase.import": "匯入,取消",
-    "file_browser.confirm_phrase.replace": "覆蓋,取消"
+    "file_browser.confirm_phrase.replace": "覆蓋,取消",
+    "patches.link": "遊戲補丁 (XML)",
+    "patches.link.sub": "預先開關 XML 遊戲補丁（啟動遊戲時自動套用）",
+    "patches.game_menu": "★ OnionHEN 遊戲補丁",
+    "patches.title_fmt": "OnionHEN 遊戲補丁 - %s - %s",
+    "patches.missing": "找不到相符的 XML 遊戲補丁（請將 .xml 放到 /data/OnionHEN/patches/xml/）",
+    "patches.next_launch_hint": "已開啟的補丁會在下次啟動此遊戲時自動套用。",
+    "patches.status.applied": "已在目前遊戲中生效",
+    "patches.status.enabled_next": "已開啟（下次啟動生效）",
+    "patches.empty_dir": "尚無 XML 遊戲補丁。請將 .xml 檔案放到 /data/OnionHEN/patches/xml/，或透過檔案管理員匯入。",
+    "patches.enabled_count_fmt": "已開啟 %d 個",
+    "file_browser.action.import_cheat": "匯入至金手指庫",
+    "file_browser.confirm.import_cheat_fmt": "確定要將 %s 匯入至金手指庫嗎？",
+    "file_browser.confirm.replace_cheat_fmt": "金手指庫中已存在 %s，要覆蓋嗎？"
   },
   "notifications": {
     "notify.pkg.install_started": "系統安裝程式已接受請求，請於通知中查看進度。",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "已存在同名檔案 %s",
     "notify.file_browser.too_large_fmt": "%s 檔案太大，無法匯入",
     "notify.file_browser.import_failed_fmt": "匯入 %s 失敗，請確認檔案可讀取後再試",
-    "notify.file_browser.file_info_fmt": "%s（%s）\n暫不支援直接開啟這類檔案"
+    "notify.file_browser.file_info_fmt": "%s（%s）\n暫不支援直接開啟這類檔案",
+    "notify.patches.auto_applied": "已自動套用 %d 個遊戲補丁 (%s)",
+    "notify.patches.auto_failed": "有 %d 個遊戲補丁套用失敗 (%s)",
+    "notify.patches.toggle_live": "%s：%s",
+    "notify.patches.toggle_next_launch": "已開啟 %s（下次啟動遊戲時生效）",
+    "notify.patches.toggle_disabled": "已關閉 %s",
+    "notify.patches.toggle_failed": "切換遊戲補丁失敗：%s"
   }
 }

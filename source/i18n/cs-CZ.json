@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Otevřít složku",
     "file_browser.action.install_pkg": "Vyberte pro instalaci",
     "file_browser.action.import_payload": "Importovat jako Payload",
-    "file_browser.action.import_patch": "Importovat jako cheat / patch",
+    "file_browser.action.import_patch": "Importovat do XML záplat",
     "file_browser.action.import_sprx": "Importovat jako SPRX",
     "file_browser.root.internal": "Interní úložiště",
     "file_browser.root.external": "Externí disk",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "%s již existuje v „Pluginy“. Nahradit?",
     "file_browser.confirm.import_sprx_fmt": "Importovat %s do „SPRX“?\nPoté jej můžete povolit v nabídce SPRX.",
     "file_browser.confirm.replace_sprx_fmt": "%s již existuje v „SPRX“. Nahradit?",
-    "file_browser.confirm.import_patch_fmt": "Importovat %s do „Cheaty“?\nPoužijete jej v nabídce cheatů přímo ve hře.",
-    "file_browser.confirm.replace_patch_fmt": "%s již existuje v „Cheaty“. Nahradit?",
+    "file_browser.confirm.import_patch_fmt": "Importovat %s do XML záplat (/data/OnionHEN/patches/xml/)?",
+    "file_browser.confirm.replace_patch_fmt": "%s již v XML záplatách existuje. Nahradit?",
     "file_browser.confirm_phrase.install": "Instalovat,Zrušit",
     "file_browser.confirm_phrase.import": "Importovat,Zrušit",
-    "file_browser.confirm_phrase.replace": "Nahradit,Zrušit"
+    "file_browser.confirm_phrase.replace": "Nahradit,Zrušit",
+    "patches.link": "Herní záplaty (XML)",
+    "patches.link.sub": "Přednastavte XML záplaty (použijí se automaticky při spuštění hry)",
+    "patches.game_menu": "★ Herní záplaty OnionHEN",
+    "patches.title_fmt": "Herní záplaty OnionHEN - %s - %s",
+    "patches.missing": "Nebyly nalezeny žádné odpovídající XML záplaty (vložte .xml do /data/OnionHEN/patches/xml/)",
+    "patches.next_launch_hint": "Povolené záplaty se automaticky použijí při příštím spuštění této hry.",
+    "patches.status.applied": "Aktivní ve spuštěné hře",
+    "patches.status.enabled_next": "Povoleno (při příštím spuštění)",
+    "patches.empty_dir": "Žádné XML záplaty. Zkopírujte .xml soubory do /data/OnionHEN/patches/xml/ nebo je importujte přes Správce souborů.",
+    "patches.enabled_count_fmt": "Povoleno: %d",
+    "file_browser.action.import_cheat": "Importovat do cheatů",
+    "file_browser.confirm.import_cheat_fmt": "Importovat %s do knihovny cheatů?",
+    "file_browser.confirm.replace_cheat_fmt": "%s již v knihovně cheatů existuje. Nahradit?"
   },
   "notifications": {
     "notify.payload.config_invalid": "Zadejte celé číslo od 0 do %d.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s již existuje",
     "notify.file_browser.too_large_fmt": "%s je příliš velký pro import",
     "notify.file_browser.import_failed_fmt": "Import %s selhal. Zkontrolujte čitelnost souboru a zkuste to znovu",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nTento typ souboru nelze přímo otevřít"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nTento typ souboru nelze přímo otevřít",
+    "notify.patches.auto_applied": "Použito %d herních záplat (%s)",
+    "notify.patches.auto_failed": "Nepodařilo se použít %d záplat (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s povoleno (při příštím spuštění)",
+    "notify.patches.toggle_disabled": "%s vypnuto",
+    "notify.patches.toggle_failed": "Aktualizace záplaty selhala: %s"
   }
 }

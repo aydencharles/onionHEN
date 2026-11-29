@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Ordner öffnen",
     "file_browser.action.install_pkg": "Zum Installieren auswählen",
     "file_browser.action.import_payload": "Als Payload importieren",
-    "file_browser.action.import_patch": "Als Cheat / Patch importieren",
+    "file_browser.action.import_patch": "In XML-Patches importieren",
     "file_browser.action.import_sprx": "Als SPRX importieren",
     "file_browser.root.internal": "Interner Speicher",
     "file_browser.root.external": "Externes Laufwerk",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "%s existiert bereits in „Plugins“. Ersetzen?",
     "file_browser.confirm.import_sprx_fmt": "%s in „SPRX“ importieren?\nDanach kannst du sie im SPRX-Menü aktivieren.",
     "file_browser.confirm.replace_sprx_fmt": "%s existiert bereits in „SPRX“. Ersetzen?",
-    "file_browser.confirm.import_patch_fmt": "%s in „Cheats“ importieren?\nÖffne danach im Spiel das Cheat-Menü.",
-    "file_browser.confirm.replace_patch_fmt": "%s existiert bereits in „Cheats“. Ersetzen?",
+    "file_browser.confirm.import_patch_fmt": "%s in XML-Spiel-Patches (/data/OnionHEN/patches/xml/) importieren?",
+    "file_browser.confirm.replace_patch_fmt": "%s existiert bereits in XML-Spiel-Patches. Ersetzen?",
     "file_browser.confirm_phrase.install": "Installieren,Abbrechen",
     "file_browser.confirm_phrase.import": "Importieren,Abbrechen",
-    "file_browser.confirm_phrase.replace": "Ersetzen,Abbrechen"
+    "file_browser.confirm_phrase.replace": "Ersetzen,Abbrechen",
+    "patches.link": "Spiel-Patches (XML)",
+    "patches.link.sub": "XML-Spiel-Patches vorkonfigurieren (werden beim Spielstart automatisch angewendet)",
+    "patches.game_menu": "★ OnionHEN Spiel-Patches",
+    "patches.title_fmt": "OnionHEN Spiel-Patches - %s - %s",
+    "patches.missing": "Keine passenden XML-Patches gefunden (.xml-Dateien in /data/OnionHEN/patches/xml/ ablegen)",
+    "patches.next_launch_hint": "Aktivierte Patches werden beim nächsten Spielstart automatisch angewendet.",
+    "patches.status.applied": "Im laufenden Spiel aktiv",
+    "patches.status.enabled_next": "Aktiviert (ab nächstem Start)",
+    "patches.empty_dir": "Keine XML-Patches vorhanden. Kopiere .xml-Dateien nach /data/OnionHEN/patches/xml/ oder importiere sie über den Dateimanager.",
+    "patches.enabled_count_fmt": "%d aktiv",
+    "file_browser.action.import_cheat": "In Cheats importieren",
+    "file_browser.confirm.import_cheat_fmt": "%s in die Cheat-Bibliothek importieren?",
+    "file_browser.confirm.replace_cheat_fmt": "%s existiert bereits in der Cheat-Bibliothek. Ersetzen?"
   },
   "notifications": {
     "notify.pkg.install_started": "Die Installationsanfrage wurde angenommen. Fortschritt unter Mitteilungen prüfen.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s existiert bereits",
     "notify.file_browser.too_large_fmt": "%s ist zu groß für den Import",
     "notify.file_browser.import_failed_fmt": "Import von %s fehlgeschlagen. Prüfe die Lesbarkeit und versuche es erneut",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nDieser Dateityp kann nicht direkt geöffnet werden"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nDieser Dateityp kann nicht direkt geöffnet werden",
+    "notify.patches.auto_applied": "%d Spiel-Patch(es) angewendet (%s)",
+    "notify.patches.auto_failed": "%d Spiel-Patch(es) fehlgeschlagen (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s aktiviert (ab nächstem Start)",
+    "notify.patches.toggle_disabled": "%s deaktiviert",
+    "notify.patches.toggle_failed": "Patch konnte nicht aktualisiert werden: %s"
   }
 }

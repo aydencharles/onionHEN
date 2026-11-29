@@ -46,6 +46,11 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
       g_ui.cheats_shortcut_activated_not_open = true;
       return true;
     }
+    else if(uri_string == "OnionHEN?Patches_not_open") {
+      LOG_DEBUG("patches_shortcut (not open) URI detected");
+      g_ui.patches_shortcut_activated_not_open = true;
+      return true;
+    }
     else if (uri_string == "OnionHEN?DL_UPDATE") {
         LOG_DEBUG("DL_UPDATE URI detected");
         

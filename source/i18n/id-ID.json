@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Buka folder",
     "file_browser.action.install_pkg": "Pilih untuk memasang",
     "file_browser.action.import_payload": "Pilih untuk impor sebagai Payload",
-    "file_browser.action.import_patch": "Pilih untuk impor sebagai Cheat / Patch",
+    "file_browser.action.import_patch": "Impor ke Patch XML",
     "file_browser.action.import_sprx": "Pilih untuk impor sebagai SPRX",
     "file_browser.root.internal": "Penyimpanan internal",
     "file_browser.root.external": "Drive eksternal",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "%s sudah ada di «Plugin». Timpa?",
     "file_browser.confirm.import_sprx_fmt": "Impor %s ke «SPRX»?\nSetelah itu kamu bisa mengaktifkannya dari menu SPRX.",
     "file_browser.confirm.replace_sprx_fmt": "%s sudah ada di «SPRX». Timpa?",
-    "file_browser.confirm.import_patch_fmt": "Impor %s ke «Cheat»?\nBuka menu Cheat di dalam game untuk menggunakannya.",
-    "file_browser.confirm.replace_patch_fmt": "%s sudah ada di «Cheat». Timpa?",
+    "file_browser.confirm.import_patch_fmt": "Impor %s ke Patch Game XML (/data/OnionHEN/patches/xml/)?",
+    "file_browser.confirm.replace_patch_fmt": "%s sudah ada di Patch Game XML. Ganti?",
     "file_browser.confirm_phrase.install": "Pasang,Batal",
     "file_browser.confirm_phrase.import": "Impor,Batal",
-    "file_browser.confirm_phrase.replace": "Timpa,Batal"
+    "file_browser.confirm_phrase.replace": "Timpa,Batal",
+    "patches.link": "Patch Game (XML)",
+    "patches.link.sub": "Atur patch XML lebih dulu (diterapkan otomatis saat game dibuka)",
+    "patches.game_menu": "★ Patch Game OnionHEN",
+    "patches.title_fmt": "Patch Game OnionHEN - %s - %s",
+    "patches.missing": "Patch XML yang cocok tidak ditemukan (letakkan file .xml di /data/OnionHEN/patches/xml/)",
+    "patches.next_launch_hint": "Patch yang diaktifkan akan diterapkan otomatis saat game ini dijalankan berikutnya.",
+    "patches.status.applied": "Aktif di game yang berjalan",
+    "patches.status.enabled_next": "Aktif (saat peluncuran berikutnya)",
+    "patches.empty_dir": "Belum ada patch XML. Salin file .xml ke /data/OnionHEN/patches/xml/ atau impor melalui Pengelola File.",
+    "patches.enabled_count_fmt": "%d aktif",
+    "file_browser.action.import_cheat": "Impor ke Cheat",
+    "file_browser.confirm.import_cheat_fmt": "Impor %s ke pustaka Cheat?",
+    "file_browser.confirm.replace_cheat_fmt": "%s sudah ada di pustaka Cheat. Ganti?"
   },
   "notifications": {
     "notify.payload.config_invalid": "Masukkan bilangan bulat dari 0 sampai %d.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s sudah ada",
     "notify.file_browser.too_large_fmt": "%s terlalu besar untuk diimpor",
     "notify.file_browser.import_failed_fmt": "Gagal mengimpor %s. Pastikan file bisa dibaca lalu coba lagi",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nJenis file ini tidak dapat dibuka langsung"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nJenis file ini tidak dapat dibuka langsung",
+    "notify.patches.auto_applied": "Menerapkan %d patch game (%s)",
+    "notify.patches.auto_failed": "Gagal menerapkan %d patch game (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s aktif (berlaku saat peluncuran berikutnya)",
+    "notify.patches.toggle_disabled": "%s dinonaktifkan",
+    "notify.patches.toggle_failed": "Gagal memperbarui patch: %s"
   }
 }

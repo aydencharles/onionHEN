@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "cheats/cheat_engine_internal.h"
+#include "cheats/xml_patch_service.hpp"
 
 namespace onion::cheats {
 namespace {
@@ -416,6 +417,27 @@ bool copyString(std::string_view value, char *out, size_t capacity,
   return true;
 }
 
+void copyStringTruncatedUtf8(std::string_view value, char *out,
+                             size_t capacity) {
+  if (capacity == 0) {
+    return;
+  }
+  value = trim(value);
+  size_t len = value.size();
+  if (len >= capacity) {
+    len = capacity - 1;
+    /* Step back over UTF-8 continuation bytes (10xxxxxx) to stay valid UTF-8. */
+    while (len > 0 &&
+           (static_cast<unsigned char>(value[len]) & 0xc0u) == 0x80u) {
+      --len;
+    }
+  }
+  if (len > 0) {
+    std::memcpy(out, value.data(), len);
+  }
+  out[len] = '\0';
+}
+
 bool versionMatches(std::string_view versions, std::string_view target) {
   while (!versions.empty()) {
     const size_t comma = versions.find(',');
@@ -604,6 +626,15 @@ bool parseJumpSize(std::string_view value, uint16_t &out) {
   return true;
 }
 
+bool hasHexAlpha(std::string_view value) {
+  for (char c : value) {
+    if ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool parseTypedInteger(std::string_view value, size_t width, uint64_t &out) {
   value = trim(value);
   bool negative = false;
@@ -619,6 +650,9 @@ bool parseTypedInteger(std::string_view value, size_t width, uint64_t &out) {
   } else if (!value.empty() &&
              (value.front() == '#' || value.front() == '$')) {
     value.remove_prefix(1);
+    base = 16;
+  } else if (!negative && hasHexAlpha(value)) {
+    /* Upstream PS-Game-Patch occasionally omits 0x on hex literals (e.g. "6a0159"). */
     base = 16;
   }
   uint64_t number = 0;
@@ -657,7 +691,7 @@ bool decodeBytes(std::string_view value, uint8_t *out, size_t capacity,
     digits.push_back(c);
   }
   if (digits.empty() || (digits.size() & 1) != 0 ||
-      digits.size() / 2 > capacity || digits.size() / 2 > 255) {
+      digits.size() / 2 > capacity) {
     return false;
   }
   for (size_t i = 0; i < digits.size(); i += 2) {
@@ -937,11 +971,11 @@ bool buildMetadata(const std::vector<XmlNode> &nodes, const XmlNode &metadata,
     return false;
   }
   if (!copyString(name, entry.name, sizeof(entry.name), true) ||
-      !copyString(app_elf, entry.module_name, sizeof(entry.module_name), true) ||
-      !copyString(note, entry.description, sizeof(entry.description), false)) {
-    reason = "missing or oversized Name/AppElf/Note";
+      !copyString(app_elf, entry.module_name, sizeof(entry.module_name), true)) {
+    reason = "missing or oversized Name/AppElf";
     return false;
   }
+  copyStringTruncatedUtf8(note, entry.description, sizeof(entry.description));
   const std::vector<const XmlNode *> patch_lists =
       childrenNamed(nodes, metadata, "PatchList");
   if (patch_lists.size() != 1) {
@@ -1132,7 +1166,8 @@ public:
       return -1;
     }
 
-    std::snprintf(out.name, sizeof(out.name), "Illusion PS-Game-Patch XML");
+    std::snprintf(out.name, sizeof(out.name), "XML Game Patch");
+    bool title_populated = false;
     const std::vector<const XmlNode *> metadata_nodes =
         childrenNamed(nodes, root, "Metadata");
     size_t accepted = 0;
@@ -1177,6 +1212,29 @@ public:
         onion_cheat_file_clear(&out);
         return -1;
       }
+      if (!title_populated) {
+        const std::string_view game_title = nodeValue(nodes, *metadata, "Title");
+        if (!game_title.empty()) {
+          copyStringTruncatedUtf8(game_title, out.name, sizeof(out.name));
+          title_populated = true;
+        }
+      }
+      const std::string_view author_field = nodeValue(nodes, *metadata, "Author");
+      if (!author_field.empty()) {
+        std::string_view remaining = author_field;
+        while (!remaining.empty()) {
+          const size_t sep = remaining.find(',');
+          const std::string_view part = trim(remaining.substr(0, sep));
+          if (!part.empty()) {
+            std::string author_str(part);
+            (void)onion_cheat_file_add_author(&out, author_str.c_str());
+          }
+          if (sep == std::string_view::npos) {
+            break;
+          }
+          remaining.remove_prefix(sep + 1);
+        }
+      }
       if (out.process[0] == '\0') {
         std::snprintf(out.process, sizeof(out.process), "%s", entry.module_name);
       }
@@ -1198,6 +1256,44 @@ private:
   std::string target_title_id_;
   std::string target_version_;
 };
+
+bool inspectPsGamePatchXmlSummary(const uint8_t *data, size_t size,
+                                  PsGamePatchXmlSummary &out) {
+  out = {};
+  XmlDocumentParser parser;
+  if (!parser.parse(data, size)) {
+    return false;
+  }
+  const std::vector<XmlNode> &nodes = parser.nodes();
+  const XmlNode &root = nodes[nodes[0].children[0]];
+  if (root.name != "Patch") {
+    return false;
+  }
+  const std::vector<const XmlNode *> title_lists =
+      childrenNamed(nodes, root, "TitleID");
+  if (title_lists.size() != 1) {
+    return false;
+  }
+  for (const XmlNode *id : childrenNamed(nodes, *title_lists.front(), "ID")) {
+    const std::string tid = uppercaseAscii(trim(id->text));
+    if (!tid.empty()) {
+      out.title_ids.push_back(tid);
+    }
+  }
+  if (out.title_ids.empty()) {
+    return false;
+  }
+  const std::vector<const XmlNode *> metas =
+      childrenNamed(nodes, root, "Metadata");
+  for (const XmlNode *meta : metas) {
+    const std::string_view title = nodeValue(nodes, *meta, "Title");
+    if (!title.empty()) {
+      out.game_title.assign(title);
+      break;
+    }
+  }
+  return true;
+}
 
 std::unique_ptr<ICheatParser> makePsGamePatchXmlParser() {
   return std::make_unique<PsGamePatchXmlParser>();

@@ -41,6 +41,9 @@ void bootstrap_filesystem_create_directories(void) {
   mkdir("/data/OnionHEN/plugins", 0777);
   mkdir("/data/OnionHEN/assets", 0777);
   mkdir("/data/OnionHEN/games", 0777);
+  mkdir("/data/OnionHEN/patches", 0777);
+  mkdir("/data/OnionHEN/patches/xml", 0777);
+  mkdir("/data/OnionHEN/patches/state", 0777);
 }
 
 bool bootstrap_filesystem_mount_system(void) {

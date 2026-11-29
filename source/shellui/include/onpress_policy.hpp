@@ -20,6 +20,7 @@ enum class OnPressDomain : unsigned char {
   PluginConfig,
   AutoPayloads,
   Cheats,
+  Patches,
   Account,
   Progress,
   RemotePlay,
@@ -53,6 +54,9 @@ constexpr OnPressDomain onpress_domain_for_page(Page page) {
     return OnPressDomain::AutoPayloads;
   case Page::Cheats:
     return OnPressDomain::Cheats;
+  case Page::Patches:
+  case Page::PatchGame:
+    return OnPressDomain::Patches;
   case Page::Account:
     return OnPressDomain::Account;
   case Page::CheatProgress:

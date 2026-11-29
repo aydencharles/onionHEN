@@ -24,6 +24,7 @@ extern "C" {
 #include "cheats/cheat_service.hpp"
 #include "cheats/runtime.h"
 #include "cheats/sync/cheat_sync_service.hpp"
+#include "cheats/xml_patch_service.hpp"
 #include <cstdio>
 #include <cerrno>
 #include <cstdlib>
@@ -266,6 +267,219 @@ void handleIPC(clientArgs *client, std::string &inputStr,
       LOG_ERROR("Cheat toggle failed: %s", status.c_str());
       reply(sender_app, true, status);
     }
+    break;
+  }
+
+  case BREW_UTIL_LIST_PATCH_GAMES: {
+    const std::string request_id = std::to_string(
+        static_cast<unsigned long long>(g_cheat_request_id.fetch_add(1)));
+    const std::string shm_path =
+        "/user/data/OnionHEN/patch_games_" + request_id;
+    auto &patches = onion::cheats::XmlPatchService::instance();
+    patches.ensureDirs();
+    if (patches.exportInstalledGames(shm_path) == 0) {
+      reply(sender_app, false, shm_path);
+    } else {
+      reply(sender_app, true);
+    }
+    break;
+  }
+
+  case BREW_UTIL_GET_GAME_PATCHES: {
+    const std::string title_id =
+        std::string(onion_cjson::string_item(my_json.get(), "tid", ""));
+    const int pid = onion_cjson::int_item(my_json.get(), "pid");
+    const int appid = onion_cjson::int_item(my_json.get(), "appid");
+    const char *mode =
+        onion_cjson::string_item(my_json.get(), "mode", "browse");
+    if (std::strcmp(mode, "browse") != 0 && std::strcmp(mode, "runtime") != 0) {
+      LOG_ERROR("[patches] invalid list mode '%s'", mode);
+      reply(sender_app, true);
+      break;
+    }
+    char resolved_version[32] = {};
+    if (util_resolve_game_version(title_id.c_str(), resolved_version,
+                                  sizeof(resolved_version)) < 0 ||
+        resolved_version[0] == '\0') {
+      LOG_WARN("[patches] version unavailable for %s", title_id.c_str());
+      reply(sender_app, true);
+      break;
+    }
+    const std::string request_id = std::to_string(
+        static_cast<unsigned long long>(g_cheat_request_id.fetch_add(1)));
+    const std::string shm_path =
+        "/user/data/OnionHEN/" + title_id + "_patches_" + request_id;
+
+    onion::cheats::CheatRequest request;
+    request.mode = std::strcmp(mode, "runtime") == 0
+                       ? onion::cheats::CheatViewMode::Runtime
+                       : onion::cheats::CheatViewMode::Browse;
+    request.game = {title_id, resolved_version};
+    if (request.mode == onion::cheats::CheatViewMode::Runtime && pid > 0) {
+      onion::cheats::ProcessIdentity process;
+      process.pid = pid;
+      process.appid = appid;
+      process.process_name =
+          onion_cjson::string_item(my_json.get(), "process", "");
+      if (process.process_name.empty()) {
+        char name[ONION_PROC_PROCESS_NAME_LEN] = {};
+        if (sceKernelGetProcessName(process.pid, name) == 0) {
+          process.process_name = name;
+        }
+      }
+      const char *generation =
+          onion_cjson::string_item(my_json.get(), "generation", "");
+      if (generation[0] != '\0') {
+        char *end = nullptr;
+        errno = 0;
+        process.session_generation = std::strtoull(generation, &end, 10);
+        if (errno == ERANGE || end == generation || *end != '\0') {
+          process.session_generation = 0;
+        }
+      }
+      if (process.session_generation == 0) {
+        process.session_generation = 1;
+      }
+      if (process.valid()) {
+        request.process = process;
+      }
+    }
+
+    auto &patches = onion::cheats::XmlPatchService::instance();
+    patches.ensureDirs();
+    if (patches.exportGamePatches(request, shm_path) == 0) {
+      reply(sender_app, false, shm_path);
+    } else {
+      reply(sender_app, true);
+    }
+    break;
+  }
+
+  case BREW_UTIL_SET_GAME_PATCH: {
+    const std::string title_id =
+        std::string(onion_cjson::string_item(my_json.get(), "tid", ""));
+    const std::string patch_key =
+        std::string(onion_cjson::string_item(my_json.get(), "patch_key", ""));
+    const bool enabled = onion_cjson::bool_item(my_json.get(), "enabled");
+    const int pid = onion_cjson::int_item(my_json.get(), "pid");
+    const int appid = onion_cjson::int_item(my_json.get(), "appid");
+
+    char resolved_version[32] = {};
+    if (util_resolve_game_version(title_id.c_str(), resolved_version,
+                                  sizeof(resolved_version)) < 0 ||
+        resolved_version[0] == '\0') {
+      reply(sender_app, true, "version unavailable");
+      break;
+    }
+
+    std::optional<onion::cheats::ProcessIdentity> proc;
+    if (pid > 0) {
+      onion::cheats::ProcessIdentity p;
+      p.pid = pid;
+      p.appid = appid;
+      p.process_name = onion_cjson::string_item(my_json.get(), "process", "");
+      if (p.process_name.empty()) {
+        char name[ONION_PROC_PROCESS_NAME_LEN] = {};
+        if (sceKernelGetProcessName(p.pid, name) == 0) {
+          p.process_name = name;
+        }
+      }
+      const char *generation =
+          onion_cjson::string_item(my_json.get(), "generation", "");
+      if (generation[0] != '\0') {
+        char *end = nullptr;
+        errno = 0;
+        p.session_generation = std::strtoull(generation, &end, 10);
+        if (errno == ERANGE || end == generation || *end != '\0') {
+          p.session_generation = 0;
+        }
+      }
+      if (p.session_generation == 0) {
+        p.session_generation = 1;
+      }
+      if (p.valid()) {
+        proc = p;
+      }
+    }
+
+    std::string status;
+    auto &patches = onion::cheats::XmlPatchService::instance();
+    patches.ensureDirs();
+    if (patches.setPatchEnabled({title_id, resolved_version}, patch_key,
+                                enabled, proc, status) == 0) {
+      reply(sender_app, false, status);
+    } else {
+      reply(sender_app, true, status);
+    }
+    break;
+  }
+
+  case BREW_UTIL_APPLY_GAME_PATCHES: {
+    const int pid = onion_cjson::int_item(my_json.get(), "pid");
+    const int appid = onion_cjson::int_item(my_json.get(), "appid");
+    const std::string title_id =
+        std::string(onion_cjson::string_item(my_json.get(), "tid", ""));
+    std::string proc_name =
+        std::string(onion_cjson::string_item(my_json.get(), "process", ""));
+
+    onion::cheats::PatchStateStore store;
+    if (store.countEnabled(title_id) == 0) {
+      reply(sender_app, false, "none");
+      break;
+    }
+
+    char resolved_version[32] = {};
+    if (util_resolve_game_version(title_id.c_str(), resolved_version,
+                                  sizeof(resolved_version)) < 0 ||
+        resolved_version[0] == '\0') {
+      LOG_WARN("[patches] auto-apply skipped: version unavailable for %s",
+               title_id.c_str());
+      reply(sender_app, false, "no_version");
+      break;
+    }
+
+    if (proc_name.empty() && pid > 0) {
+      char name[ONION_PROC_PROCESS_NAME_LEN] = {};
+      if (sceKernelGetProcessName(pid, name) == 0) {
+        proc_name = name;
+      }
+    }
+    if (proc_name.empty()) {
+      proc_name = "eboot.bin";
+    }
+
+    onion::cheats::ProcessIdentity proc;
+    proc.pid = pid;
+    proc.appid = appid;
+    proc.process_name = proc_name;
+    proc.session_generation = 1;
+
+    onion::cheats::XmlPatchApplySummary summary;
+    auto &patches = onion::cheats::XmlPatchService::instance();
+    if (patches.applyOnLaunch({title_id, resolved_version}, proc, summary) ==
+        0) {
+      const char *label = !summary.game_name.empty() ? summary.game_name.c_str()
+                                                     : title_id.c_str();
+      if (summary.applied > 0) {
+        onion_notify(true, "notify.patches.auto_applied",
+                     static_cast<int>(summary.applied), label);
+      } else if (summary.failed > 0) {
+        onion_notify(true, "notify.patches.auto_failed",
+                     static_cast<int>(summary.failed), label);
+      }
+      reply(sender_app, false, "ok");
+    } else {
+      reply(sender_app, true, "failed");
+    }
+    break;
+  }
+
+  case BREW_UTIL_CLEAR_GAME_PATCHES: {
+    const int pid = onion_cjson::int_item(my_json.get(), "pid");
+    const std::string title_id =
+        std::string(onion_cjson::string_item(my_json.get(), "tid", ""));
+    onion::cheats::XmlPatchService::instance().onAppExited(pid, title_id);
+    reply(sender_app, false, "ok");
     break;
   }
   case BREW_UTIL_LAUNCH_ELFLDR:

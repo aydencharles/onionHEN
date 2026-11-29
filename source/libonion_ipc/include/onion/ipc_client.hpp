@@ -114,6 +114,17 @@ public:
   bool ToggleGameCheat(const std::string &session_id,
                        const std::string &cheat_key, bool enabled,
                        std::string &cheat_status);
+  bool ListPatchGames(std::string &out_path);
+  bool GetGamePatches(const std::string &tid, std::string &out_path,
+                      const std::string &mode, int pid = 0, int appid = 0,
+                      const std::string &process = {}, uint64_t generation = 0);
+  bool SetGamePatch(const std::string &tid, const std::string &patch_key,
+                    bool enabled, std::string &patch_status, int pid = 0,
+                    int appid = 0, const std::string &process = {},
+                    uint64_t generation = 0);
+  bool ApplyGamePatches(int pid, uint32_t appid, const std::string &tid,
+                        const std::string &process, std::string &status);
+  bool ClearGamePatches(int pid, const std::string &tid);
   bool DownloadCheats(const char *catalog, const char *mirror,
                       std::string &out);
   bool CheatSyncStatus(std::string &out);

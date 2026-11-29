@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Avaa kansio",
     "file_browser.action.install_pkg": "Valitse asentaaksesi",
     "file_browser.action.import_payload": "Tuo Payloadina",
-    "file_browser.action.import_patch": "Tuo koodina / korjauksena",
+    "file_browser.action.import_patch": "Tuo XML-paikkauksiin",
     "file_browser.action.import_sprx": "Tuo SPRX:nä",
     "file_browser.root.internal": "Sisäinen tallennustila",
     "file_browser.root.external": "Ulkoinen asema",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "%s on jo kohdassa «Laajennukset». Korvataanko?",
     "file_browser.confirm.import_sprx_fmt": "Tuodaanko %s kohtaan «SPRX»?\nVoit ottaa sen käyttöön myöhemmin SPRX-valikosta.",
     "file_browser.confirm.replace_sprx_fmt": "%s on jo kohdassa «SPRX». Korvataanko?",
-    "file_browser.confirm.import_patch_fmt": "Tuodaanko %s kohtaan «Koodit»?\nAvaa Koodit-valikko pelissä käyttääksesi sitä.",
-    "file_browser.confirm.replace_patch_fmt": "%s on jo kohdassa «Koodit». Korvataanko?",
+    "file_browser.confirm.import_patch_fmt": "Tuodaanko %s XML-pelipaikkauksiin (/data/OnionHEN/patches/xml/)?",
+    "file_browser.confirm.replace_patch_fmt": "%s on jo XML-pelipaikkauksissa. Korvataanko?",
     "file_browser.confirm_phrase.install": "Asenna,Peruuta",
     "file_browser.confirm_phrase.import": "Tuo,Peruuta",
-    "file_browser.confirm_phrase.replace": "Korvaa,Peruuta"
+    "file_browser.confirm_phrase.replace": "Korvaa,Peruuta",
+    "patches.link": "Pelipäivitykset (XML)",
+    "patches.link.sub": "Määritä XML-pelipaikkaukset etukäteen (käytössä automaattisesti pelin käynnistyessä)",
+    "patches.game_menu": "★ OnionHEN-pelipaikkaukset",
+    "patches.title_fmt": "OnionHEN-pelipaikkaukset - %s - %s",
+    "patches.missing": "Vastaavia XML-paikkauksia ei löytynyt (tallenna .xml-tiedostot kansioon /data/OnionHEN/patches/xml/)",
+    "patches.next_launch_hint": "Käytössä olevat paikkaukset otetaan automaattisesti käyttöön pelin seuraavalla käynnistyskerralla.",
+    "patches.status.applied": "Käytössä käynnissä olevassa pelissä",
+    "patches.status.enabled_next": "Käytössä (seuraavasta käynnistyksestä)",
+    "patches.empty_dir": "Ei XML-paikkauksia. Kopioi .xml-tiedostot kansioon /data/OnionHEN/patches/xml/ tai tuo ne Tiedostonhallinnasta.",
+    "patches.enabled_count_fmt": "%d käytössä",
+    "file_browser.action.import_cheat": "Tuo huijauksiin",
+    "file_browser.confirm.import_cheat_fmt": "Tuodaanko %s huijauskirjastoon?",
+    "file_browser.confirm.replace_cheat_fmt": "%s on jo huijauskirjastossa. Korvataanko?"
   },
   "notifications": {
     "notify.payload.config_invalid": "Anna kokonaisluku väliltä 0–%d.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s on jo olemassa",
     "notify.file_browser.too_large_fmt": "%s on liian suuri tuotavaksi",
     "notify.file_browser.import_failed_fmt": "Tiedoston %s tuonti epäonnistui. Tarkista tiedoston luettavuus ja yritä uudelleen",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nTätä tiedostotyyppiä ei voi avata suoraan"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nTätä tiedostotyyppiä ei voi avata suoraan",
+    "notify.patches.auto_applied": "Käytössä %d pelipaikkausta (%s)",
+    "notify.patches.auto_failed": "%d pelipaikkauksen käyttöönotto epäonnistui (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s käytössä (seuraavasta käynnistyksestä)",
+    "notify.patches.toggle_disabled": "%s poistettu käytöstä",
+    "notify.patches.toggle_failed": "Paikkauksen päivitys epäonnistui: %s"
   }
 }

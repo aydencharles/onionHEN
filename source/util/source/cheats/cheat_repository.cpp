@@ -114,12 +114,12 @@ std::vector<ScannedCandidate> scanMatchingPaths(
     }
     const char *extension =
         onion_cheat_extension_for_rank(parts.extension_rank);
-    const bool unversioned_xml =
-        parts.version[0] == '\0' && extension != nullptr &&
-        std::strcmp(extension, "xml") == 0;
+    /* XML game patches live in /data/OnionHEN/patches/xml/ with their own lifecycle. */
+    if (extension != nullptr && std::strcmp(extension, "xml") == 0) {
+      continue;
+    }
     if (strcasecmp(parts.title_id, title_id) != 0 ||
-        (!unversioned_xml &&
-         std::strcmp(parts.version, version.c_str()) != 0)) {
+        std::strcmp(parts.version, version.c_str()) != 0) {
       continue;
     }
     if (!isRegularEntry(ONION_CHEATS_DIR, entry)) {

@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Άνοιγμα φακέλου",
     "file_browser.action.install_pkg": "Επιλέξτε για εγκατάσταση",
     "file_browser.action.import_payload": "Εισαγωγή ως Payload",
-    "file_browser.action.import_patch": "Εισαγωγή ως cheat / patch",
+    "file_browser.action.import_patch": "Εισαγωγή στα XML patches",
     "file_browser.action.import_sprx": "Εισαγωγή ως SPRX",
     "file_browser.root.internal": "Εσωτερικός χώρος αποθήκευσης",
     "file_browser.root.external": "Εξωτερικός δίσκος",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "Το %s υπάρχει ήδη στα «Πρόσθετα». Αντικατάσταση;",
     "file_browser.confirm.import_sprx_fmt": "Εισαγωγή του %s στο «SPRX»;\nΣτη συνέχεια μπορείτε να το ενεργοποιήσετε από τη λίστα SPRX.",
     "file_browser.confirm.replace_sprx_fmt": "Το %s υπάρχει ήδη στο «SPRX». Αντικατάσταση;",
-    "file_browser.confirm.import_patch_fmt": "Εισαγωγή του %s στο «Cheat»;\nΑνοίξτε το μενού Cheat μέσα στο παιχνίδι για να το χρησιμοποιήσετε.",
-    "file_browser.confirm.replace_patch_fmt": "Το %s υπάρχει ήδη στο «Cheat». Αντικατάσταση;",
+    "file_browser.confirm.import_patch_fmt": "Εισαγωγή του %s στα XML patches (/data/OnionHEN/patches/xml/);",
+    "file_browser.confirm.replace_patch_fmt": "Το %s υπάρχει ήδη στα XML patches. Αντικατάσταση;",
     "file_browser.confirm_phrase.install": "Εγκατάσταση,Άκυρο",
     "file_browser.confirm_phrase.import": "Εισαγωγή,Άκυρο",
-    "file_browser.confirm_phrase.replace": "Αντικατάσταση,Άκυρο"
+    "file_browser.confirm_phrase.replace": "Αντικατάσταση,Άκυρο",
+    "patches.link": "Επιδιορθώσεις παιχνιδιών (XML)",
+    "patches.link.sub": "Προρύθμιση XML patches (εφαρμόζονται αυτόματα κατά την εκκίνηση)",
+    "patches.game_menu": "★ Επιδιορθώσεις OnionHEN",
+    "patches.title_fmt": "Επιδιορθώσεις OnionHEN - %s - %s",
+    "patches.missing": "Δεν βρέθηκαν συμβατά XML patches (τοποθετήστε αρχεία .xml στο /data/OnionHEN/patches/xml/)",
+    "patches.next_launch_hint": "Τα ενεργοποιημένα patches θα εφαρμοστούν αυτόματα στην επόμενη εκκίνηση.",
+    "patches.status.applied": "Ενεργό στο τρέχον παιχνίδι",
+    "patches.status.enabled_next": "Ενεργό (στην επόμενη εκκίνηση)",
+    "patches.empty_dir": "Δεν υπάρχουν XML patches. Αντιγράψτε .xml στο /data/OnionHEN/patches/xml/ ή εισαγάγετε από τη Διαχείριση αρχείων.",
+    "patches.enabled_count_fmt": "%d ενεργά",
+    "file_browser.action.import_cheat": "Εισαγωγή στα cheats",
+    "file_browser.confirm.import_cheat_fmt": "Εισαγωγή του %s στη βιβλιοθήκη cheats;",
+    "file_browser.confirm.replace_cheat_fmt": "Το %s υπάρχει ήδη στη βιβλιοθήκη cheats. Αντικατάσταση;"
   },
   "notifications": {
     "notify.payload.config_invalid": "Εισαγάγετε ακέραιο από 0 έως %d.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "Το %s υπάρχει ήδη",
     "notify.file_browser.too_large_fmt": "Το %s είναι πολύ μεγάλο για εισαγωγή",
     "notify.file_browser.import_failed_fmt": "Αποτυχία εισαγωγής του %s. Ελέγξτε το αρχείο και δοκιμάστε ξανά",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nΑυτός ο τύπος αρχείου δεν μπορεί να ανοιχτεί απευθείας"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nΑυτός ο τύπος αρχείου δεν μπορεί να ανοιχτεί απευθείας",
+    "notify.patches.auto_applied": "Εφαρμόστηκαν %d patches παιχνιδιού (%s)",
+    "notify.patches.auto_failed": "Αποτυχία εφαρμογής %d patches (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s ενεργοποιήθηκε (στην επόμενη εκκίνηση)",
+    "notify.patches.toggle_disabled": "%s απενεργοποιήθηκε",
+    "notify.patches.toggle_failed": "Αποτυχία ενημέρωσης patch: %s"
   }
 }

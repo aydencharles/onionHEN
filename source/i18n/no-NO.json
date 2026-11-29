@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Åpne mappe",
     "file_browser.action.install_pkg": "Velg for å installere",
     "file_browser.action.import_payload": "Importer som Payload",
-    "file_browser.action.import_patch": "Importer som juksekode / patch",
+    "file_browser.action.import_patch": "Importer til XML-patcher",
     "file_browser.action.import_sprx": "Importer som SPRX",
     "file_browser.root.internal": "Intern lagring",
     "file_browser.root.external": "Ekstern disk",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "%s finnes allerede i «Plugins». Erstatte?",
     "file_browser.confirm.import_sprx_fmt": "Importere %s til «SPRX»?\nDu kan aktivere den i SPRX-menyen etterpå.",
     "file_browser.confirm.replace_sprx_fmt": "%s finnes allerede i «SPRX». Erstatte?",
-    "file_browser.confirm.import_patch_fmt": "Importere %s til «Juksekoder»?\nÅpne Juksekoder-menyen i spillet for å bruke den.",
-    "file_browser.confirm.replace_patch_fmt": "%s finnes allerede i «Juksekoder». Erstatte?",
+    "file_browser.confirm.import_patch_fmt": "Importere %s til XML-spillpatcher (/data/OnionHEN/patches/xml/)?",
+    "file_browser.confirm.replace_patch_fmt": "%s finnes allerede i XML-spillpatcher. Erstatte?",
     "file_browser.confirm_phrase.install": "Installer,Avbryt",
     "file_browser.confirm_phrase.import": "Importer,Avbryt",
-    "file_browser.confirm_phrase.replace": "Erstatt,Avbryt"
+    "file_browser.confirm_phrase.replace": "Erstatt,Avbryt",
+    "patches.link": "Spillpatcher (XML)",
+    "patches.link.sub": "Forhåndskonfigurer XML-spillpatcher (brukes automatisk ved spillstart)",
+    "patches.game_menu": "★ OnionHEN Spillpatcher",
+    "patches.title_fmt": "OnionHEN Spillpatcher - %s - %s",
+    "patches.missing": "Ingen samsvarende XML-patcher funnet (plasser .xml-filer i /data/OnionHEN/patches/xml/)",
+    "patches.next_launch_hint": "Aktiverte patcher brukes automatisk neste gang dette spillet starter.",
+    "patches.status.applied": "Aktiv i kjørende spill",
+    "patches.status.enabled_next": "Aktivert (neste oppstart)",
+    "patches.empty_dir": "Ingen XML-patcher funnet. Kopier .xml-filer til /data/OnionHEN/patches/xml/ eller importer via Filbehandler.",
+    "patches.enabled_count_fmt": "%d aktivert",
+    "file_browser.action.import_cheat": "Importer til juksekoder",
+    "file_browser.confirm.import_cheat_fmt": "Importere %s til juksekodebiblioteket?",
+    "file_browser.confirm.replace_cheat_fmt": "%s finnes allerede i juksekodebiblioteket. Erstatte?"
   },
   "notifications": {
     "notify.payload.config_invalid": "Angi et heltall fra 0 til %d.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s finnes allerede",
     "notify.file_browser.too_large_fmt": "%s er for stor til å importeres",
     "notify.file_browser.import_failed_fmt": "Kunne ikke importere %s. Kontroller at filen kan leses, og prøv igjen",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nDenne filtypen kan ikke åpnes direkte"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nDenne filtypen kan ikke åpnes direkte",
+    "notify.patches.auto_applied": "Brukte %d spillpatch(er) (%s)",
+    "notify.patches.auto_failed": "Kunne ikke bruke %d spillpatch(er) (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s aktivert (ved neste oppstart)",
+    "notify.patches.toggle_disabled": "%s deaktivert",
+    "notify.patches.toggle_failed": "Kunne ikke oppdatere patch: %s"
   }
 }

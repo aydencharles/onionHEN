@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "打开文件夹",
     "file_browser.action.install_pkg": "点击安装",
     "file_browser.action.import_payload": "点击导入为 Payload",
-    "file_browser.action.import_patch": "点击导入为金手指/补丁",
+    "file_browser.action.import_patch": "导入到游戏补丁库",
     "file_browser.action.import_sprx": "点击导入为 SPRX",
     "file_browser.root.internal": "本机存储",
     "file_browser.root.external": "外接硬盘",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "「插件」里已有同名文件 %s，要覆盖替换吗？",
     "file_browser.confirm.import_sprx_fmt": "确定要将 %s 导入到「SPRX」吗？\n导入后可在 SPRX 列表中启用。",
     "file_browser.confirm.replace_sprx_fmt": "「SPRX」里已有同名文件 %s，要覆盖替换吗？",
-    "file_browser.confirm.import_patch_fmt": "确定要将 %s 导入到「金手指」吗？\n导入后进入对应游戏即可在金手指菜单中使用。",
-    "file_browser.confirm.replace_patch_fmt": "「金手指」里已有同名文件 %s，要覆盖替换吗？",
+    "file_browser.confirm.import_patch_fmt": "确认将 %s 导入到 XML 游戏补丁库（/data/OnionHEN/patches/xml/）吗？",
+    "file_browser.confirm.replace_patch_fmt": "XML 游戏补丁库中已存在 %s，要替换吗？",
     "file_browser.confirm_phrase.install": "安装,取消",
     "file_browser.confirm_phrase.import": "导入,取消",
-    "file_browser.confirm_phrase.replace": "覆盖,取消"
+    "file_browser.confirm_phrase.replace": "覆盖,取消",
+    "patches.link": "游戏补丁 (XML)",
+    "patches.link.sub": "预先开关 XML 游戏补丁（启动游戏时自动生效）",
+    "patches.game_menu": "★ OnionHEN 游戏补丁",
+    "patches.title_fmt": "OnionHEN 游戏补丁 - %s - %s",
+    "patches.missing": "未找到匹配的 XML 游戏补丁（请将 .xml 放到 /data/OnionHEN/patches/xml/）",
+    "patches.next_launch_hint": "已开启的补丁会在下次启动此游戏时自动生效。",
+    "patches.status.applied": "已在当前游戏中生效",
+    "patches.status.enabled_next": "已开启（下次启动生效）",
+    "patches.empty_dir": "暂无 XML 游戏补丁。请将 .xml 文件放到 /data/OnionHEN/patches/xml/，或通过文件管理器导入。",
+    "patches.enabled_count_fmt": "已开启 %d 个",
+    "file_browser.action.import_cheat": "导入到金手指库",
+    "file_browser.confirm.import_cheat_fmt": "确认将 %s 导入到金手指库吗？",
+    "file_browser.confirm.replace_cheat_fmt": "金手指库中已存在 %s，要替换吗？"
   },
   "notifications": {
     "notify.pkg.install_started": "系统安装器已接受安装请求，请在系统通知中查看进度。",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "已存在同名文件 %s",
     "notify.file_browser.too_large_fmt": "%s 文件太大，无法导入",
     "notify.file_browser.import_failed_fmt": "导入 %s 失败，请确认文件可读后重试",
-    "notify.file_browser.file_info_fmt": "%s（%s）\n暂不支持直接打开此类文件"
+    "notify.file_browser.file_info_fmt": "%s（%s）\n暂不支持直接打开此类文件",
+    "notify.patches.auto_applied": "已自动应用 %d 个游戏补丁 (%s)",
+    "notify.patches.auto_failed": "有 %d 个游戏补丁应用失败 (%s)",
+    "notify.patches.toggle_live": "%s：%s",
+    "notify.patches.toggle_next_launch": "已开启 %s（下次启动游戏时生效）",
+    "notify.patches.toggle_disabled": "已关闭 %s",
+    "notify.patches.toggle_failed": "切换游戏补丁失败：%s"
   }
 }

@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "เปิดโฟลเดอร์",
     "file_browser.action.install_pkg": "กดเพื่อติดตั้ง",
     "file_browser.action.import_payload": "กดเพื่อนำเข้าเป็น Payload",
-    "file_browser.action.import_patch": "กดเพื่อนำเข้าเป็นสูตรโกง / แพตช์",
+    "file_browser.action.import_patch": "นำเข้าไปยังแพตช์ XML",
     "file_browser.action.import_sprx": "กดเพื่อนำเข้าเป็น SPRX",
     "file_browser.root.internal": "ที่เก็บข้อมูลภายใน",
     "file_browser.root.external": "ไดรฟ์ภายนอก",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "มี %s อยู่ใน «ปลั๊กอิน» แล้ว ต้องการเขียนทับหรือไม่?",
     "file_browser.confirm.import_sprx_fmt": "ต้องการนำเข้า %s ไปยัง «SPRX» หรือไม่?\nหลังจากนั้นสามารถเปิดใช้งานได้จากรายการ SPRX",
     "file_browser.confirm.replace_sprx_fmt": "มี %s อยู่ใน «SPRX» แล้ว ต้องการเขียนทับหรือไม่?",
-    "file_browser.confirm.import_patch_fmt": "ต้องการนำเข้า %s ไปยัง «สูตรโกง» หรือไม่?\nเปิดเมนูสูตรโกงในเกมเพื่อใช้งาน",
-    "file_browser.confirm.replace_patch_fmt": "มี %s อยู่ใน «สูตรโกง» แล้ว ต้องการเขียนทับหรือไม่?",
+    "file_browser.confirm.import_patch_fmt": "นำเข้า %s ไปยังแพตช์เกม XML (/data/OnionHEN/patches/xml/) หรือไม่?",
+    "file_browser.confirm.replace_patch_fmt": "มี %s อยู่ในแพตช์เกม XML แล้ว ต้องการแทนที่หรือไม่?",
     "file_browser.confirm_phrase.install": "ติดตั้ง,ยกเลิก",
     "file_browser.confirm_phrase.import": "นำเข้า,ยกเลิก",
-    "file_browser.confirm_phrase.replace": "เขียนทับ,ยกเลิก"
+    "file_browser.confirm_phrase.replace": "เขียนทับ,ยกเลิก",
+    "patches.link": "แพตช์เกม (XML)",
+    "patches.link.sub": "ตั้งค่าแพตช์เกม XML ล่วงหน้า (ใช้งานอัตโนมัติเมื่อเปิดเกม)",
+    "patches.game_menu": "★ แพตช์เกม OnionHEN",
+    "patches.title_fmt": "แพตช์เกม OnionHEN - %s - %s",
+    "patches.missing": "ไม่พบแพตช์ XML ที่ตรงกัน (วางไฟล์ .xml ไว้ที่ /data/OnionHEN/patches/xml/)",
+    "patches.next_launch_hint": "แพตช์ที่เปิดไว้จะทำงานอัตโนมัติในครั้งถัดไปที่เปิดเกมนี้",
+    "patches.status.applied": "ใช้งานอยู่ในเกมที่กำลังเปิด",
+    "patches.status.enabled_next": "เปิดไว้ (มีผลเมื่อเปิดเกมครั้งถัดไป)",
+    "patches.empty_dir": "ยังไม่มีแพตช์ XML คัดลอกไฟล์ .xml ไปที่ /data/OnionHEN/patches/xml/ หรือนำเข้าผ่านตัวจัดการไฟล์",
+    "patches.enabled_count_fmt": "เปิดใช้งาน %d รายการ",
+    "file_browser.action.import_cheat": "นำเข้าไปยังสูตรโกง",
+    "file_browser.confirm.import_cheat_fmt": "นำเข้า %s ไปยังคลังสูตรโกงหรือไม่?",
+    "file_browser.confirm.replace_cheat_fmt": "มี %s อยู่ในคลังสูตรโกงแล้ว ต้องการแทนที่หรือไม่?"
   },
   "notifications": {
     "notify.pkg.install_started": "ตัวติดตั้งระบบรับคำขอแล้ว ติดตามความคืบหน้าได้ในการแจ้งเตือน",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "มี %s อยู่แล้ว",
     "notify.file_browser.too_large_fmt": "%s มีขนาดใหญ่เกินไป ไม่สามารถนำเข้าได้",
     "notify.file_browser.import_failed_fmt": "นำเข้า %s ไม่สำเร็จ โปรดตรวจสอบไฟล์แล้วลองอีกครั้ง",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nไม่สามารถเปิดไฟล์ประเภทนี้โดยตรงได้"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nไม่สามารถเปิดไฟล์ประเภทนี้โดยตรงได้",
+    "notify.patches.auto_applied": "ใช้งานแพตช์เกมอัตโนมัติ %d รายการ (%s)",
+    "notify.patches.auto_failed": "ใช้งานแพตช์เกมไม่สำเร็จ %d รายการ (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "เปิดใช้ %s แล้ว (มีผลเมื่อเปิดเกมครั้งถัดไป)",
+    "notify.patches.toggle_disabled": "ปิดใช้ %s แล้ว",
+    "notify.patches.toggle_failed": "อัปเดตแพตช์ไม่สำเร็จ: %s"
   }
 }

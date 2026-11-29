@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Otwórz folder",
     "file_browser.action.install_pkg": "Wybierz, aby zainstalować",
     "file_browser.action.import_payload": "Importuj jako Payload",
-    "file_browser.action.import_patch": "Importuj jako cheat / łatkę",
+    "file_browser.action.import_patch": "Importuj do łatek XML",
     "file_browser.action.import_sprx": "Importuj jako SPRX",
     "file_browser.root.internal": "Pamięć wewnętrzna",
     "file_browser.root.external": "Dysk zewnętrzny",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "%s istnieje już w „Wtyczki”. Zastąpić?",
     "file_browser.confirm.import_sprx_fmt": "Zaimportować %s do „SPRX”?\nPotem możesz go włączyć z listy SPRX.",
     "file_browser.confirm.replace_sprx_fmt": "%s istnieje już w „SPRX”. Zastąpić?",
-    "file_browser.confirm.import_patch_fmt": "Zaimportować %s do „Cheaty”?\nOtwórz menu cheatów w grze, aby go użyć.",
-    "file_browser.confirm.replace_patch_fmt": "%s istnieje już w „Cheaty”. Zastąpić?",
+    "file_browser.confirm.import_patch_fmt": "Zaimportować %s do łatek XML (/data/OnionHEN/patches/xml/)?",
+    "file_browser.confirm.replace_patch_fmt": "%s już istnieje w łatkach XML. Zastąpić?",
     "file_browser.confirm_phrase.install": "Zainstaluj,Anuluj",
     "file_browser.confirm_phrase.import": "Importuj,Anuluj",
-    "file_browser.confirm_phrase.replace": "Zastąp,Anuluj"
+    "file_browser.confirm_phrase.replace": "Zastąp,Anuluj",
+    "patches.link": "Łatki gier (XML)",
+    "patches.link.sub": "Konfiguruj łatki XML (stosowane automatycznie przy uruchomieniu gry)",
+    "patches.game_menu": "★ Łatki gier OnionHEN",
+    "patches.title_fmt": "Łatki gier OnionHEN - %s - %s",
+    "patches.missing": "Nie znaleziono pasujących łatek XML (umieść pliki .xml w /data/OnionHEN/patches/xml/)",
+    "patches.next_launch_hint": "Włączone łatki zostaną automatycznie zastosowane przy następnym uruchomieniu gry.",
+    "patches.status.applied": "Aktywna w uruchomionej grze",
+    "patches.status.enabled_next": "Włączona (od następnego uruchomienia)",
+    "patches.empty_dir": "Brak łatek XML. Skopiuj pliki .xml do /data/OnionHEN/patches/xml/ lub zaimportuj je w Menedżerze plików.",
+    "patches.enabled_count_fmt": "Włączono: %d",
+    "file_browser.action.import_cheat": "Importuj do kodów",
+    "file_browser.confirm.import_cheat_fmt": "Zaimportować %s do biblioteki kodów?",
+    "file_browser.confirm.replace_cheat_fmt": "%s już istnieje w bibliotece kodów. Zastąpić?"
   },
   "notifications": {
     "notify.pkg.install_started": "Instalator systemu przyjął żądanie. Śledź postęp w Powiadomieniach.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s już istnieje",
     "notify.file_browser.too_large_fmt": "%s jest za duży, aby go zaimportować",
     "notify.file_browser.import_failed_fmt": "Nie udało się zaimportować %s. Sprawdź plik i spróbuj ponownie",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nTego typu pliku nie można otworzyć bezpośrednio"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nTego typu pliku nie można otworzyć bezpośrednio",
+    "notify.patches.auto_applied": "Zastosowano %d łatkę/i gry (%s)",
+    "notify.patches.auto_failed": "Nie udało się zastosować %d łatki/ek (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s włączona (przy następnym uruchomieniu)",
+    "notify.patches.toggle_disabled": "%s wyłączona",
+    "notify.patches.toggle_failed": "Błąd aktualizacji łatki: %s"
   }
 }

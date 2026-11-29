@@ -605,6 +605,186 @@ void generate_cheats_xml(std::string& new_xml, std::string& not_open_tid,
   new_xml = page.build();
 }
 
+static void render_game_patches_page(std::string& new_xml,
+                                     const std::string& list_id,
+                                     const std::string& target_tid,
+                                     bool show_back_hint) {
+  (void)show_back_hint;
+  int appid = -1;
+  std::string running_tid;
+  const bool game_open = Get_Running_App_TID(running_tid, appid);
+  const bool is_running_target = game_open && running_tid == target_tid;
+
+  onion_bigapp_process_t process{};
+  int process_result = -1;
+  if (is_running_target) {
+    process_result = onion_resolve_running_bigapp(&process);
+  }
+  const bool have_process = process.pid > 0 &&
+                            process.session_generation != 0 &&
+                            process.process_name[0] != '\0';
+  const bool runtime_request =
+      is_running_target && have_process &&
+      (process_result == 0 || process_result == -2);
+
+  IPC_Client& client = IPC_Client::getInstance(true);
+  std::string patch_path;
+  std::string json_string;
+  if (client.GetGamePatches(target_tid, patch_path,
+                            runtime_request ? "runtime" : "browse",
+                            runtime_request ? process.pid : 0,
+                            runtime_request ? process.appid : 0,
+                            runtime_request ? process.process_name : "",
+                            runtime_request ? process.session_generation : 0)) {
+    json_string = read_file_to_string(patch_path.c_str());
+    unlink(patch_path.c_str());
+  }
+
+  onion_cjson::Root res_json(json_string);
+  std::string display_ver = toolbox_i18n::tr("cheats.ver_unknown");
+  if (res_json) {
+    const std::string version =
+        onion_cjson::string_item(res_json.get(), "version", "");
+    if (!version.empty()) {
+      display_ver = version;
+    }
+  }
+
+  ps5ui::Page page(list_id, toolbox_i18n::format("patches.title_fmt",
+                                                 target_tid.c_str(),
+                                                 display_ver.c_str()));
+  if (!res_json) {
+    page.label("id_patch_missing", toolbox_i18n::tr("patches.missing"),
+               ps5ui::Style::Center);
+    new_xml = page.build();
+    return;
+  }
+
+  const std::string game_name =
+      onion_cjson::string_item(res_json.get(), "name", target_tid.c_str());
+  page.label("id_patch_game_title", "★ " + game_name + " ★",
+             ps5ui::Style::Center);
+
+  const std::string authors = join_authors(res_json.get());
+  page.label("id_patch_credits",
+             toolbox_i18n::format("cheats.authors_fmt", authors.c_str()),
+             ps5ui::Style::Center);
+
+  if (!is_running_target) {
+    page.label("id_patch_hint_next_launch",
+               toolbox_i18n::tr("patches.next_launch_hint"),
+               ps5ui::Style::Center);
+  }
+
+  cJSON* patches = cJSON_GetObjectItem(res_json.get(), "patches");
+  if (!cJSON_IsArray(patches) || cJSON_GetArraySize(patches) == 0) {
+    page.label("id_patch_none", toolbox_i18n::tr("patches.missing"),
+               ps5ui::Style::Center);
+    new_xml = page.build();
+    return;
+  }
+
+  const int count = cJSON_GetArraySize(patches);
+  for (int i = 0; i < count; ++i) {
+    cJSON* item = cJSON_GetArrayItem(patches, i);
+    if (!cJSON_IsObject(item))
+      continue;
+    const std::string key = onion_cjson::string_item(item, "key", "");
+    const std::string name = onion_cjson::string_item(item, "name", "");
+    if (key.empty() || name.empty())
+      continue;
+    const std::string desc = onion_cjson::string_item(item, "description", "");
+    const std::string module = onion_cjson::string_item(item, "module", "");
+    const bool enabled = onion_cjson::bool_item(item, "enabled");
+    const bool applied = onion_cjson::bool_item(item, "applied");
+
+    std::string sub;
+    if (is_running_target && applied) {
+      sub = toolbox_i18n::tr("patches.status.applied");
+    } else if (enabled) {
+      sub = toolbox_i18n::tr("patches.status.enabled_next");
+    }
+    if (!module.empty() && module != "eboot.bin") {
+      if (!sub.empty())
+        sub += " · ";
+      sub += module;
+    }
+    if (!desc.empty()) {
+      if (!sub.empty())
+        sub += " · ";
+      sub += desc;
+    }
+
+    const std::string ctrl_id = "id_patch_" + target_tid + "|" + key;
+    g_ui.set_patch_toggle(ctrl_id, enabled);
+    page.toggle(ctrl_id, name, enabled,
+                sub.empty() ? std::nullopt : std::optional<std::string>(sub));
+  }
+
+  new_xml = page.build();
+}
+
+void generate_patches_xml(std::string& new_xml, std::string& not_open_tid,
+                          bool running_as_debug_settings,
+                          bool show_while_not_open) {
+  const std::string list_id =
+      running_as_debug_settings ? "id_debug_settings" : "id_patches_list";
+
+  if (show_while_not_open && !not_open_tid.empty()) {
+    render_game_patches_page(new_xml, list_id, not_open_tid, false);
+    return;
+  }
+
+  int appid = -1;
+  std::string running_tid;
+  if (Get_Running_App_TID(running_tid, appid) && !running_tid.empty()) {
+    render_game_patches_page(new_xml, list_id, running_tid, false);
+    return;
+  }
+
+  /* No game running: list every game that has XML patches in /data/OnionHEN/patches/xml/. */
+  IPC_Client& client = IPC_Client::getInstance(true);
+  std::string list_path;
+  std::string json_string;
+  if (client.ListPatchGames(list_path)) {
+    json_string = read_file_to_string(list_path.c_str());
+    unlink(list_path.c_str());
+  }
+
+  ps5ui::Page page(list_id, toolbox_i18n::tr("patches.link"));
+  onion_cjson::Root res_json(json_string);
+  cJSON* games = res_json ? cJSON_GetObjectItem(res_json.get(), "games") : nullptr;
+  if (!cJSON_IsArray(games) || cJSON_GetArraySize(games) == 0) {
+    page.label("id_patches_empty", toolbox_i18n::tr("patches.empty_dir"),
+               ps5ui::Style::Center);
+    new_xml = page.build();
+    return;
+  }
+
+  const int count = cJSON_GetArraySize(games);
+  for (int i = 0; i < count; ++i) {
+    cJSON* g = cJSON_GetArrayItem(games, i);
+    if (!cJSON_IsObject(g))
+      continue;
+    const std::string tid = onion_cjson::string_item(g, "titleId", "");
+    const std::string title = onion_cjson::string_item(g, "name", tid.c_str());
+    const int enabled_count = onion_cjson::int_item(g, "enabledCount");
+    if (tid.empty())
+      continue;
+    std::string sub = tid;
+    if (enabled_count > 0) {
+      sub += " · ";
+      sub += toolbox_i18n::format("patches.enabled_count_fmt", enabled_count);
+    }
+    page.link("id_patch_game_" + tid, title, toolbox::patch_game_xml(tid), sub);
+  }
+  new_xml = page.build();
+}
+
+void generate_patch_game_xml(std::string& new_xml, const std::string& tid) {
+  render_game_patches_page(new_xml, "id_patch_game_page", tid, true);
+}
+
 namespace {
 
 constexpr const char* kIconPkg =
@@ -698,8 +878,10 @@ void append_toolbox_payloads_group(ps5ui::Group& g) {
 }
 
 void append_toolbox_game_group(ps5ui::Group& g) {
-  g.link("id_cheats", toolbox_i18n::tr("cheats.link"), "cheats.xml",
-         toolbox_i18n::tr("cheats.link.sub"), kIconCheats)
+  g.link("id_patches", toolbox_i18n::tr("patches.link"), "patches.xml",
+         toolbox_i18n::tr("patches.link.sub"), kIconCheats)
+      .link("id_cheats", toolbox_i18n::tr("cheats.link"), "cheats.xml",
+            toolbox_i18n::tr("cheats.link.sub"), kIconCheats)
       .button("id_download_cheats", toolbox_i18n::tr("cheats.repo.download"),
               toolbox_i18n::tr("cheats.repo.download.desc"), std::nullopt,
               kIconDownload, ps5ui::Style::None,

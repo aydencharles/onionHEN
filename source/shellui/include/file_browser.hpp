@@ -36,6 +36,7 @@ enum class FileKind : unsigned char {
   Pkg,
   Payload,
   Plugin,
+  Cheat,
   Patch,
   Sprx,
   Other,
@@ -53,6 +54,7 @@ struct DestinationDirs {
   std::string payloads = "/user/data/OnionHEN/payloads";
   std::string plugins = "/user/data/OnionHEN/plugins";
   std::string cheats = "/user/data/OnionHEN/cheats";
+  std::string patches = "/user/data/OnionHEN/patches/xml";
   std::string sprx = "/user/data/OnionHEN/sprx";
 };
 

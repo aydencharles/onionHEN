@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "فتح المجلد",
     "file_browser.action.install_pkg": "اضغط للتثبيت",
     "file_browser.action.import_payload": "اضغط للاستيراد كحمولة",
-    "file_browser.action.import_patch": "اضغط للاستيراد كباتش / غش",
+    "file_browser.action.import_patch": "استيراد إلى تصحيحات XML",
     "file_browser.action.import_sprx": "اضغط للاستيراد كـ SPRX",
     "file_browser.root.internal": "التخزين الداخلي",
     "file_browser.root.external": "القرص الخارجي",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "%s موجود بالفعل في «الإضافات». هل تريد استبداله؟",
     "file_browser.confirm.import_sprx_fmt": "هل تريد استيراد %s إلى «SPRX»؟\nيمكنك تفعيله لاحقًا من قائمة SPRX.",
     "file_browser.confirm.replace_sprx_fmt": "%s موجود بالفعل في «SPRX». هل تريد استبداله؟",
-    "file_browser.confirm.import_patch_fmt": "هل تريد استيراد %s إلى «الغش»؟\nافتح قائمة الغش داخل اللعبة لاستخدامه.",
-    "file_browser.confirm.replace_patch_fmt": "%s موجود بالفعل في «الغش». هل تريد استبداله؟",
+    "file_browser.confirm.import_patch_fmt": "استيراد %s إلى تصحيحات XML (/data/OnionHEN/patches/xml/)؟",
+    "file_browser.confirm.replace_patch_fmt": "%s موجود بالفعل في تصحيحات XML. هل تريد استبداله؟",
     "file_browser.confirm_phrase.install": "تثبيت,إلغاء",
     "file_browser.confirm_phrase.import": "استيراد,إلغاء",
-    "file_browser.confirm_phrase.replace": "استبدال,إلغاء"
+    "file_browser.confirm_phrase.replace": "استبدال,إلغاء",
+    "patches.link": "تصحيحات الألعاب (XML)",
+    "patches.link.sub": "إعداد تصحيحات XML مسبقاً (تُطبّق تلقائياً عند تشغيل اللعبة)",
+    "patches.game_menu": "★ تصحيحات ألعاب OnionHEN",
+    "patches.title_fmt": "تصحيحات ألعاب OnionHEN - %s - %s",
+    "patches.missing": "لم يتم العثور على تصحيحات XML مطابقة (ضع ملفات .xml في /data/OnionHEN/patches/xml/)",
+    "patches.next_launch_hint": "تُطبّق التصحيحات المفعّلة تلقائياً عند تشغيل هذه اللعبة في المرة القادمة.",
+    "patches.status.applied": "نشط في اللعبة الجارية",
+    "patches.status.enabled_next": "مفعّل (عند التشغيل القادم)",
+    "patches.empty_dir": "لا توجد تصحيحات XML. انسخ ملفات .xml إلى /data/OnionHEN/patches/xml/ أو استوردها عبر مدير الملفات.",
+    "patches.enabled_count_fmt": "مفعّل: %d",
+    "file_browser.action.import_cheat": "استيراد إلى الغش",
+    "file_browser.confirm.import_cheat_fmt": "استيراد %s إلى مكتبة الغش؟",
+    "file_browser.confirm.replace_cheat_fmt": "%s موجود بالفعل في مكتبة الغش. هل تريد استبداله؟"
   },
   "notifications": {
     "notify.pkg.install_started": "قبل مثبّت النظام طلب الحزمة. تابع التقدم في الإشعارات.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s موجود بالفعل",
     "notify.file_browser.too_large_fmt": "حجم %s كبير جدًا للاستيراد",
     "notify.file_browser.import_failed_fmt": "فشل استيراد %s. تأكد من إمكانية قراءة الملف وحاول مجددًا",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nلا يمكن فتح هذا النوع من الملفات مباشرة"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nلا يمكن فتح هذا النوع من الملفات مباشرة",
+    "notify.patches.auto_applied": "تم تطبيق %d من تصحيحات اللعبة (%s)",
+    "notify.patches.auto_failed": "فشل تطبيق %d من تصحيحات اللعبة (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "تم تفعيل %s (عند التشغيل القادم)",
+    "notify.patches.toggle_disabled": "تم تعطيل %s",
+    "notify.patches.toggle_failed": "فشل تحديث التصحيح: %s"
   }
 }

@@ -39,8 +39,8 @@ static int test_classification_and_filters(void) {
   TEST_ASSERT_TRUE(classify_file("Game.PKG") == FileKind::Pkg);
   TEST_ASSERT_TRUE(classify_file("ftpsrv.elf") == FileKind::Payload);
   TEST_ASSERT_TRUE(classify_file("PPSA12345.XML") == FileKind::Patch);
-  TEST_ASSERT_TRUE(classify_file("CUSA00001_01.00.json") == FileKind::Patch);
-  TEST_ASSERT_TRUE(classify_file("cheat.ShnExt") == FileKind::Patch);
+  TEST_ASSERT_TRUE(classify_file("CUSA00001_01.00.json") == FileKind::Cheat);
+  TEST_ASSERT_TRUE(classify_file("cheat.ShnExt") == FileKind::Cheat);
   TEST_ASSERT_TRUE(classify_file("overlay.prx") == FileKind::Sprx);
   TEST_ASSERT_TRUE(classify_file("menu.SPRX") == FileKind::Sprx);
   TEST_ASSERT_TRUE(classify_file("readme.txt") == FileKind::Other);
@@ -52,6 +52,7 @@ static int test_classification_and_filters(void) {
   TEST_ASSERT_TRUE(!matches_filter(FileKind::Payload, FilterMode::Pkg));
   TEST_ASSERT_TRUE(matches_filter(FileKind::Payload, FilterMode::Payload));
   TEST_ASSERT_TRUE(matches_filter(FileKind::Patch, FilterMode::Patch));
+  TEST_ASSERT_TRUE(matches_filter(FileKind::Cheat, FilterMode::Patch));
   TEST_ASSERT_TRUE(matches_filter(FileKind::Other, FilterMode::All));
 
   TEST_ASSERT_TRUE(filter_mode_from_key("all") == FilterMode::All);
@@ -70,6 +71,7 @@ static int test_list_filter_and_import(void) {
   DestinationDirs dst;
   dst.payloads = join_path(tmp, "dst/payloads");
   dst.cheats = join_path(tmp, "dst/cheats");
+  dst.patches = join_path(tmp, "dst/patches/xml");
   dst.sprx = join_path(tmp, "dst/sprx");
 
   TEST_ASSERT_TRUE(mkdir_tree(sub_dir.c_str()));
@@ -102,7 +104,7 @@ static int test_list_filter_and_import(void) {
                        join_path(src_dir, "PPSA00001.xml"), "PPSA00001.xml",
                        FileKind::Patch, dst, false, &out_path) ==
                    ImportStatus::Completed);
-  TEST_ASSERT_TRUE(if_exists(join_path(dst.cheats, "PPSA00001.xml").c_str()));
+  TEST_ASSERT_TRUE(if_exists(join_path(dst.patches, "PPSA00001.xml").c_str()));
   TEST_ASSERT_TRUE(import_file_to_destination(
                        join_path(src_dir, "PPSA00001.xml"), "PPSA00001.xml",
                        FileKind::Patch, dst, false, &out_path) ==
@@ -112,7 +114,7 @@ static int test_list_filter_and_import(void) {
                        FileKind::Patch, dst, true, &out_path) ==
                    ImportStatus::Replaced);
   TEST_ASSERT_TRUE(import_file_to_destination(
-                       join_path(dst.cheats, "PPSA00001.xml"), "PPSA00001.xml",
+                       join_path(dst.patches, "PPSA00001.xml"), "PPSA00001.xml",
                        FileKind::Patch, dst, true, &out_path) ==
                    ImportStatus::AlreadySameFile);
 

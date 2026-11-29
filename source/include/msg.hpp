@@ -76,6 +76,13 @@ enum DaemonCommands : unsigned int {
   // needing a SystemService query (util is under PTRACE_AUTHID after launch).
   BREW_UTIL_SET_SYSTEM_LANG = 0x8000019u,
 
+  // Standalone XML Game Patch management (distinct lifecycle from runtime cheats).
+  BREW_UTIL_LIST_PATCH_GAMES = 0x800001Au,
+  BREW_UTIL_GET_GAME_PATCHES = 0x800001Bu,
+  BREW_UTIL_SET_GAME_PATCH = 0x800001Cu,
+  BREW_UTIL_APPLY_GAME_PATCHES = 0x800001Du,
+  BREW_UTIL_CLEAR_GAME_PATCHES = 0x800001Eu,
+
   // Crit daemon plugin management. Payloads contain only validated plugin IDs;
   // filesystem paths never cross the IPC boundary.
   BREW_PLUGIN_LIST = 0x9000100u,

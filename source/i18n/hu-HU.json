@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Mappa megnyitása",
     "file_browser.action.install_pkg": "Kiválasztás telepítéshez",
     "file_browser.action.import_payload": "Importálás Payloadként",
-    "file_browser.action.import_patch": "Importálás csalásként / patchként",
+    "file_browser.action.import_patch": "Importálás XML javításokhoz",
     "file_browser.action.import_sprx": "Importálás SPRX-ként",
     "file_browser.root.internal": "Belső tárhely",
     "file_browser.root.external": "Külső meghajtó",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "A(z) %s már létezik a „Bővítmények” között. Felülírja?",
     "file_browser.confirm.import_sprx_fmt": "Importálja a(z) %s fájlt az „SPRX” listába?\nEzután az SPRX menüben engedélyezheti.",
     "file_browser.confirm.replace_sprx_fmt": "A(z) %s már létezik az „SPRX” listában. Felülírja?",
-    "file_browser.confirm.import_patch_fmt": "Importálja a(z) %s fájlt a „Csalások” közé?\nA játékban nyissa meg a Csalások menüt a használatához.",
-    "file_browser.confirm.replace_patch_fmt": "A(z) %s már létezik a „Csalások” között. Felülírja?",
+    "file_browser.confirm.import_patch_fmt": "Importálod a(z) %s fájlt az XML javítások közé (/data/OnionHEN/patches/xml/)?",
+    "file_browser.confirm.replace_patch_fmt": "A(z) %s már létezik az XML javítások között. Felülírod?",
     "file_browser.confirm_phrase.install": "Telepítés,Mégse",
     "file_browser.confirm_phrase.import": "Importálás,Mégse",
-    "file_browser.confirm_phrase.replace": "Felülírás,Mégse"
+    "file_browser.confirm_phrase.replace": "Felülírás,Mégse",
+    "patches.link": "Játékjavítások (XML)",
+    "patches.link.sub": "XML játékjavítások előre beállítása (indításkor automatikusan aktiválódik)",
+    "patches.game_menu": "★ OnionHEN Játékjavítások",
+    "patches.title_fmt": "OnionHEN Játékjavítások - %s - %s",
+    "patches.missing": "Nem találhatók megfelelő XML javítások (tedd a .xml fájlokat a /data/OnionHEN/patches/xml/ mappába)",
+    "patches.next_launch_hint": "Az engedélyezett javítások a játék következő indításakor automatikusan érvénybe lépnek.",
+    "patches.status.applied": "Aktív a futó játékban",
+    "patches.status.enabled_next": "Engedélyezve (következő indításkor)",
+    "patches.empty_dir": "Nincsenek XML javítások. Másold a .xml fájlokat a /data/OnionHEN/patches/xml/ mappába, vagy importáld a Fájlkezelővel.",
+    "patches.enabled_count_fmt": "%d engedélyezve",
+    "file_browser.action.import_cheat": "Importálás csalásokhoz",
+    "file_browser.confirm.import_cheat_fmt": "Importálod a(z) %s fájlt a csalások közé?",
+    "file_browser.confirm.replace_cheat_fmt": "A(z) %s már létezik a csalások között. Felülírod?"
   },
   "notifications": {
     "notify.payload.config_invalid": "Adjon meg egy egész számot 0 és %d között.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s már létezik",
     "notify.file_browser.too_large_fmt": "%s túl nagy az importáláshoz",
     "notify.file_browser.import_failed_fmt": "%s importálása sikertelen. Ellenőrizze, hogy a fájl olvasható-e, majd próbálja újra",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nEz a fájltípus nem nyitható meg közvetlenül"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nEz a fájltípus nem nyitható meg közvetlenül",
+    "notify.patches.auto_applied": "%d játékjavítás alkalmazva (%s)",
+    "notify.patches.auto_failed": "%d játékjavítás alkalmazása sikertelen (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s engedélyezve (következő indításkor)",
+    "notify.patches.toggle_disabled": "%s kikapcsolva",
+    "notify.patches.toggle_failed": "A javítás frissítése sikertelen: %s"
   }
 }

@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Öppna mapp",
     "file_browser.action.install_pkg": "Välj för att installera",
     "file_browser.action.import_payload": "Importera som Payload",
-    "file_browser.action.import_patch": "Importera som fusk / patch",
+    "file_browser.action.import_patch": "Importera till XML-patchar",
     "file_browser.action.import_sprx": "Importera som SPRX",
     "file_browser.root.internal": "Intern lagring",
     "file_browser.root.external": "Extern enhet",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "%s finns redan i «Plugins». Ersätt?",
     "file_browser.confirm.import_sprx_fmt": "Importera %s till «SPRX»?\nDu kan sedan aktivera den i SPRX-menyn.",
     "file_browser.confirm.replace_sprx_fmt": "%s finns redan i «SPRX». Ersätt?",
-    "file_browser.confirm.import_patch_fmt": "Importera %s till «Fusk»?\nÖppna Fusk-menyn i spelet för att använda den.",
-    "file_browser.confirm.replace_patch_fmt": "%s finns redan i «Fusk». Ersätt?",
+    "file_browser.confirm.import_patch_fmt": "Importera %s till XML-spelpatchar (/data/OnionHEN/patches/xml/)?",
+    "file_browser.confirm.replace_patch_fmt": "%s finns redan i XML-spelpatchar. Ersätt?",
     "file_browser.confirm_phrase.install": "Installera,Avbryt",
     "file_browser.confirm_phrase.import": "Importera,Avbryt",
-    "file_browser.confirm_phrase.replace": "Ersätt,Avbryt"
+    "file_browser.confirm_phrase.replace": "Ersätt,Avbryt",
+    "patches.link": "Spelpatchar (XML)",
+    "patches.link.sub": "Förinställ XML-spelpatchar (tillämpas automatiskt när spelet startar)",
+    "patches.game_menu": "★ OnionHEN Spelpatchar",
+    "patches.title_fmt": "OnionHEN Spelpatchar - %s - %s",
+    "patches.missing": "Inga matchande XML-patchar hittades (lägg .xml-filer i /data/OnionHEN/patches/xml/)",
+    "patches.next_launch_hint": "Aktiverade patchar tillämpas automatiskt nästa gång spelet startas.",
+    "patches.status.applied": "Aktiv i pågående spel",
+    "patches.status.enabled_next": "Aktiverad (nästa start)",
+    "patches.empty_dir": "Inga XML-patchar hittades. Kopiera .xml-filer till /data/OnionHEN/patches/xml/ eller importera via Filhanteraren.",
+    "patches.enabled_count_fmt": "%d aktiverad(e)",
+    "file_browser.action.import_cheat": "Importera till fusk",
+    "file_browser.confirm.import_cheat_fmt": "Importera %s till fuskbiblioteket?",
+    "file_browser.confirm.replace_cheat_fmt": "%s finns redan i fuskbiblioteket. Ersätt?"
   },
   "notifications": {
     "notify.payload.config_invalid": "Ange ett heltal från 0 till %d.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s finns redan",
     "notify.file_browser.too_large_fmt": "%s är för stor för att importeras",
     "notify.file_browser.import_failed_fmt": "Kunde inte importera %s. Kontrollera att filen går att läsa och försök igen",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nDen här filtypen kan inte öppnas direkt"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nDen här filtypen kan inte öppnas direkt",
+    "notify.patches.auto_applied": "Tillämpade %d spelpatch(ar) (%s)",
+    "notify.patches.auto_failed": "Kunde inte tillämpa %d spelpatch(ar) (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s aktiverad (vid nästa start)",
+    "notify.patches.toggle_disabled": "%s inaktiverad",
+    "notify.patches.toggle_failed": "Kunde inte uppdatera patch: %s"
   }
 }

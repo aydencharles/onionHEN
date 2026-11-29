@@ -67,8 +67,10 @@ const std::string *destination_dir_for(FileKind kind,
     return &destinations.payloads;
   case FileKind::Plugin:
     return &destinations.plugins;
-  case FileKind::Patch:
+  case FileKind::Cheat:
     return &destinations.cheats;
+  case FileKind::Patch:
+    return &destinations.patches;
   case FileKind::Sprx:
     return &destinations.sprx;
   case FileKind::Directory:
@@ -135,6 +137,8 @@ const char *action_hint_key(FileKind kind, bool already_installed) {
     return "file_browser.action.import_payload";
   case FileKind::Plugin:
     return "file_browser.action.import_plugin";
+  case FileKind::Cheat:
+    return "file_browser.action.import_cheat";
   case FileKind::Patch:
     return "file_browser.action.import_patch";
   case FileKind::Sprx:
@@ -190,6 +194,14 @@ ConfirmSpec confirm_spec_for(const BrowserEntry &entry) {
                      ? "file_browser.confirm_phrase.replace"
                      : "file_browser.confirm_phrase.import";
     break;
+  case FileKind::Cheat:
+    msg_key = entry.already_installed
+                  ? "file_browser.confirm.replace_cheat_fmt"
+                  : "file_browser.confirm.import_cheat_fmt";
+    phrase_key = entry.already_installed
+                     ? "file_browser.confirm_phrase.replace"
+                     : "file_browser.confirm_phrase.import";
+    break;
   case FileKind::Patch:
     msg_key = entry.already_installed
                   ? "file_browser.confirm.replace_patch_fmt"
@@ -228,8 +240,9 @@ FileKind classify_file(std::string_view name) {
   if (ascii_iequals(ext, "elf"))
     return FileKind::Payload;
   if (ascii_iequals(ext, "json") || ascii_iequals(ext, "shn") ||
-      ascii_iequals(ext, "mc4") || ascii_iequals(ext, "shnext") ||
-      ascii_iequals(ext, "xml"))
+      ascii_iequals(ext, "mc4") || ascii_iequals(ext, "shnext"))
+    return FileKind::Cheat;
+  if (ascii_iequals(ext, "xml"))
     return FileKind::Patch;
   if (ascii_iequals(ext, "prx") || ascii_iequals(ext, "sprx"))
     return FileKind::Sprx;
@@ -247,7 +260,7 @@ bool matches_filter(FileKind kind, FilterMode mode) {
   case FilterMode::Payload:
     return kind == FileKind::Payload || kind == FileKind::Plugin;
   case FilterMode::Patch:
-    return kind == FileKind::Patch;
+    return kind == FileKind::Patch || kind == FileKind::Cheat;
   }
   return false;
 }
@@ -417,7 +430,9 @@ ImportStatus import_file_to_destination(const std::string &source_shellui_path,
   }
 
   const std::size_t max_bytes =
-      kind == FileKind::Patch ? kMaxPatchImportBytes : kMaxSprxImportBytes;
+      (kind == FileKind::Patch || kind == FileKind::Cheat)
+          ? kMaxPatchImportBytes
+          : kMaxSprxImportBytes;
   struct stat st {};
   if (::stat(source_shellui_path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) ||
       st.st_size <= 0)

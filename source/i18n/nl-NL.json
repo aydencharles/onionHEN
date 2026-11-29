@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Map openen",
     "file_browser.action.install_pkg": "Selecteer om te installeren",
     "file_browser.action.import_payload": "Importeren als Payload",
-    "file_browser.action.import_patch": "Importeren als cheat / patch",
+    "file_browser.action.import_patch": "Importeren naar XML-patches",
     "file_browser.action.import_sprx": "Importeren als SPRX",
     "file_browser.root.internal": "Interne opslag",
     "file_browser.root.external": "Externe schijf",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "%s bestaat al in ‘Plugins’. Vervangen?",
     "file_browser.confirm.import_sprx_fmt": "%s importeren naar ‘SPRX’?\nDaarna kun je het inschakelen in het SPRX-menu.",
     "file_browser.confirm.replace_sprx_fmt": "%s bestaat al in ‘SPRX’. Vervangen?",
-    "file_browser.confirm.import_patch_fmt": "%s importeren naar ‘Cheats’?\nOpen het Cheats-menu in de game om het te gebruiken.",
-    "file_browser.confirm.replace_patch_fmt": "%s bestaat al in ‘Cheats’. Vervangen?",
+    "file_browser.confirm.import_patch_fmt": "%s importeren naar XML-gamepatches (/data/OnionHEN/patches/xml/)?",
+    "file_browser.confirm.replace_patch_fmt": "%s bestaat al in XML-gamepatches. Vervangen?",
     "file_browser.confirm_phrase.install": "Installeren,Annuleren",
     "file_browser.confirm_phrase.import": "Importeren,Annuleren",
-    "file_browser.confirm_phrase.replace": "Vervangen,Annuleren"
+    "file_browser.confirm_phrase.replace": "Vervangen,Annuleren",
+    "patches.link": "Gamepatches (XML)",
+    "patches.link.sub": "Configureer XML-gamepatches vooraf (automatisch toegepast bij opstarten)",
+    "patches.game_menu": "★ OnionHEN Gamepatches",
+    "patches.title_fmt": "OnionHEN Gamepatches - %s - %s",
+    "patches.missing": "Geen overeenkomende XML-patches gevonden (plaats .xml-bestanden in /data/OnionHEN/patches/xml/)",
+    "patches.next_launch_hint": "Ingeschakelde patches worden automatisch toegepast bij de volgende start van deze game.",
+    "patches.status.applied": "Actief in huidige game",
+    "patches.status.enabled_next": "Ingeschakeld (volgende start)",
+    "patches.empty_dir": "Geen XML-patches gevonden. Kopieer .xml-bestanden naar /data/OnionHEN/patches/xml/ of importeer via Bestandsbeheer.",
+    "patches.enabled_count_fmt": "%d ingeschakeld",
+    "file_browser.action.import_cheat": "Importeren naar cheats",
+    "file_browser.confirm.import_cheat_fmt": "%s importeren naar de cheatbibliotheek?",
+    "file_browser.confirm.replace_cheat_fmt": "%s bestaat al in de cheatbibliotheek. Vervangen?"
   },
   "notifications": {
     "notify.payload.config_invalid": "Voer een geheel getal in van 0 tot %d.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s bestaat al",
     "notify.file_browser.too_large_fmt": "%s is te groot om te importeren",
     "notify.file_browser.import_failed_fmt": "Importeren van %s mislukt. Controleer of het bestand leesbaar is en probeer opnieuw",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nDit bestandstype kan niet direct worden geopend"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nDit bestandstype kan niet direct worden geopend",
+    "notify.patches.auto_applied": "%d gamepatch(es) toegepast (%s)",
+    "notify.patches.auto_failed": "Toepassen van %d gamepatch(es) mislukt (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s ingeschakeld (volgende start)",
+    "notify.patches.toggle_disabled": "%s uitgeschakeld",
+    "notify.patches.toggle_failed": "Patch bijwerken mislukt: %s"
   }
 }

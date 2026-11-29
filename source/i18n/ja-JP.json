@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "フォルダを開く",
     "file_browser.action.install_pkg": "選択してインストール",
     "file_browser.action.import_payload": "選択して Payload としてインポート",
-    "file_browser.action.import_patch": "選択してチート/パッチとしてインポート",
+    "file_browser.action.import_patch": "XML パッチへインポート",
     "file_browser.action.import_sprx": "選択して SPRX としてインポート",
     "file_browser.root.internal": "本体ストレージ",
     "file_browser.root.external": "外部ドライブ",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "「プラグイン」に同名のファイル %s があります。上書きしますか？",
     "file_browser.confirm.import_sprx_fmt": "%s を「SPRX」にインポートしますか？\nインポート後は SPRX 一覧から有効にできます。",
     "file_browser.confirm.replace_sprx_fmt": "「SPRX」に同名のファイル %s があります。上書きしますか？",
-    "file_browser.confirm.import_patch_fmt": "%s を「チート」にインポートしますか？\n対応ゲーム起動後、チートメニューから使用できます。",
-    "file_browser.confirm.replace_patch_fmt": "「チート」に同名のファイル %s があります。上書きしますか？",
+    "file_browser.confirm.import_patch_fmt": "%s を XML ゲームパッチ（/data/OnionHEN/patches/xml/）へインポートしますか？",
+    "file_browser.confirm.replace_patch_fmt": "XML ゲームパッチに %s が既にあります。上書きしますか？",
     "file_browser.confirm_phrase.install": "インストール,キャンセル",
     "file_browser.confirm_phrase.import": "インポート,キャンセル",
-    "file_browser.confirm_phrase.replace": "上書き,キャンセル"
+    "file_browser.confirm_phrase.replace": "上書き,キャンセル",
+    "patches.link": "ゲームパッチ (XML)",
+    "patches.link.sub": "XML ゲームパッチを事前設定（ゲーム起動時に自動適用）",
+    "patches.game_menu": "★ OnionHEN ゲームパッチ",
+    "patches.title_fmt": "OnionHEN ゲームパッチ - %s - %s",
+    "patches.missing": "一致する XML パッチが見つかりません（/data/OnionHEN/patches/xml/ に .xml を配置してください）",
+    "patches.next_launch_hint": "有効にしたパッチは次回ゲーム起動時に自動適用されます。",
+    "patches.status.applied": "実行中のゲームに適用済み",
+    "patches.status.enabled_next": "有効（次回起動時に適用）",
+    "patches.empty_dir": "XML パッチがありません。/data/OnionHEN/patches/xml/ に .xml を配置するか、ファイルマネージャーからインポートしてください。",
+    "patches.enabled_count_fmt": "%d 件有効",
+    "file_browser.action.import_cheat": "チートへインポート",
+    "file_browser.confirm.import_cheat_fmt": "%s をチートライブラリへインポートしますか？",
+    "file_browser.confirm.replace_cheat_fmt": "チートライブラリに %s が既にあります。上書きしますか？"
   },
   "notifications": {
     "notify.pkg.install_started": "システムインストーラーが要求を受け付けました。進捗はお知らせで確認できます。",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s はすでに存在します",
     "notify.file_browser.too_large_fmt": "%s はサイズが大きすぎるためインポートできません",
     "notify.file_browser.import_failed_fmt": "%s のインポートに失敗しました。読み取り可能か確認して再試行してください",
-    "notify.file_browser.file_info_fmt": "%s（%s）\nこの種類のファイルは直接開けません"
+    "notify.file_browser.file_info_fmt": "%s（%s）\nこの種類のファイルは直接開けません",
+    "notify.patches.auto_applied": "%d 件のゲームパッチを自動適用しました (%s)",
+    "notify.patches.auto_failed": "%d 件のゲームパッチ適用に失敗しました (%s)",
+    "notify.patches.toggle_live": "%s：%s",
+    "notify.patches.toggle_next_launch": "%s を有効化（次回起動時に適用）",
+    "notify.patches.toggle_disabled": "%s を無効化しました",
+    "notify.patches.toggle_failed": "パッチの更新に失敗しました：%s"
   }
 }

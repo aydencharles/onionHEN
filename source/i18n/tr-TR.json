@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "Klasörü aç",
     "file_browser.action.install_pkg": "Yüklemek için seçin",
     "file_browser.action.import_payload": "Payload olarak içe aktar",
-    "file_browser.action.import_patch": "Hile / yama olarak içe aktar",
+    "file_browser.action.import_patch": "XML Yamalarına aktar",
     "file_browser.action.import_sprx": "SPRX olarak içe aktar",
     "file_browser.root.internal": "Dahili depolama",
     "file_browser.root.external": "Harici disk",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "%s zaten «Eklentiler» içinde var. Üzerine yazılsın mı?",
     "file_browser.confirm.import_sprx_fmt": "%s dosyası «SPRX» bölümüne aktarılsın mı?\nArdından SPRX menüsünden etkinleştirebilirsiniz.",
     "file_browser.confirm.replace_sprx_fmt": "%s zaten «SPRX» içinde var. Üzerine yazılsın mı?",
-    "file_browser.confirm.import_patch_fmt": "%s dosyası «Hileler» bölümüne aktarılsın mı?\nKullanmak için oyun içinde Hileler menüsünü açın.",
-    "file_browser.confirm.replace_patch_fmt": "%s zaten «Hileler» içinde var. Üzerine yazılsın mı?",
+    "file_browser.confirm.import_patch_fmt": "%s XML oyun yamalarına (/data/OnionHEN/patches/xml/) aktarılsın mı?",
+    "file_browser.confirm.replace_patch_fmt": "%s XML oyun yamalarında zaten var. Değiştirilsin mi?",
     "file_browser.confirm_phrase.install": "Yükle,İptal",
     "file_browser.confirm_phrase.import": "İçe aktar,İptal",
-    "file_browser.confirm_phrase.replace": "Üzerine yaz,İptal"
+    "file_browser.confirm_phrase.replace": "Üzerine yaz,İptal",
+    "patches.link": "Oyun Yamaları (XML)",
+    "patches.link.sub": "XML oyun yamalarını önceden ayarlayın (oyun başlarken otomatik uygulanır)",
+    "patches.game_menu": "★ OnionHEN Oyun Yamaları",
+    "patches.title_fmt": "OnionHEN Oyun Yamaları - %s - %s",
+    "patches.missing": "Eşleşen XML yaması bulunamadı (.xml dosyalarını /data/OnionHEN/patches/xml/ klasörüne koyun)",
+    "patches.next_launch_hint": "Etkin yamalar bu oyun bir sonraki açıldığında otomatik uygulanır.",
+    "patches.status.applied": "Çalışan oyunda etkin",
+    "patches.status.enabled_next": "Etkin (sonraki başlatmada)",
+    "patches.empty_dir": "XML yaması yok. .xml dosyalarını /data/OnionHEN/patches/xml/ içine kopyalayın veya Dosya Yöneticisi ile içe aktarın.",
+    "patches.enabled_count_fmt": "%d etkin",
+    "file_browser.action.import_cheat": "Hilelere aktar",
+    "file_browser.confirm.import_cheat_fmt": "%s hile kitaplığına aktarılsın mı?",
+    "file_browser.confirm.replace_cheat_fmt": "%s hile kitaplığında zaten var. Değiştirilsin mi?"
   },
   "notifications": {
     "notify.payload.config_invalid": "0 ile %d arasında bir tam sayı girin.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s zaten var",
     "notify.file_browser.too_large_fmt": "%s içe aktarmak için çok büyük",
     "notify.file_browser.import_failed_fmt": "%s içe aktarılamadı. Dosyanın okunabilir olduğunu kontrol edip tekrar deneyin",
-    "notify.file_browser.file_info_fmt": "%s (%s)\nBu dosya türü doğrudan açılamaz"
+    "notify.file_browser.file_info_fmt": "%s (%s)\nBu dosya türü doğrudan açılamaz",
+    "notify.patches.auto_applied": "%d oyun yaması uygulandı (%s)",
+    "notify.patches.auto_failed": "%d oyun yaması uygulanamadı (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s etkinleştirildi (sonraki başlatmada)",
+    "notify.patches.toggle_disabled": "%s devre dışı bırakıldı",
+    "notify.patches.toggle_failed": "Yama güncellenemedi: %s"
   }
 }

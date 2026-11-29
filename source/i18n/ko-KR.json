@@ -389,7 +389,7 @@
     "file_browser.folder_tag": "폴더 열기",
     "file_browser.action.install_pkg": "선택하여 설치",
     "file_browser.action.import_payload": "선택하여 Payload로 가져오기",
-    "file_browser.action.import_patch": "선택하여 치트/패치로 가져오기",
+    "file_browser.action.import_patch": "XML 패치로 가져오기",
     "file_browser.action.import_sprx": "선택하여 SPRX로 가져오기",
     "file_browser.root.internal": "내부 스토리지",
     "file_browser.root.external": "외부 드라이브",
@@ -402,11 +402,24 @@
     "file_browser.confirm.replace_plugin_fmt": "「플러그인」에 %s 파일이 이미 있습니다. 덮어쓸까요?",
     "file_browser.confirm.import_sprx_fmt": "%s 파일을 「SPRX」로 가져올까요?\n가져온 뒤 SPRX 목록에서 활성화할 수 있습니다.",
     "file_browser.confirm.replace_sprx_fmt": "「SPRX」에 %s 파일이 이미 있습니다. 덮어쓸까요?",
-    "file_browser.confirm.import_patch_fmt": "%s 파일을 「치트」로 가져올까요?\n해당 게임을 실행한 뒤 치트 메뉴에서 사용할 수 있습니다.",
-    "file_browser.confirm.replace_patch_fmt": "「치트」에 %s 파일이 이미 있습니다. 덮어쓸까요?",
+    "file_browser.confirm.import_patch_fmt": "%s 파일을 XML 게임 패치(/data/OnionHEN/patches/xml/)로 가져올까요?",
+    "file_browser.confirm.replace_patch_fmt": "XML 게임 패치에 %s 파일이 이미 있습니다. 덮어쓸까요?",
     "file_browser.confirm_phrase.install": "설치,취소",
     "file_browser.confirm_phrase.import": "가져오기,취소",
-    "file_browser.confirm_phrase.replace": "덮어쓰기,취소"
+    "file_browser.confirm_phrase.replace": "덮어쓰기,취소",
+    "patches.link": "게임 패치 (XML)",
+    "patches.link.sub": "XML 게임 패치를 미리 설정합니다 (게임 실행 시 자동 적용)",
+    "patches.game_menu": "★ OnionHEN 게임 패치",
+    "patches.title_fmt": "OnionHEN 게임 패치 - %s - %s",
+    "patches.missing": "일치하는 XML 패치를 찾을 수 없습니다 (/data/OnionHEN/patches/xml/에 .xml 파일을 넣어 주세요)",
+    "patches.next_launch_hint": "활성화된 패치는 다음 게임 실행 시 자동으로 적용됩니다.",
+    "patches.status.applied": "실행 중인 게임에 적용됨",
+    "patches.status.enabled_next": "활성화됨 (다음 실행 시 적용)",
+    "patches.empty_dir": "XML 패치가 없습니다. /data/OnionHEN/patches/xml/에 .xml 파일을 복사하거나 파일 관리자에서 가져오세요.",
+    "patches.enabled_count_fmt": "%d개 활성화",
+    "file_browser.action.import_cheat": "치트로 가져오기",
+    "file_browser.confirm.import_cheat_fmt": "%s 파일을 치트 라이브러리로 가져올까요?",
+    "file_browser.confirm.replace_cheat_fmt": "치트 라이브러리에 %s 파일이 이미 있습니다. 덮어쓸까요?"
   },
   "notifications": {
     "notify.pkg.install_started": "시스템 설치 프로그램이 요청을 수락했습니다. 알림에서 진행 상태를 확인하세요.",
@@ -571,6 +584,12 @@
     "notify.file_browser.exists_fmt": "%s 파일이 이미 있습니다",
     "notify.file_browser.too_large_fmt": "%s 파일이 너무 커서 가져올 수 없습니다",
     "notify.file_browser.import_failed_fmt": "%s 가져오기 실패. 파일을 읽을 수 있는지 확인 후 다시 시도하세요",
-    "notify.file_browser.file_info_fmt": "%s (%s)\n이 파일 형식은 직접 열 수 없습니다"
+    "notify.file_browser.file_info_fmt": "%s (%s)\n이 파일 형식은 직접 열 수 없습니다",
+    "notify.patches.auto_applied": "게임 패치 %d개 자동 적용됨 (%s)",
+    "notify.patches.auto_failed": "게임 패치 %d개 적용 실패 (%s)",
+    "notify.patches.toggle_live": "%s: %s",
+    "notify.patches.toggle_next_launch": "%s 활성화됨 (다음 실행 시 적용)",
+    "notify.patches.toggle_disabled": "%s 비활성화됨",
+    "notify.patches.toggle_failed": "패치 변경 실패: %s"
   }
 }

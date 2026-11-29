@@ -14,9 +14,9 @@
 #include <time.h>
 #include <unistd.h>
 
-#if defined(__APPLE__)
-/* flock(2) lives in <sys/file.h> on the host build; FreeBSD exposes it via
- * <fcntl.h>, which is what the PS5 target uses. */
+#if defined(__APPLE__) || defined(__linux__)
+/* macOS and Linux declare flock(2) in <sys/file.h>. The PS5 target uses
+ * FreeBSD's declaration in <fcntl.h>. */
 #include <sys/file.h>
 #endif
 

@@ -101,6 +101,9 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 "https://github.com/keystone-engine/keystone/archive/refs/tags/$KEYSTONE_VERSION.tar.gz" | tar -xz
+          # GCC 15 no longer makes intptr_t available through transitive includes.
+          sed -i '/^#include <cstddef>/a #include <cstdint>' \
+            "keystone-$KEYSTONE_VERSION/llvm/include/llvm/ADT/STLExtras.h"
           # CMake 4.x removed OLD behavior for CMP0051; keystone 0.9.2 still sets it.
           sed -i 's/CMP0051 OLD/CMP0051 NEW/g' \
             "keystone-$KEYSTONE_VERSION/CMakeLists.txt" \

@@ -5,7 +5,7 @@
  *                          /data/OnionHEN/patches/state/ (per-TitleID JSON toggles)
  *   - Distinct lifecycle from runtime cheats:
  *       * Pre-configurable while the game is not running (Browse mode canToggle=true)
- *       * Automatically applied on game launch (BigAppStarted -> applyOnLaunch)
+ *       * Automatically applied on game launch (BigAppStarted -> apply_on_launch)
  *       * Live toggleable + original-byte reversible while the game is running
  *       * Never mutates upstream XML files so updates preserve user choices
  */
@@ -35,7 +35,7 @@ struct PsGamePatchXmlSummary {
 };
 
 /** Parse <TitleID><ID>...</ID></TitleID> and first <Metadata Title="..."> from a PS-Game-Patch XML buffer. */
-bool inspectPsGamePatchXmlSummary(const uint8_t *data, size_t size,
+bool inspect_ps_game_patch_xml_summary(const uint8_t *data, size_t size,
                                   PsGamePatchXmlSummary &out);
 
 struct InstalledPatchGame {
@@ -54,12 +54,12 @@ public:
 
   bool load(const std::string &title_id, PatchStateMap &out) const;
   bool save(const std::string &title_id, const PatchStateMap &state) const;
-  size_t countEnabled(const std::string &title_id) const;
+  size_t count_enabled(const std::string &title_id) const;
 
-  const std::string &stateDir() const { return state_dir_; }
+  const std::string &state_dir() const { return state_dir_; }
 
 private:
-  std::string pathFor(const std::string &title_id) const;
+  std::string path_for(const std::string &title_id) const;
   std::string state_dir_;
 };
 
@@ -68,11 +68,11 @@ public:
   explicit XmlPatchRepository(std::string xml_dir = {},
                               std::string state_dir = {});
 
-  std::vector<std::string> resolveFilesForTitle(
+  std::vector<std::string> resolve_files_for_title(
       const std::string &title_id, const std::string &version) const;
-  std::vector<InstalledPatchGame> listInstalledGames() const;
+  std::vector<InstalledPatchGame> list_installed_games() const;
 
-  const std::string &xmlDir() const { return xml_dir_; }
+  const std::string &xml_dir() const { return xml_dir_; }
 
 private:
   std::string xml_dir_;
@@ -102,23 +102,23 @@ public:
   XmlPatchService(const XmlPatchService &) = delete;
   XmlPatchService &operator=(const XmlPatchService &) = delete;
 
-  void ensureDirs() const;
+  void ensure_dirs() const;
 
   /** Export all games that have installed XML patches under patches/xml/. */
-  int exportInstalledGames(const std::string &out_path) const;
+  int export_installed_games(const std::string &out_path) const;
 
   /**
    * Export matching XML patches for request.game (both Browse and Runtime
    * produce canToggle=true because XML patches have persistent pre-launch state).
    */
-  int exportGamePatches(const CheatRequest &request,
+  int export_game_patches(const CheatRequest &request,
                         const std::string &out_path);
 
   /**
    * Persist enabled state for patch_key; if a matching game process is running,
    * also apply or restore live memory via CheatApplier.
    */
-  int setPatchEnabled(const GameKey &game, const std::string &patch_key,
+  int set_patch_enabled(const GameKey &game, const std::string &patch_key,
                       bool enabled,
                       const std::optional<ProcessIdentity> &process,
                       std::string &status);
@@ -127,11 +127,11 @@ public:
    * Auto-apply all persistently enabled XML patches when a Big App starts.
    * Returns 0 on fast no-op or completion, negative only on invalid arguments.
    */
-  int applyOnLaunch(const GameKey &game, const ProcessIdentity &process,
+  int apply_on_launch(const GameKey &game, const ProcessIdentity &process,
                     XmlPatchApplySummary &summary);
 
   /** Clear runtime tracking when a game process exits. */
-  void onAppExited(pid_t pid, const std::string &title_id);
+  void on_app_exited(pid_t pid, const std::string &title_id);
 
 private:
   struct LoadedXmlFile {
@@ -156,12 +156,12 @@ private:
     explicit RuntimeSession(const ICheatRuntime *rt) : applier(rt) {}
   };
 
-  bool isPidAlive(pid_t pid) const;
-  int loadMatchingXmlLocked(const GameKey &game,
+  bool is_pid_alive(pid_t pid) const;
+  int load_matching_xml_locked(const GameKey &game,
                             std::vector<std::unique_ptr<LoadedXmlFile>> &out) const;
-  bool ensureRuntimeLocked(const GameKey &game, const ProcessIdentity &process);
-  void syncRuntimeEnabledFromStateLocked(const PatchStateMap &state);
-  bool waitForModule(pid_t pid, int32_t appid, const char *module_name) const;
+  bool ensure_runtime_locked(const GameKey &game, const ProcessIdentity &process);
+  void sync_runtime_enabled_from_state_locked(const PatchStateMap &state);
+  bool wait_for_module(pid_t pid, int32_t appid, const char *module_name) const;
 
   std::string xml_dir_;
   std::string state_dir_;

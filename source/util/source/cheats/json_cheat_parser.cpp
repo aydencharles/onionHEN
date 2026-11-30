@@ -10,7 +10,7 @@
 namespace onion::cheats {
 namespace {
 
-bool copyStringItem(const cJSON *object, const char *key, char *out,
+bool copy_string_item(const cJSON *object, const char *key, char *out,
                     size_t out_size) {
   const char *value = onion_cjson::string_item(object, key);
   if (!value || out_size == 0) {
@@ -20,7 +20,7 @@ bool copyStringItem(const cJSON *object, const char *key, char *out,
   return true;
 }
 
-bool parseMemoryObject(const cJSON *object, onion_patch_t *patch) {
+bool parse_memory_object(const cJSON *object, onion_patch_t *patch) {
   const cJSON *offset = onion_cjson::item(object, "offset");
   const char *on = onion_cjson::string_item(object, "on");
   const char *off = onion_cjson::string_item(object, "off");
@@ -50,13 +50,13 @@ bool parseMemoryObject(const cJSON *object, onion_patch_t *patch) {
   return true;
 }
 
-bool parseModObject(const cJSON *object, const char *process_name,
+bool parse_mod_object(const cJSON *object, const char *process_name,
                     onion_cheat_entry_t *entry) {
   if (!cJSON_IsObject(object)) {
     return false;
   }
   std::memset(entry, 0, sizeof(*entry));
-  if (!copyStringItem(object, "name", entry->name, sizeof(entry->name))) {
+  if (!copy_string_item(object, "name", entry->name, sizeof(entry->name))) {
     return false;
   }
   const char *description = onion_cjson::string_item(object, "description", "");
@@ -68,7 +68,7 @@ bool parseModObject(const cJSON *object, const char *process_name,
   // relative to that module, not the file-level process (often eboot.bin).
   // An absent or empty key keeps the process fallback.
   char module_override[sizeof(entry->module_name)];
-  if (copyStringItem(object, "module_name", module_override,
+  if (copy_string_item(object, "module_name", module_override,
                      sizeof(module_override)) &&
       module_override[0] != '\0') {
     onion_cheat_copy_utf8(entry->module_name, sizeof(entry->module_name),
@@ -91,14 +91,14 @@ bool parseModObject(const cJSON *object, const char *process_name,
     if (onion_cheat_entry_ensure_patch(entry) != 0) {
       return false;
     }
-    if (parseMemoryObject(patch_json, &entry->patches[entry->patch_count])) {
+    if (parse_memory_object(patch_json, &entry->patches[entry->patch_count])) {
       ++entry->patch_count;
     }
   }
   return true;
 }
 
-void parseAuthorArray(const cJSON *root, const char *key,
+void parse_author_array(const cJSON *root, const char *key,
                       onion_cheat_file_t &out) {
   const cJSON *authors = onion_cjson::item(root, key);
   if (!cJSON_IsArray(authors)) {
@@ -113,7 +113,7 @@ void parseAuthorArray(const cJSON *root, const char *key,
   }
 }
 
-void clearEntry(onion_cheat_entry_t &entry) {
+void clear_entry(onion_cheat_entry_t &entry) {
   if (entry.patches) {
     onion_cheat_secure_zero(entry.patches,
                             entry.patch_capacity * sizeof(onion_patch_t));
@@ -138,14 +138,14 @@ public:
     }
 
     onion_cheat_file_clear(&out);
-    if (!copyStringItem(root.get(), "process", out.process,
+    if (!copy_string_item(root.get(), "process", out.process,
                         sizeof(out.process)) ||
-        !copyStringItem(root.get(), "name", out.name, sizeof(out.name))) {
+        !copy_string_item(root.get(), "name", out.name, sizeof(out.name))) {
       return -1;
     }
 
-    parseAuthorArray(root.get(), "credits", out);
-    parseAuthorArray(root.get(), "authors", out);
+    parse_author_array(root.get(), "credits", out);
+    parse_author_array(root.get(), "authors", out);
 
     const cJSON *mods = onion_cjson::item(root.get(), "mods");
     if (!cJSON_IsArray(mods)) {
@@ -157,12 +157,12 @@ public:
         continue;
       }
       onion_cheat_entry_t entry{};
-      if (!parseModObject(mod, out.process, &entry) || entry.patch_count == 0) {
-        clearEntry(entry);
+      if (!parse_mod_object(mod, out.process, &entry) || entry.patch_count == 0) {
+        clear_entry(entry);
         continue;
       }
       if (onion_cheat_file_ensure_cheat(&out) != 0) {
-        clearEntry(entry);
+        clear_entry(entry);
         break;
       }
       out.cheats[out.cheat_count] = entry;
@@ -172,7 +172,7 @@ public:
   }
 };
 
-std::unique_ptr<ICheatParser> makeJsonCheatParser() {
+std::unique_ptr<ICheatParser> make_json_cheat_parser() {
   return std::make_unique<JsonCheatParser>();
 }
 

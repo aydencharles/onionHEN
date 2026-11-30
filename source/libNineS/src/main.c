@@ -14,7 +14,7 @@
 
 #include <dlfcn.h>
 
-bool Inject_Toolbox(int pid, uint8_t * elf)
+bool inject_toolbox(int pid, uint8_t * elf)
 {                                  
     if(pid < 0 || !elf){
         notify_send("Invalid ToolBox arguments");

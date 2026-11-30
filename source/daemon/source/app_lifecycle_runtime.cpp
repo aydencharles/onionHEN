@@ -76,14 +76,14 @@ public:
         (void)sceKernelGetProcessName(event.app.pid, proc_name);
       }
       std::string status;
-      (void)IPC_Client::getInstance(true).ApplyGamePatches(
+      (void)IPC_Client::get_instance(true).apply_game_patches(
           event.app.pid, event.app.app_id, event.app.title_id, proc_name,
           status);
       break;
     }
     case onion::lifecycle::EventType::BigAppExited:
-      (void)IPC_Client::getInstance(true).ClearGamePatches(event.app.pid,
-                                                           event.app.title_id);
+      (void)IPC_Client::get_instance(true).clear_game_patches(event.app.pid,
+                                                              event.app.title_id);
       break;
     }
     return true;

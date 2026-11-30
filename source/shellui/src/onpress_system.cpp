@@ -141,7 +141,7 @@ static OnPressResult id_ui_lang(OnPressContext &ctx) {
   LOG_DEBUG("UI language: %s", onion::language_name(v));
   toolbox_i18n::apply_system_or_ui_lang(v);
   /* Language is process-local. This only re-reads config.ini in daemon/util
-     (LoadSettings); it does not inject or restart SceShellUI. Cheat toasts
+     (load_settings); it does not inject or restart SceShellUI. Cheat toasts
      are sent by util, so it must apply the new language too. */
   ctx.reload_main = true;
   ctx.reload_util = true;
@@ -177,7 +177,7 @@ static OnPressResult id_enable_fan_speed(OnPressContext &ctx) {
     return OnPressResult::EarlyReturn;
   }
   g_settings.enable_fan_speed = !g_settings.enable_fan_speed;
-  IPC_Client::getInstance(false).Set_Fan_Threshold(g_settings.fan_threshold,
+  IPC_Client::get_instance(false).set_fan_threshold(g_settings.fan_threshold,
                                                    g_settings.enable_fan_speed);
   return OnPressResult::Handled;
 }
@@ -190,7 +190,7 @@ static OnPressResult id_fan_speed(OnPressContext &ctx) {
     return OnPressResult::EarlyReturn;
   }
   LOG_DEBUG("Setting fan speed to %d%%", fan_speed);
-  IPC_Client::getInstance(false).Set_Fan_Threshold(fan_speed,
+  IPC_Client::get_instance(false).set_fan_threshold(fan_speed,
                                                    g_settings.enable_fan_speed);
   return OnPressResult::Handled;
 }

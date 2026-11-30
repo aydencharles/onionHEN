@@ -18,7 +18,7 @@
 #include <unistd.h>
 
 extern "C" {
-bool Inject_Toolbox(int pid, uint8_t *elf);
+bool inject_toolbox(int pid, uint8_t *elf);
 extern uint8_t shellui_elf_start[];
 }
 
@@ -194,7 +194,7 @@ bool toolbox_inject_immediate(pid_t expected_pid = 0) {
       [](pid_t pid) -> bool {
         LOG_DEBUG("Injecting toolbox into SceShellUI pid=%d",
                   static_cast<int>(pid));
-        return Inject_Toolbox(static_cast<int>(pid), shellui_elf_start);
+        return inject_toolbox(static_cast<int>(pid), shellui_elf_start);
       },
       /*timeout_ms=*/45 * 1000, /*poll_ms=*/250, expected_pid);
 

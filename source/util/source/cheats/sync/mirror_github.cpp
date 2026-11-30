@@ -9,12 +9,12 @@ class GithubMirror final : public ICheatMirror {
 public:
   CheatMirrorId id() const override { return CheatMirrorId::Github; }
   const char *name() const override { return "github"; }
-  const char *archiveHost() const override { return "codeload.github.com"; }
-  std::string archiveUrl(const ICheatCatalog &catalog) const override {
+  const char *archive_host() const override { return "codeload.github.com"; }
+  std::string archive_url(const ICheatCatalog &catalog) const override {
     std::string url = "https://codeload.github.com/";
-    url += catalog.slugFor(id());
+    url += catalog.slug_for(id());
     url += "/zip/refs/heads/";
-    url += catalog.defaultBranch();
+    url += catalog.default_branch();
     return url;
   }
 };

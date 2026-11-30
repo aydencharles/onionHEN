@@ -12,11 +12,11 @@ static int test_primary_id_and_layout(void) {
   const auto &cat = CheatCatalogRegistry::primary();
   TEST_ASSERT_TRUE(cat.id() != nullptr);
   TEST_ASSERT_TRUE(std::strchr(cat.id(), '/') == nullptr);
-  TEST_ASSERT_TRUE(cat.defaultBranch() != nullptr);
-  TEST_ASSERT_TRUE(cat.defaultBranch()[0] != '\0');
+  TEST_ASSERT_TRUE(cat.default_branch() != nullptr);
+  TEST_ASSERT_TRUE(cat.default_branch()[0] != '\0');
 
   size_t n = 0;
-  const char *const *roots = cat.flattenRoots(&n);
+  const char *const *roots = cat.flatten_roots(&n);
   TEST_ASSERT_TRUE(roots != nullptr);
   TEST_ASSERT_TRUE(n >= 1);
   TEST_ASSERT_STREQ("cheats", roots[0]);
@@ -26,8 +26,8 @@ static int test_primary_id_and_layout(void) {
 
 static int test_slug_is_owner_repo(void) {
   const auto &cat = CheatCatalogRegistry::primary();
-  const char *gh = cat.slugFor(CheatMirrorId::Github);
-  const char *cnb = cat.slugFor(CheatMirrorId::Cnb);
+  const char *gh = cat.slug_for(CheatMirrorId::Github);
+  const char *cnb = cat.slug_for(CheatMirrorId::Cnb);
   TEST_ASSERT_TRUE(gh != nullptr && std::strchr(gh, '/') != nullptr);
   TEST_ASSERT_TRUE(cnb != nullptr && std::strchr(cnb, '/') != nullptr);
   TEST_ASSERT_TRUE(std::strstr(gh, "https://") == nullptr);

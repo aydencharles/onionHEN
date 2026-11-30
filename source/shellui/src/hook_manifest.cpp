@@ -126,7 +126,7 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString *FileName) {
   if (!dynamic_page) {
     switch (route.page) {
   case toolbox::Page::DebugSettings:
-    LoadSettings();
+    load_settings();
     generate_toolbox_xml(new_xml_string);
     break;
   case toolbox::Page::Payloads:

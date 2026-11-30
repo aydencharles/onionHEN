@@ -40,7 +40,7 @@ Reuse `libonion_*`, `libNineS`, `libhijacker`, and `libNidResolver`.
 Do not copy a helper into a page file because it is closer.
 
 Settings persist through `onion::Settings` and the twin `config.ini` paths.
-A Toolbox save is `settings_commit` → `BREW_RELOAD_SETTINGS` → `LoadSettings`.
+A Toolbox save is `settings_commit` → `BREW_RELOAD_SETTINGS` → `load_settings`.
 That rereads config in daemon and util. It does not inject ShellUI again.
 
 ## Code

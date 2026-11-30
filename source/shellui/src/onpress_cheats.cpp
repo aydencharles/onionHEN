@@ -28,7 +28,7 @@ static OnPressResult prefix_id_cheat(OnPressContext &ctx) {
   const std::string cheat_key = payload.substr(separator + 1);
   std::string reply;
   const bool enabled = ctx.value == "1";
-  if (IPC_Client::getInstance(true).ToggleGameCheat(session_id, cheat_key,
+  if (IPC_Client::get_instance(true).toggle_game_cheat(session_id, cheat_key,
                                                     enabled, reply)) {
     g_ui.set_cheat_toggle(ctx.id, enabled);
     const char *name =

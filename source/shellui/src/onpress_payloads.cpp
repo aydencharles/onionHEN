@@ -102,7 +102,7 @@ static OnPressResult prefix_id_payload_run(OnPressContext &ctx) {
   if (!control_enabled(ctx.value) && pid > 1) {
     LOG_DEBUG("killing recorded payload pid: %d (%s)", pid,
               entry->tid.c_str());
-    IPC_Client::getInstance(false).ForceKillPID(pid);
+    IPC_Client::get_instance(false).force_kill_pid(pid);
     if (!onion_proc_is_alive(pid)) {
       unlink(pid_path);
       notify("notify.process.killed", entry->name.c_str());

@@ -904,7 +904,7 @@ int main(int argc, char const* argv[]) {
     return -1;
 
   LOG_DEBUG("loading settings");
-  if (!LoadSettings()) {
+  if (!load_settings()) {
     LOG_ERROR("Failed to load settings");
     return -1;
   }

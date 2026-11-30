@@ -25,7 +25,7 @@ public:
              std::string &status, const std::string &source_key = {});
 
   /** Drop ownership records that cannot be associated with a live source. */
-  void clearOwnership();
+  void clear_ownership();
 
 private:
   struct ActiveRange {

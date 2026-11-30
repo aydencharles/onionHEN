@@ -33,14 +33,14 @@ namespace {
 constexpr size_t kMaxXmlFileBytes = 4 * 1024 * 1024;
 constexpr size_t kMaxStateFileBytes = 512 * 1024;
 
-std::string upperAscii(std::string value) {
+std::string upper_ascii(std::string value) {
   for (char &c : value) {
     c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
   }
   return value;
 }
 
-bool validTitleId(const std::string &title_id) {
+bool valid_title_id(const std::string &title_id) {
   if (title_id.size() < 8 || title_id.size() >= ONION_CHEAT_TITLE_ID_LEN) {
     return false;
   }
@@ -52,7 +52,7 @@ bool validTitleId(const std::string &title_id) {
   return true;
 }
 
-bool endsWithXml(const char *name) {
+bool ends_with_xml(const char *name) {
   if (!name) {
     return false;
   }
@@ -60,7 +60,7 @@ bool endsWithXml(const char *name) {
   return len > 4 && strcasecmp(name + len - 4, ".xml") == 0;
 }
 
-bool isRegularFile(const std::string &path, struct stat *st_out = nullptr) {
+bool is_regular_file(const std::string &path, struct stat *st_out = nullptr) {
   struct stat st {};
   if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
     return false;
@@ -71,7 +71,7 @@ bool isRegularFile(const std::string &path, struct stat *st_out = nullptr) {
   return true;
 }
 
-bool readFileBytes(const std::string &path, size_t max_bytes,
+bool read_file_bytes(const std::string &path, size_t max_bytes,
                    std::vector<uint8_t> &out) {
   out.clear();
   uint8_t *buf = nullptr;
@@ -84,7 +84,7 @@ bool readFileBytes(const std::string &path, size_t max_bytes,
   return true;
 }
 
-bool processMatchesModule(const std::string &process_name,
+bool process_matches_module(const std::string &process_name,
                           const char *module_name) {
   if (!module_name || module_name[0] == '\0') {
     return true;
@@ -102,7 +102,7 @@ bool processMatchesModule(const std::string &process_name,
   return false;
 }
 
-std::string buildPatchKey(const onion_cheat_entry_t &entry,
+std::string build_patch_key(const onion_cheat_entry_t &entry,
                           std::map<std::string, size_t> &counts) {
   std::string base = std::string(entry.module_name[0] ? entry.module_name
                                                       : "eboot.bin") +
@@ -114,7 +114,7 @@ std::string buildPatchKey(const onion_cheat_entry_t &entry,
   return base + "#" + std::to_string(seen);
 }
 
-void fillGameContext(const GameKey &game, const ProcessIdentity &process,
+void fill_game_context(const GameKey &game, const ProcessIdentity &process,
                      game_context_t &out) {
   std::memset(&out, 0, sizeof(out));
   out.pid = process.pid;
@@ -123,7 +123,7 @@ void fillGameContext(const GameKey &game, const ProcessIdentity &process,
   std::snprintf(out.version, sizeof(out.version), "%s", game.version.c_str());
   std::snprintf(out.process_name, sizeof(out.process_name), "%s",
                 process.process_name.c_str());
-  const std::string tid = upperAscii(game.title_id);
+  const std::string tid = upper_ascii(game.title_id);
   const char *platform = "unknown";
   if (tid.rfind("PPSA", 0) == 0) {
     platform = "ps5";
@@ -143,19 +143,19 @@ PatchStateStore::PatchStateStore(std::string state_dir)
     : state_dir_(state_dir.empty() ? std::string(ONION_PATCHES_STATE_DIR)
                                    : std::move(state_dir)) {}
 
-std::string PatchStateStore::pathFor(const std::string &title_id) const {
-  return state_dir_ + "/" + upperAscii(title_id) + ".json";
+std::string PatchStateStore::path_for(const std::string &title_id) const {
+  return state_dir_ + "/" + upper_ascii(title_id) + ".json";
 }
 
 bool PatchStateStore::load(const std::string &title_id,
                            PatchStateMap &out) const {
   out.enabled.clear();
-  const std::string tid = upperAscii(title_id);
-  if (!validTitleId(tid)) {
+  const std::string tid = upper_ascii(title_id);
+  if (!valid_title_id(tid)) {
     return false;
   }
   std::vector<uint8_t> bytes;
-  if (!readFileBytes(pathFor(tid), kMaxStateFileBytes, bytes)) {
+  if (!read_file_bytes(path_for(tid), kMaxStateFileBytes, bytes)) {
     return false;
   }
   std::string text(reinterpret_cast<const char *>(bytes.data()), bytes.size());
@@ -177,8 +177,8 @@ bool PatchStateStore::load(const std::string &title_id,
 
 bool PatchStateStore::save(const std::string &title_id,
                            const PatchStateMap &state) const {
-  const std::string tid = upperAscii(title_id);
-  if (!validTitleId(tid)) {
+  const std::string tid = upper_ascii(title_id);
+  if (!valid_title_id(tid)) {
     return false;
   }
   if (!mkdir_tree(state_dir_.c_str())) {
@@ -205,10 +205,10 @@ bool PatchStateStore::save(const std::string &title_id,
   if (body.empty()) {
     return false;
   }
-  return write_file_atomic(pathFor(tid).c_str(), body.data(), body.size());
+  return write_file_atomic(path_for(tid).c_str(), body.data(), body.size());
 }
 
-size_t PatchStateStore::countEnabled(const std::string &title_id) const {
+size_t PatchStateStore::count_enabled(const std::string &title_id) const {
   PatchStateMap state;
   if (!load(title_id, state)) {
     return 0;
@@ -233,11 +233,11 @@ XmlPatchRepository::XmlPatchRepository(std::string xml_dir,
       state_dir_(state_dir.empty() ? std::string(ONION_PATCHES_STATE_DIR)
                                    : std::move(state_dir)) {}
 
-std::vector<std::string> XmlPatchRepository::resolveFilesForTitle(
+std::vector<std::string> XmlPatchRepository::resolve_files_for_title(
     const std::string &title_id, const std::string &version) const {
   std::vector<std::string> matches;
-  const std::string tid = upperAscii(title_id);
-  if (!validTitleId(tid)) {
+  const std::string tid = upper_ascii(title_id);
+  if (!valid_title_id(tid)) {
     return matches;
   }
 
@@ -253,11 +253,11 @@ std::vector<std::string> XmlPatchRepository::resolveFilesForTitle(
   }
 
   while (const struct dirent *ent = ::readdir(dir)) {
-    if (ent->d_name[0] == '.' || !endsWithXml(ent->d_name)) {
+    if (ent->d_name[0] == '.' || !ends_with_xml(ent->d_name)) {
       continue;
     }
     const std::string full = xml_dir_ + "/" + ent->d_name;
-    if (!isRegularFile(full)) {
+    if (!is_regular_file(full)) {
       continue;
     }
 
@@ -278,8 +278,8 @@ std::vector<std::string> XmlPatchRepository::resolveFilesForTitle(
     /* Upstream game-named XMLs (e.g. DemonSouls.xml): inspect <TitleID><ID>. */
     std::vector<uint8_t> bytes;
     PsGamePatchXmlSummary summary;
-    if (readFileBytes(full, kMaxXmlFileBytes, bytes) &&
-        inspectPsGamePatchXmlSummary(bytes.data(), bytes.size(), summary)) {
+    if (read_file_bytes(full, kMaxXmlFileBytes, bytes) &&
+        inspect_ps_game_patch_xml_summary(bytes.data(), bytes.size(), summary)) {
       for (const std::string &id : summary.title_ids) {
         if (id == tid) {
           matches.push_back(full);
@@ -294,7 +294,7 @@ std::vector<std::string> XmlPatchRepository::resolveFilesForTitle(
   return matches;
 }
 
-std::vector<InstalledPatchGame> XmlPatchRepository::listInstalledGames() const {
+std::vector<InstalledPatchGame> XmlPatchRepository::list_installed_games() const {
   std::map<std::string, std::string> games; // title_id -> game_title
 
   DIR *dir = ::opendir(xml_dir_.c_str());
@@ -303,21 +303,21 @@ std::vector<InstalledPatchGame> XmlPatchRepository::listInstalledGames() const {
   }
 
   while (const struct dirent *ent = ::readdir(dir)) {
-    if (ent->d_name[0] == '.' || !endsWithXml(ent->d_name)) {
+    if (ent->d_name[0] == '.' || !ends_with_xml(ent->d_name)) {
       continue;
     }
     const std::string full = xml_dir_ + "/" + ent->d_name;
-    if (!isRegularFile(full)) {
+    if (!is_regular_file(full)) {
       continue;
     }
     std::vector<uint8_t> bytes;
     PsGamePatchXmlSummary summary;
-    if (!readFileBytes(full, kMaxXmlFileBytes, bytes) ||
-        !inspectPsGamePatchXmlSummary(bytes.data(), bytes.size(), summary)) {
+    if (!read_file_bytes(full, kMaxXmlFileBytes, bytes) ||
+        !inspect_ps_game_patch_xml_summary(bytes.data(), bytes.size(), summary)) {
       continue;
     }
     for (const std::string &tid : summary.title_ids) {
-      if (!validTitleId(tid)) {
+      if (!valid_title_id(tid)) {
         continue;
       }
       auto it = games.find(tid);
@@ -337,7 +337,7 @@ std::vector<InstalledPatchGame> XmlPatchRepository::listInstalledGames() const {
     InstalledPatchGame item;
     item.title_id = tid;
     item.game_title = title.empty() ? tid : title;
-    item.enabled_count = store.countEnabled(tid);
+    item.enabled_count = store.count_enabled(tid);
     out.push_back(std::move(item));
   }
   std::sort(out.begin(), out.end(),
@@ -375,12 +375,12 @@ XmlPatchService::XmlPatchService(std::string xml_dir, std::string state_dir,
 
 XmlPatchService::~XmlPatchService() = default;
 
-void XmlPatchService::ensureDirs() const {
+void XmlPatchService::ensure_dirs() const {
   (void)mkdir_tree(xml_dir_.c_str());
   (void)mkdir_tree(state_dir_.c_str());
 }
 
-bool XmlPatchService::isPidAlive(pid_t pid) const {
+bool XmlPatchService::is_pid_alive(pid_t pid) const {
   if (pid <= 0) {
     return false;
   }
@@ -394,48 +394,48 @@ bool XmlPatchService::isPidAlive(pid_t pid) const {
 #endif
 }
 
-int XmlPatchService::loadMatchingXmlLocked(
+int XmlPatchService::load_matching_xml_locked(
     const GameKey &game,
     std::vector<std::unique_ptr<LoadedXmlFile>> &out) const {
   out.clear();
   XmlPatchRepository repo(xml_dir_, state_dir_);
   const std::vector<std::string> paths =
-      repo.resolveFilesForTitle(game.title_id, game.version);
+      repo.resolve_files_for_title(game.title_id, game.version);
   if (paths.empty()) {
     return -1;
   }
 
   std::map<std::string, size_t> key_counts;
-  const std::string tid = upperAscii(game.title_id);
+  const std::string tid = upper_ascii(game.title_id);
   for (const std::string &path : paths) {
     auto loaded = std::make_unique<LoadedXmlFile>();
     loaded->path = path;
-    if (!CheatRepository::statSignature(path, loaded->signature)) {
+    if (!CheatRepository::stat_signature(path, loaded->signature)) {
       continue;
     }
-    if (CheatParserFactory::loadFile(path, loaded->file, tid.c_str(),
+    if (CheatParserFactory::load_file(path, loaded->file, tid.c_str(),
                                      game.version.c_str()) < 0) {
       continue;
     }
     loaded->patch_keys.reserve(loaded->file.cheat_count);
     for (size_t i = 0; i < loaded->file.cheat_count; ++i) {
       loaded->patch_keys.push_back(
-          buildPatchKey(loaded->file.cheats[i], key_counts));
+          build_patch_key(loaded->file.cheats[i], key_counts));
     }
     out.push_back(std::move(loaded));
   }
   return out.empty() ? -1 : 0;
 }
 
-bool XmlPatchService::ensureRuntimeLocked(const GameKey &game,
+bool XmlPatchService::ensure_runtime_locked(const GameKey &game,
                                           const ProcessIdentity &process) {
-  if (!process.valid() || !isPidAlive(process.pid)) {
+  if (!process.valid() || !is_pid_alive(process.pid)) {
     return false;
   }
-  const std::string tid = upperAscii(game.title_id);
-  if (runtime_ && upperAscii(runtime_->game.title_id) == tid &&
+  const std::string tid = upper_ascii(game.title_id);
+  if (runtime_ && upper_ascii(runtime_->game.title_id) == tid &&
       runtime_->process.pid == process.pid &&
-      isPidAlive(runtime_->process.pid)) {
+      is_pid_alive(runtime_->process.pid)) {
     /* Refresh context if process name became available. */
     if (!process.process_name.empty()) {
       runtime_->process.process_name = process.process_name;
@@ -447,25 +447,25 @@ bool XmlPatchService::ensureRuntimeLocked(const GameKey &game,
   }
 
   std::vector<std::unique_ptr<LoadedXmlFile>> files;
-  if (loadMatchingXmlLocked({tid, game.version}, files) < 0) {
+  if (load_matching_xml_locked({tid, game.version}, files) < 0) {
     return false;
   }
   auto session = std::make_unique<RuntimeSession>(runtime_backend_);
   session->game = {tid, game.version};
   session->process = process;
-  fillGameContext(session->game, session->process, session->context);
+  fill_game_context(session->game, session->process, session->context);
   session->files = std::move(files);
   runtime_ = std::move(session);
   return true;
 }
 
-void XmlPatchService::syncRuntimeEnabledFromStateLocked(
+void XmlPatchService::sync_runtime_enabled_from_state_locked(
     const PatchStateMap &state) {
   (void)state;
   /* Live applied status stays in runtime_->files[*]->file.cheats[*].enabled. */
 }
 
-bool XmlPatchService::waitForModule(pid_t pid, int32_t appid,
+bool XmlPatchService::wait_for_module(pid_t pid, int32_t appid,
                                     const char *module_name) const {
   if (!module_name || module_name[0] == '\0') {
     return true;
@@ -473,7 +473,7 @@ bool XmlPatchService::waitForModule(pid_t pid, int32_t appid,
   const ICheatRuntime *rt = runtime_backend_;
 #ifndef ONION_HOST_TEST
   if (!rt) {
-    rt = &defaultCheatRuntime();
+    rt = &default_cheat_runtime();
   }
 #endif
   if (!rt) {
@@ -483,15 +483,15 @@ bool XmlPatchService::waitForModule(pid_t pid, int32_t appid,
   util_module_info_t mod{};
   int elapsed = 0;
   for (;;) {
-    if (!isPidAlive(pid)) {
+    if (!is_pid_alive(pid)) {
       return false;
     }
-    if (rt->findModule(pid, module_name, &mod) == 0) {
+    if (rt->find_module(pid, module_name, &mod) == 0) {
       return true;
     }
     pid_t fallback_pid = 0;
     if (appid > 0 &&
-        rt->findModuleInApp(appid, module_name, &fallback_pid, &mod) == 0) {
+        rt->find_module_in_app(appid, module_name, &fallback_pid, &mod) == 0) {
       return true;
     }
     if (elapsed >= module_wait_timeout_ms_) {
@@ -502,10 +502,10 @@ bool XmlPatchService::waitForModule(pid_t pid, int32_t appid,
   }
 }
 
-int XmlPatchService::exportInstalledGames(const std::string &out_path) const {
+int XmlPatchService::export_installed_games(const std::string &out_path) const {
   std::lock_guard<std::mutex> lock(mu_);
   XmlPatchRepository repo(xml_dir_, state_dir_);
-  const std::vector<InstalledPatchGame> games = repo.listInstalledGames();
+  const std::vector<InstalledPatchGame> games = repo.list_installed_games();
 
   cJSON *root = cJSON_CreateObject();
   cJSON *arr = nullptr;
@@ -533,28 +533,28 @@ int XmlPatchService::exportInstalledGames(const std::string &out_path) const {
   return write_file_atomic(out_path.c_str(), body.data(), body.size()) ? 0 : -1;
 }
 
-int XmlPatchService::exportGamePatches(const CheatRequest &request,
+int XmlPatchService::export_game_patches(const CheatRequest &request,
                                        const std::string &out_path) {
   std::lock_guard<std::mutex> lock(mu_);
-  if (runtime_ && !isPidAlive(runtime_->process.pid)) {
+  if (runtime_ && !is_pid_alive(runtime_->process.pid)) {
     runtime_.reset();
   }
-  const std::string tid = upperAscii(request.game.title_id);
-  if (!validTitleId(tid) || request.game.version.empty() ||
+  const std::string tid = upper_ascii(request.game.title_id);
+  if (!valid_title_id(tid) || request.game.version.empty() ||
       request.game.version == "unknown") {
     return -1;
   }
 
   const bool is_running =
       request.mode == CheatViewMode::Runtime && request.process &&
-      request.process->valid() && isPidAlive(request.process->pid);
+      request.process->valid() && is_pid_alive(request.process->pid);
 
   std::vector<std::unique_ptr<LoadedXmlFile>> browse_files;
   const std::vector<std::unique_ptr<LoadedXmlFile>> *files_ptr = nullptr;
-  if (is_running && ensureRuntimeLocked({tid, request.game.version}, *request.process)) {
+  if (is_running && ensure_runtime_locked({tid, request.game.version}, *request.process)) {
     files_ptr = &runtime_->files;
   } else {
-    if (loadMatchingXmlLocked({tid, request.game.version}, browse_files) < 0) {
+    if (load_matching_xml_locked({tid, request.game.version}, browse_files) < 0) {
       return -1;
     }
     files_ptr = &browse_files;
@@ -629,27 +629,27 @@ int XmlPatchService::exportGamePatches(const CheatRequest &request,
   return write_file_atomic(out_path.c_str(), body.data(), body.size()) ? 0 : -1;
 }
 
-int XmlPatchService::setPatchEnabled(
+int XmlPatchService::set_patch_enabled(
     const GameKey &game, const std::string &patch_key, bool enabled,
     const std::optional<ProcessIdentity> &process, std::string &status) {
   std::lock_guard<std::mutex> lock(mu_);
   status.clear();
-  if (runtime_ && !isPidAlive(runtime_->process.pid)) {
+  if (runtime_ && !is_pid_alive(runtime_->process.pid)) {
     runtime_.reset();
   }
 
-  const std::string tid = upperAscii(game.title_id);
-  if (!validTitleId(tid) || game.version.empty() || patch_key.empty()) {
+  const std::string tid = upper_ascii(game.title_id);
+  if (!valid_title_id(tid) || game.version.empty() || patch_key.empty()) {
     status = "invalid patch request";
     return -1;
   }
 
   /* Verify patch_key exists in matching XMLs for this title + version. */
   std::optional<ProcessIdentity> live_proc;
-  if (process && process->valid() && isPidAlive(process->pid)) {
+  if (process && process->valid() && is_pid_alive(process->pid)) {
     live_proc = process;
-  } else if (runtime_ && upperAscii(runtime_->game.title_id) == tid &&
-             isPidAlive(runtime_->process.pid)) {
+  } else if (runtime_ && upper_ascii(runtime_->game.title_id) == tid &&
+             is_pid_alive(runtime_->process.pid)) {
     live_proc = runtime_->process;
   }
 
@@ -657,7 +657,7 @@ int XmlPatchService::setPatchEnabled(
   PatchStateMap persisted;
   (void)store.load(tid, persisted);
 
-  if (live_proc && ensureRuntimeLocked({tid, game.version}, *live_proc)) {
+  if (live_proc && ensure_runtime_locked({tid, game.version}, *live_proc)) {
     for (auto &loaded : runtime_->files) {
       for (size_t i = 0; i < loaded->file.cheat_count; ++i) {
         if (loaded->patch_keys[i] != patch_key) {
@@ -674,7 +674,7 @@ int XmlPatchService::setPatchEnabled(
              * still persist the user's choice so it applies when that ELF boots.
              */
             const bool module_absent =
-                !processMatchesModule(runtime_->process.process_name,
+                !process_matches_module(runtime_->process.process_name,
                                       entry.module_name);
             if (!module_absent) {
               return -1;
@@ -702,7 +702,7 @@ int XmlPatchService::setPatchEnabled(
 
   /* Game not running: validate against XML files and persist for next launch. */
   std::vector<std::unique_ptr<LoadedXmlFile>> files;
-  if (loadMatchingXmlLocked({tid, game.version}, files) < 0) {
+  if (load_matching_xml_locked({tid, game.version}, files) < 0) {
     status = "patch file not found";
     return -1;
   }
@@ -729,12 +729,12 @@ int XmlPatchService::setPatchEnabled(
   return -1;
 }
 
-int XmlPatchService::applyOnLaunch(const GameKey &game,
+int XmlPatchService::apply_on_launch(const GameKey &game,
                                    const ProcessIdentity &process,
                                    XmlPatchApplySummary &summary) {
   summary = {};
-  const std::string tid = upperAscii(game.title_id);
-  if (!validTitleId(tid) || game.version.empty() || !process.valid()) {
+  const std::string tid = upper_ascii(game.title_id);
+  if (!valid_title_id(tid) || game.version.empty() || !process.valid()) {
     return -1;
   }
 
@@ -746,7 +746,7 @@ int XmlPatchService::applyOnLaunch(const GameKey &game,
   }
 
   std::lock_guard<std::mutex> lock(mu_);
-  if (!ensureRuntimeLocked({tid, game.version}, process)) {
+  if (!ensure_runtime_locked({tid, game.version}, process)) {
     return 0;
   }
 
@@ -762,7 +762,7 @@ int XmlPatchService::applyOnLaunch(const GameKey &game,
         continue;
       }
       auto &entry = loaded->file.cheats[i];
-      if (!processMatchesModule(process.process_name, entry.module_name)) {
+      if (!process_matches_module(process.process_name, entry.module_name)) {
         continue;
       }
       ++summary.enabled_total;
@@ -770,7 +770,7 @@ int XmlPatchService::applyOnLaunch(const GameKey &game,
         ++summary.applied;
         continue;
       }
-      if (!waitForModule(process.pid, process.appid, entry.module_name)) {
+      if (!wait_for_module(process.pid, process.appid, entry.module_name)) {
         LOG_WARN("[patches] auto-apply timed out waiting for module '%s' pid=%d tid=%s",
                  entry.module_name, static_cast<int>(process.pid), tid.c_str());
         ++summary.failed;
@@ -794,19 +794,19 @@ int XmlPatchService::applyOnLaunch(const GameKey &game,
   return 0;
 }
 
-void XmlPatchService::onAppExited(pid_t pid, const std::string &title_id) {
+void XmlPatchService::on_app_exited(pid_t pid, const std::string &title_id) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!runtime_) {
     return;
   }
-  const std::string tid = upperAscii(title_id);
+  const std::string tid = upper_ascii(title_id);
   if (runtime_->process.pid == pid ||
-      (!tid.empty() && upperAscii(runtime_->game.title_id) == tid &&
-       !isPidAlive(runtime_->process.pid))) {
+      (!tid.empty() && upper_ascii(runtime_->game.title_id) == tid &&
+       !is_pid_alive(runtime_->process.pid))) {
     LOG_DEBUG("[patches] cleared runtime session tid=%s pid=%d",
               runtime_->game.title_id.c_str(),
               static_cast<int>(runtime_->process.pid));
-    runtime_->applier.clearOwnership();
+    runtime_->applier.clear_ownership();
     runtime_.reset();
   }
 }

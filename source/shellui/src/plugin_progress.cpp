@@ -522,9 +522,9 @@ void *plugin_progress_worker(void *raw) {
     g_progress.progress = 20;
   }
 
-  IPC_Client &ipc = IPC_Client::getInstance(false);
-  const bool ok = is_start ? ipc.StartPlugin(plugin_id)
-                           : ipc.StopPlugin(plugin_id);
+  IPC_Client &ipc = IPC_Client::get_instance(false);
+  const bool ok = is_start ? ipc.start_plugin(plugin_id)
+                           : ipc.stop_plugin(plugin_id);
 
   if (!session_is_current(generation)) return nullptr;
 

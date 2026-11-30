@@ -251,15 +251,15 @@ int get_game_pid() {
   return app_pid;
 }
 
-void ForceKillProc(int pid) {
+void force_kill_proc(int pid) {
   /* PID 0/1 are kernel/init-class; never target them (payload path once
    * stored pid=1 as "unknown" and ShellUI hung on TerminateProcess(1)). */
   if (pid <= 1) {
-    LOG_ERROR("ForceKillProc: refusing invalid/system pid=%d", pid);
+    LOG_ERROR("force_kill_proc: refusing invalid/system pid=%d", pid);
     return;
   }
   if (pid == getpid()) {
-    LOG_WARN("ForceKillProc: refusing self pid=%d", pid);
+    LOG_WARN("force_kill_proc: refusing self pid=%d", pid);
     return;
   }
 
@@ -288,7 +288,7 @@ static void shutdown_owned_process(const char *label, pid_t pid) {
     return;
   LOG_INFO("shutdown: stopping owned %s pid=%d", label, static_cast<int>(pid));
   if (kill(pid, SIGKILL) != 0 && errno != ESRCH)
-    ForceKillProc(static_cast<int>(pid));
+    force_kill_proc(static_cast<int>(pid));
   usleep(200 * 1000);
 }
 
@@ -299,7 +299,7 @@ static void shutdown_restart_shellui(void) {
     return;
   }
   LOG_INFO("shutdown: restarting SceShellUI pid=%d", shellui_pid);
-  ForceKillProc(shellui_pid);
+  force_kill_proc(shellui_pid);
   /* Home menu is respawned by the system after process death. */
   if (onion_proc_is_alive(shellui_pid)) {
     (void)kill(shellui_pid, SIGKILL);

@@ -12,7 +12,7 @@
 namespace onion::cheats {
 namespace {
 
-const char *findXmlTagValue(const char *start, const char *tag, char *out,
+const char *find_xml_tag_value(const char *start, const char *tag, char *out,
                             size_t out_size) {
   char open_tag[64];
   char close_tag[64];
@@ -44,7 +44,7 @@ const char *findXmlTagValue(const char *start, const char *tag, char *out,
   return close + std::strlen(close_tag);
 }
 
-int findXmlAttr(const char *start, const char *tag, const char *attr, char *out,
+int find_xml_attr(const char *start, const char *tag, const char *attr, char *out,
                 size_t out_size) {
   char marker[64];
   char attr_marker[64];
@@ -77,7 +77,7 @@ int findXmlAttr(const char *start, const char *tag, const char *attr, char *out,
   return 0;
 }
 
-void stripDashes(char *s) {
+void strip_dashes(char *s) {
   char *p = s;
   while (*p != '\0') {
     if (*p == '-') {
@@ -89,7 +89,7 @@ void stripDashes(char *s) {
 }
 
 /** Mutating SHN/XML parse (entities replaced in-place; buffer must be writable). */
-int parseXmlMutating(char *xml, onion_cheat_file_t &out) {
+int parse_xml_mutating(char *xml, onion_cheat_file_t &out) {
   const char *cursor = xml;
   char process[128];
   char game_name[256];
@@ -103,8 +103,8 @@ int parseXmlMutating(char *xml, onion_cheat_file_t &out) {
 
   char moder[ONION_AUTHOR_NAME_LEN];
 
-  if (findXmlAttr(xml, "Trainer", "Process", process, sizeof(process)) < 0 ||
-      findXmlAttr(xml, "Trainer", "Game", game_name, sizeof(game_name)) < 0) {
+  if (find_xml_attr(xml, "Trainer", "Process", process, sizeof(process)) < 0 ||
+      find_xml_attr(xml, "Trainer", "Game", game_name, sizeof(game_name)) < 0) {
     LOG_ERROR("[engine] parse_xml trainer attrs missing");
     return -1;
   }
@@ -112,7 +112,7 @@ int parseXmlMutating(char *xml, onion_cheat_file_t &out) {
   onion_cheat_copy_utf8(out.name, sizeof(out.name), game_name);
   /* GoldHEN SHN/MC4: Moder="AuthorName" on Trainer */
   moder[0] = '\0';
-  if (findXmlAttr(xml, "Trainer", "Moder", moder, sizeof(moder)) == 0 &&
+  if (find_xml_attr(xml, "Trainer", "Moder", moder, sizeof(moder)) == 0 &&
       moder[0] != '\0') {
     onion_cheat_file_add_author(&out, moder);
   }
@@ -135,13 +135,13 @@ int parseXmlMutating(char *xml, onion_cheat_file_t &out) {
       break;
     }
     std::memset(entry, 0, sizeof(*entry));
-    if (findXmlAttr(cursor, "Cheat", "Text", name, sizeof(name)) < 0) {
+    if (find_xml_attr(cursor, "Cheat", "Text", name, sizeof(name)) < 0) {
       LOG_ERROR("[engine] parse_xml cheat name missing");
       cursor = cheat_end + 8;
       continue;
     }
     description[0] = '\0';
-    (void)findXmlAttr(cursor, "Cheat", "Description", description,
+    (void)find_xml_attr(cursor, "Cheat", "Description", description,
                       sizeof(description));
     onion_cheat_copy_utf8(entry->name, sizeof(entry->name), name);
     onion_cheat_copy_utf8(entry->description, sizeof(entry->description),
@@ -170,11 +170,11 @@ int parseXmlMutating(char *xml, onion_cheat_file_t &out) {
       on[0] = '\0';
       off[0] = '\0';
       absolute[0] = '\0';
-      findXmlTagValue(line_cursor, "Offset", offset, sizeof(offset));
-      findXmlTagValue(line_cursor, "Section", section, sizeof(section));
-      findXmlTagValue(line_cursor, "ValueOn", on, sizeof(on));
-      findXmlTagValue(line_cursor, "ValueOff", off, sizeof(off));
-      findXmlTagValue(line_cursor, "Absolute", absolute, sizeof(absolute));
+      find_xml_tag_value(line_cursor, "Offset", offset, sizeof(offset));
+      find_xml_tag_value(line_cursor, "Section", section, sizeof(section));
+      find_xml_tag_value(line_cursor, "ValueOn", on, sizeof(on));
+      find_xml_tag_value(line_cursor, "ValueOff", off, sizeof(off));
+      find_xml_tag_value(line_cursor, "Absolute", absolute, sizeof(absolute));
 
       if (offset[0] == '\0' || on[0] == '\0' || off[0] == '\0') {
         LOG_WARN("[engine] parse_xml incomplete patch cheat=%s", entry->name);
@@ -198,8 +198,8 @@ int parseXmlMutating(char *xml, onion_cheat_file_t &out) {
       }
       patch->absolute = absolute[0] != '\0';
 
-      stripDashes(on);
-      stripDashes(off);
+      strip_dashes(on);
+      strip_dashes(off);
 
       if (onion_cheat_hex_decode(on, patch->on, sizeof(patch->on),
                                  &patch->on_len) == 0 &&
@@ -225,11 +225,11 @@ int parseXmlMutating(char *xml, onion_cheat_file_t &out) {
 } // namespace
 
 /** Internal: parse writable NUL-terminated XML (used by MC4 after decrypt). */
-int parseXmlBuffer(char *xml, onion_cheat_file_t &out) {
+int parse_xml_buffer(char *xml, onion_cheat_file_t &out) {
   if (xml == nullptr) {
     return -1;
   }
-  return parseXmlMutating(xml, out);
+  return parse_xml_mutating(xml, out);
 }
 
 class XmlCheatParser final : public ICheatParser {
@@ -245,11 +245,11 @@ public:
     std::vector<char> buf(cap, '\0');
     std::memcpy(buf.data(), data, size);
     buf[size] = '\0';
-    return parseXmlMutating(buf.data(), out);
+    return parse_xml_mutating(buf.data(), out);
   }
 };
 
-std::unique_ptr<ICheatParser> makeXmlCheatParser() {
+std::unique_ptr<ICheatParser> make_xml_cheat_parser() {
   return std::make_unique<XmlCheatParser>();
 }
 

@@ -15,7 +15,7 @@ extern "C" {
 namespace onion::cheats {
 
 /* Defined in xml_cheat_parser.cpp */
-int parseXmlBuffer(char *xml, onion_cheat_file_t &out);
+int parse_xml_buffer(char *xml, onion_cheat_file_t &out);
 
 namespace {
 
@@ -26,7 +26,7 @@ const uint8_t kMc4AesIv[] = "u@}kzW2u[u(8DWar";
  * Decrypt MC4 payload (Base64 → AES-256-CBC) into heap XML string.
  * Caller must secure_zero + free.
  */
-char *mc4Decrypt(const char *encoded, size_t encoded_size) {
+char *mc4_decrypt(const char *encoded, size_t encoded_size) {
   size_t bin_size = 0;
   unsigned char *bin = base64_decode(
       reinterpret_cast<const unsigned char *>(encoded), encoded_size, &bin_size);
@@ -67,12 +67,12 @@ public:
     if (data == nullptr || size == 0) {
       return -1;
     }
-    char *xml = mc4Decrypt(reinterpret_cast<const char *>(data), size);
+    char *xml = mc4_decrypt(reinterpret_cast<const char *>(data), size);
     if (xml == nullptr) {
       LOG_ERROR("[engine] mc4 decrypt failed");
       return -1;
     }
-    const int rc = parseXmlBuffer(xml, out);
+    const int rc = parse_xml_buffer(xml, out);
     onion_cheat_secure_zero(xml, std::strlen(xml));
     free(xml);
     LOG_DEBUG("[engine] mc4 cheats=%zu rc=%d", out.cheat_count, rc);
@@ -80,7 +80,7 @@ public:
   }
 };
 
-std::unique_ptr<ICheatParser> makeMc4CheatParser() {
+std::unique_ptr<ICheatParser> make_mc4_cheat_parser() {
   return std::make_unique<Mc4CheatParser>();
 }
 

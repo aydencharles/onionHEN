@@ -17,8 +17,8 @@ public:
   static CheatMirrorPick create(CheatMirrorPref pref, int ui_lang,
                                 int system_lang);
   static std::unique_ptr<ICheatMirror> make(CheatMirrorId id);
-  static CheatMirrorPref parsePref(const char *token, CheatMirrorPref def);
-  static const char *prefName(CheatMirrorPref pref);
+  static CheatMirrorPref parse_pref(const char *token, CheatMirrorPref def);
+  static const char *pref_name(CheatMirrorPref pref);
 };
 
 } // namespace onion::cheats::sync

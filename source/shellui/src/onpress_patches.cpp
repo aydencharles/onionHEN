@@ -24,7 +24,7 @@ static OnPressResult prefix_id_patch(OnPressContext &ctx) {
 
   int running_appid = -1;
   std::string running_tid;
-  const bool game_open = Get_Running_App_TID(running_tid, running_appid);
+  const bool game_open = get_running_app_tid(running_tid, running_appid);
   const bool is_running_target = game_open && running_tid == tid;
 
   int pid = 0;
@@ -43,7 +43,7 @@ static OnPressResult prefix_id_patch(OnPressContext &ctx) {
   }
 
   std::string reply;
-  if (IPC_Client::getInstance(true).SetGamePatch(tid, patch_key, enabled, reply,
+  if (IPC_Client::get_instance(true).set_game_patch(tid, patch_key, enabled, reply,
                                                  pid, appid, process_name,
                                                  generation)) {
     g_ui.set_patch_toggle(ctx.id, enabled);

@@ -137,22 +137,22 @@ SyncStatus download_archive(IHttpTransport &http, const char *url,
 CheatSyncEngine::CheatSyncEngine(IHttpTransport &http, FlattenFn flatten)
     : http_(http), flatten_(flatten) {}
 
-void CheatSyncEngine::setProgressHandler(SyncProgressFn fn, void *user) {
+void CheatSyncEngine::set_progress_handler(SyncProgressFn fn, void *user) {
   progress_ = fn;
   progress_user_ = user;
 }
 
-void CheatSyncEngine::setCancelHandler(SyncCancelFn fn, void *user) {
+void CheatSyncEngine::set_cancel_handler(SyncCancelFn fn, void *user) {
   should_cancel_ = fn;
   cancel_user_ = user;
 }
 
-SyncStatus CheatSyncEngine::tryOne(const ICheatCatalog &catalog,
+SyncStatus CheatSyncEngine::try_one(const ICheatCatalog &catalog,
                                    const ICheatMirror &mirror,
                                    const char *data_root, Result &out) {
-  const std::string url = mirror.archiveUrl(catalog);
-  if (!starts_with_https(url) || !mirror.archiveHost() ||
-      !mirror.archiveHost()[0]) {
+  const std::string url = mirror.archive_url(catalog);
+  if (!starts_with_https(url) || !mirror.archive_host() ||
+      !mirror.archive_host()[0]) {
     out.error = "refusing non-https archive";
     return SyncStatus::Rejected;
   }
@@ -174,7 +174,7 @@ SyncStatus CheatSyncEngine::tryOne(const ICheatCatalog &catalog,
 
   LOG_DEBUG("cheat archive download mirror=%s url=%s", mirror.name(),
             url.c_str());
-  SyncStatus status = download_archive(http_, url.c_str(), mirror.archiveHost(),
+  SyncStatus status = download_archive(http_, url.c_str(), mirror.archive_host(),
                                        zip_path.c_str(), progress_,
                                        progress_user_, should_cancel_,
                                        cancel_user_);
@@ -188,7 +188,7 @@ SyncStatus CheatSyncEngine::tryOne(const ICheatCatalog &catalog,
   }
 
   size_t root_count = 0;
-  const char *const *roots = catalog.flattenRoots(&root_count);
+  const char *const *roots = catalog.flatten_roots(&root_count);
   status = extract_cheat_zip(zip_path.c_str(), extract_root.c_str(), roots,
                              root_count, progress_, progress_user_,
                              should_cancel_, cancel_user_);
@@ -242,11 +242,11 @@ CheatSyncEngine::Result CheatSyncEngine::run(const ICheatCatalog &catalog,
     return out;
   }
 
-  SyncStatus status = tryOne(catalog, primary, data_root, out);
+  SyncStatus status = try_one(catalog, primary, data_root, out);
   if (is_source_failure(status) && fallback) {
     LOG_WARN("cheat archive mirror=%s failed status=%s; trying %s",
              primary.name(), sync_status_name(status), fallback->name());
-    status = tryOne(catalog, *fallback, data_root, out);
+    status = try_one(catalog, *fallback, data_root, out);
   }
   out.status = status;
   return out;

@@ -147,9 +147,9 @@ bool session_is_current(uint64_t generation) {
 void *cancel_cheat_sync(void *raw) {
   std::unique_ptr<CancelArgs> args(static_cast<CancelArgs *>(raw));
   const uint32_t task_id = args ? args->task_id : 0;
-  IPC_Client &ipc = IPC_Client::getInstance(true);
+  IPC_Client &ipc = IPC_Client::get_instance(true);
   std::string reply;
-  if (!ipc.CancelCheatSync(task_id, reply)) {
+  if (!ipc.cancel_cheat_sync(task_id, reply)) {
     LOG_ERROR("cheat_progress_xml: cancel request failed task_id=%u", task_id);
   } else {
     LOG_DEBUG("cheat_progress_xml: cancel task_id=%u reply=%s", task_id,
@@ -656,7 +656,7 @@ void *cheat_progress_poll(void *raw) {
   std::unique_ptr<PollArgs> args(static_cast<PollArgs *>(raw));
   const uint64_t generation = args ? args->generation : 0;
   const uint32_t task_id = args ? args->task_id : 0;
-  IPC_Client &ipc = IPC_Client::getInstance(true);
+  IPC_Client &ipc = IPC_Client::get_instance(true);
   bool terminal = false;
   int consecutive_failures = 0;
   const auto status_failed = [&consecutive_failures, generation]() {
@@ -682,7 +682,7 @@ void *cheat_progress_poll(void *raw) {
     ipc.set_recv_timeout_ms(kRecvTimeoutMs);
 
     std::string json;
-    if (!ipc.CheatSyncStatus(json)) {
+    if (!ipc.cheat_sync_status(json)) {
       if (status_failed())
         return nullptr;
       continue;

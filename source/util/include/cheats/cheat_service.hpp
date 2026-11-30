@@ -29,8 +29,8 @@ class CheatService {
 public:
   static CheatService &instance();
 
-  void ensureDir();
-  int exportList(const CheatRequest &request, const std::string &out_path);
+  void ensure_dir();
+  int export_list(const CheatRequest &request, const std::string &out_path);
 
   int toggle(const std::string &session_id, const std::string &cheat_key,
              bool enabled, std::string &status);
@@ -51,12 +51,12 @@ private:
   CheatService();
   ~CheatService();
 
-  int writeListJson(const CheatListMetadata &metadata,
+  int write_list_json(const CheatListMetadata &metadata,
                     const std::vector<std::unique_ptr<LoadedCheatFile>> &files,
                     const std::string &out_path) const;
-  int ensureRuntimeLocked(const CheatRequest &request);
-  bool disableRuntimeLocked(const char *reason);
-  void clearRuntimeLocked();
+  int ensure_runtime_locked(const CheatRequest &request);
+  bool disable_runtime_locked(const char *reason);
+  void clear_runtime_locked();
 
   mutable std::mutex mu_;
   std::unique_ptr<RuntimeState> runtime_;

@@ -11,7 +11,7 @@ enum class CheatMirrorPref : int {
   Cnb = 2,
 };
 
-/** Concrete archive mirror. Catalog::slugFor() is keyed by this. */
+/** Concrete archive mirror. Catalog::slug_for() is keyed by this. */
 enum class CheatMirrorId : int {
   Github = 1,
   Cnb = 2,

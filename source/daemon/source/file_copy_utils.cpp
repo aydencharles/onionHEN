@@ -14,7 +14,7 @@
 #include <string.h>
 #include <stdbool.h>
 
-uint64_t calculateTotalSize(const char *path) {
+uint64_t calculate_total_size(const char *path) {
   long total = 0;
   DIR *dir = opendir(path);
   if (dir == NULL) {
@@ -33,7 +33,7 @@ uint64_t calculateTotalSize(const char *path) {
     if (stat(fullPath, &st) != 0)
       continue;
     if (S_ISDIR(st.st_mode))
-      total += static_cast<long>(calculateTotalSize(fullPath));
+      total += static_cast<long>(calculate_total_size(fullPath));
     else if (S_ISREG(st.st_mode))
       total += st.st_size;
   }
@@ -48,7 +48,7 @@ static const uint64_t exbibytes =
 
 #define DIM(x) (sizeof(x) / sizeof(x[0]))
 
-void calculateSize(uint64_t size, char *result) {
+void calculate_size(uint64_t size, char *result) {
   uint64_t multiplier = exbibytes;
   for (int i = 0; i < static_cast<int>(DIM(sizes)); i++, multiplier /= 1024) {
     if (size < multiplier)
@@ -62,18 +62,18 @@ void calculateSize(uint64_t size, char *result) {
   strcpy(result, "0");
 }
 
-bool copyFile(const char *source, const char *destination) {
+bool copy_file(const char *source, const char *destination) {
   FILE *src = fopen(source, "rb");
   if (src == NULL) {
     onion_notify(false, "notify.fs.copy_file", source);
-    LOG_ERROR("copyFile failed for %s", source);
+    LOG_ERROR("copy_file failed for %s", source);
     return false;
   }
 
   FILE *dest = fopen(destination, "wb");
   if (dest == NULL) {
     onion_notify(false, "notify.fs.copy_file", destination);
-    LOG_ERROR("copyFile failed for %s", destination);
+    LOG_ERROR("copy_file failed for %s", destination);
     fclose(src);
     return false;
   }
@@ -88,7 +88,7 @@ bool copyFile(const char *source, const char *destination) {
   return true;
 }
 
-bool copyRecursive(const char *source, const char *destination) {
+bool copy_recursive(const char *source, const char *destination) {
   DIR *dir = opendir(source);
   if (dir == NULL) {
     onion_notify(false, "notify.fs.copy_recursive", source);
@@ -111,9 +111,9 @@ bool copyRecursive(const char *source, const char *destination) {
     if (stat(srcPath, &st) != 0)
       continue;
     if (S_ISDIR(st.st_mode)) {
-      copyRecursive(srcPath, destPath);
+      copy_recursive(srcPath, destPath);
     } else if (S_ISREG(st.st_mode)) {
-      if (!copyFile(srcPath, destPath)) {
+      if (!copy_file(srcPath, destPath)) {
         onion_notify(false, "notify.fs.copy_recursive", srcPath);
         closedir(dir);
         return false;

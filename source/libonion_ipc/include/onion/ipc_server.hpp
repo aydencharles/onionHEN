@@ -27,7 +27,7 @@ along with this program; see the file COPYING. If not, see
 // Architecture:
 //   wire protocol  →  msg.hpp (IPCMessage, paths, commands)
 //   transport      →  this module (listen / accept / recv / send / loop)
-//   business       →  process handleIPC (daemon vs util command tables)
+//   business       →  process handle_ipc (daemon vs util command tables)
 //
 // Clients live in ipc_client.hpp (injectees). Servers must not #include the
 // client implementation.

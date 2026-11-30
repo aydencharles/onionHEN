@@ -12,16 +12,16 @@ namespace {
 class HenCheatsCollection final : public ICheatCatalog {
 public:
   const char *id() const override { return "hen-cheats-collection"; }
-  const char *defaultBranch() const override { return "master"; }
+  const char *default_branch() const override { return "master"; }
 
-  const char *slugFor(CheatMirrorId mirror) const override {
+  const char *slug_for(CheatMirrorId mirror) const override {
     if (mirror == CheatMirrorId::Cnb) {
       return "PS5-xiexiyu/CN-Cheats-Collection";
     }
     return "TeeKay87/HEN-Cheats-Collection";
   }
 
-  const char *const *flattenRoots(size_t *count) const override {
+  const char *const *flatten_roots(size_t *count) const override {
     static const char *const kRoots[] = {"cheats"};
     if (count) {
       *count = 1;

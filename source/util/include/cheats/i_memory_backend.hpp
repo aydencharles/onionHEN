@@ -14,7 +14,7 @@ public:
 
   virtual int read(pid_t pid, uint64_t addr, void *buf, size_t len) = 0;
   virtual int write(pid_t pid, uint64_t addr, const void *buf, size_t len) = 0;
-  virtual int mapCodeCave(pid_t pid, uint64_t addr, size_t len) = 0;
+  virtual int map_code_cave(pid_t pid, uint64_t addr, size_t len) = 0;
 };
 
 class MemoryBackendFactory {

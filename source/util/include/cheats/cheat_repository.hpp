@@ -19,13 +19,13 @@ struct FileSignature {
   int64_t ctime = 0;
   int64_t ctime_nsec = 0;
 
-  bool sameIdentity(const FileSignature &o) const {
+  bool same_identity(const FileSignature &o) const {
     return size == o.size && inode == o.inode && mtime == o.mtime &&
            mtime_nsec == o.mtime_nsec && ctime == o.ctime &&
            ctime_nsec == o.ctime_nsec;
   }
   bool operator==(const FileSignature &o) const {
-    return path == o.path && sameIdentity(o);
+    return path == o.path && same_identity(o);
   }
   bool operator!=(const FileSignature &o) const { return !(*this == o); }
 };
@@ -44,21 +44,21 @@ struct CheatSourceDescriptor {
 class CheatRepository {
 public:
   static std::vector<CheatSourceDescriptor>
-  resolveBrowse(const GameKey &game);
+  resolve_browse(const GameKey &game);
 
   static std::vector<CheatSourceDescriptor>
-  resolveRuntime(const GameKey &game, const ProcessIdentity &process);
+  resolve_runtime(const GameKey &game, const ProcessIdentity &process);
 
-  static bool fileExists(const std::string &path);
-  static bool statSignature(const std::string &path, FileSignature &out);
+  static bool file_exists(const std::string &path);
+  static bool stat_signature(const std::string &path, FileSignature &out);
 
   /** Load path for the active game into out (clears out first). 0 = ok. */
-  static int loadFile(const std::string &path, onion_cheat_file_t &out,
+  static int load_file(const std::string &path, onion_cheat_file_t &out,
                       const GameKey &game);
 
-  static void ensureCheatsDir();
+  static void ensure_cheats_dir();
   /** Copy HENCC json/shn/mc4 files into ONION_CHEATS_DIR, keeping names. */
-  static int flattenInstallTree(const std::string &root,
+  static int flatten_install_tree(const std::string &root,
                                 onion_cheat_progress_fn progress,
                                 void *progress_user,
                                 onion_cheat_cancel_fn should_cancel,

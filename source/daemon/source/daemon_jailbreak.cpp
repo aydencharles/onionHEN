@@ -331,7 +331,7 @@ public:
 
     std::string current_title_id;
     int current_app_id = -1;
-    const bool query_ok = Get_Running_App_TID(current_title_id, current_app_id);
+    const bool query_ok = get_running_app_tid(current_title_id, current_app_id);
     const pid_t running_pid = query_ok ? get_game_pid() : -1;
 
     onion::lifecycle::ExecSnapshot exec;

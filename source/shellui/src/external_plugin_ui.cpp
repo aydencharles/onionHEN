@@ -22,7 +22,7 @@ using plugin_pages::split_control_id;
 
 bool refresh_inventory() {
   std::vector<PluginInventoryItem> plugins;
-  const bool loaded = IPC_Client::getInstance(false).ListPlugins(plugins);
+  const bool loaded = IPC_Client::get_instance(false).list_plugins(plugins);
   if (loaded)
     g_ui.external_plugins = std::move(plugins);
   return loaded;
@@ -92,12 +92,12 @@ void generate_config_xml(std::string &xml_buffer, std::string_view plugin_id) {
 
 DispatchResult dispatch(std::string_view control_id, std::string_view value) {
   DispatchResult result;
-  IPC_Client &client = IPC_Client::getInstance(false);
+  IPC_Client &client = IPC_Client::get_instance(false);
   if (split_control_id(control_id, kPluginRunPrefix, result.plugin_id, 9, 9)) {
     result.owned = true;
     const bool start = value == "1" || value == "true";
-    result.success = start ? client.StartPlugin(result.plugin_id)
-                           : client.StopPlugin(result.plugin_id);
+    result.success = start ? client.start_plugin(result.plugin_id)
+                           : client.stop_plugin(result.plugin_id);
     result.action = start ? Action::Started : Action::Stopped;
     if (result.success)
       if (PluginInventoryItem *plugin = find_plugin(result.plugin_id))
@@ -107,7 +107,7 @@ DispatchResult dispatch(std::string_view control_id, std::string_view value) {
   if (split_control_id(control_id, kPluginDeletePrefix, result.plugin_id, 9,
                        9)) {
     result.owned = true;
-    result.success = client.DeletePlugin(result.plugin_id);
+    result.success = client.delete_plugin(result.plugin_id);
     result.action = Action::Deleted;
     if (result.success)
       std::erase_if(g_ui.external_plugins, [&](const PluginInventoryItem &plugin) {
@@ -119,7 +119,7 @@ DispatchResult dispatch(std::string_view control_id, std::string_view value) {
                        9)) {
     result.owned = true;
     const bool enabled = value == "1" || value == "true";
-    result.success = client.SetPluginAutoStart(result.plugin_id, enabled);
+    result.success = client.set_plugin_auto_start(result.plugin_id, enabled);
     result.action = Action::AutoStartChanged;
     if (result.success)
       if (PluginInventoryItem *plugin = find_plugin(result.plugin_id))

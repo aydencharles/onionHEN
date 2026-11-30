@@ -31,7 +31,7 @@ ConfigState config_state;
 
 onion::SettingsStore g_settings;
 
-bool LoadSettings(bool force) {
+bool load_settings(bool force) {
   std::lock_guard<std::mutex> lock(config_mutex);
   const bool was_loaded = config_state.ever_loaded;
   const onion::Settings previous = g_settings.snapshot();
@@ -103,7 +103,7 @@ bool LoadSettings(bool force) {
   return true;
 }
 
-void SettingsNoteDiskWritten() {
+void settings_note_disk_written() {
   std::lock_guard<std::mutex> lock(config_mutex);
   config_state.last_modified = onion::settings_config_newest_mtime();
   config_state.ever_loaded = true;

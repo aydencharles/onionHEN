@@ -156,7 +156,7 @@ MonoObject* New_Mono_XML_From_String(std::string xml_doc, MonoDomain* domain);
 bool write_asset(const char* path, const void* start, uint32_t size);
 int ini_parser_load(IniParser* parser, const char* filename);
 const char* ini_parser_get(IniParser* parser, const char* key, const char* default_value);
-bool LoadSettings();
+bool load_settings();
 bool SaveSettings();
 /** Recompute g_overlay_layout from overlay edge and align. */
 void apply_overlay_layout();
@@ -392,7 +392,7 @@ MonoString* GetString(MonoString* str);
 int ItemzLaunchByUri(const char* uri);
 void GoToHome();
 void GoToURI(const char* uri);
-bool Get_Running_App_TID(std::string& title_id, int& BigAppid);
+bool get_running_app_tid(std::string& title_id, int& big_app_id);
 void generate_cheats_xml(std::string &new_xml, std::string& not_open_tid, bool running_as_debug_settings, bool show_while_not_open);
 #include <onion/proc_query.h>
 #include <onion/platform.h>

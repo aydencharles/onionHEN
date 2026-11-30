@@ -63,7 +63,7 @@ public:
     return 0;
   }
 
-  int mapCodeCave(pid_t, uint64_t, size_t) override { return 0; }
+  int map_code_cave(pid_t, uint64_t, size_t) override { return 0; }
 
 private:
   std::map<uint64_t, uint8_t> *mem_;
@@ -75,14 +75,14 @@ public:
   uint64_t base_addr = 0x10000000ULL;
   std::string present_module = "eboot.bin";
 
-  uint32_t firmwareMajor() const override { return 0x1000; }
+  uint32_t firmware_major() const override { return 0x1000; }
 
-  std::unique_ptr<IMemoryBackend> createBackend(uint32_t) const override {
+  std::unique_ptr<IMemoryBackend> create_backend(uint32_t) const override {
     return std::make_unique<FakeMemoryBackend>(
         const_cast<std::map<uint64_t, uint8_t> *>(&memory));
   }
 
-  int findModule(pid_t, const char *name,
+  int find_module(pid_t, const char *name,
                  util_module_info_t *out) const override {
     if (!name || present_module != name) {
       return -1;
@@ -94,9 +94,9 @@ public:
     return 0;
   }
 
-  int findModuleInApp(int32_t, const char *name, pid_t *pid_out,
+  int find_module_in_app(int32_t, const char *name, pid_t *pid_out,
                       util_module_info_t *out) const override {
-    if (findModule(1, name, out) == 0) {
+    if (find_module(1, name, out) == 0) {
       if (pid_out)
         *pid_out = 100;
       return 0;
@@ -127,15 +127,15 @@ static int test_parser_real_world_compatibility(void) {
       "</Patch>\n";
 
   PsGamePatchXmlSummary summary;
-  TEST_ASSERT_TRUE(inspectPsGamePatchXmlSummary(
+  TEST_ASSERT_TRUE(inspect_ps_game_patch_xml_summary(
       reinterpret_cast<const uint8_t *>(xml.data()), xml.size(), summary));
   TEST_ASSERT_EQ_INT(2, static_cast<int>(summary.title_ids.size()));
   TEST_ASSERT_STREQ("PPSA01339", summary.title_ids[0].c_str());
   TEST_ASSERT_STREQ("Demons Souls", summary.game_title.c_str());
 
-  auto parser = CheatParserFactory::createByFormat("xml");
+  auto parser = CheatParserFactory::create_by_format("xml");
   TEST_ASSERT_TRUE(parser != nullptr);
-  parser->setTargetGame("PPSA01339", "01.007.000");
+  parser->set_target_game("PPSA01339", "01.007.000");
   onion_cheat_file_t parsed{};
   TEST_ASSERT_EQ_INT(
       0, parser->parse(reinterpret_cast<const uint8_t *>(xml.data()),
@@ -200,7 +200,7 @@ static int test_xml_patch_lifecycle_and_auto_apply(void) {
 
   /* Installed games list exposes both TitleIDs from upstream XML. */
   const std::string games_json = tmp + "/games.json";
-  TEST_ASSERT_EQ_INT(0, service.exportInstalledGames(games_json));
+  TEST_ASSERT_EQ_INT(0, service.export_installed_games(games_json));
   onion_cjson::Root games_root(read_text(games_json));
   TEST_ASSERT_TRUE(games_root);
   cJSON *games_arr = cJSON_GetObjectItem(games_root.get(), "games");
@@ -211,7 +211,7 @@ static int test_xml_patch_lifecycle_and_auto_apply(void) {
   browse_req.mode = CheatViewMode::Browse;
   browse_req.game = {"PPSA05684", "01.000.000"};
   const std::string list_json = tmp + "/patches.json";
-  TEST_ASSERT_EQ_INT(0, service.exportGamePatches(browse_req, list_json));
+  TEST_ASSERT_EQ_INT(0, service.export_game_patches(browse_req, list_json));
   onion_cjson::Root list_root(read_text(list_json));
   TEST_ASSERT_TRUE(list_root);
   TEST_ASSERT_TRUE(onion_cjson::bool_item(list_root.get(), "canToggle"));
@@ -226,10 +226,10 @@ static int test_xml_patch_lifecycle_and_auto_apply(void) {
   TEST_ASSERT_STREQ("tllr-boot.bin|Lost Legacy Debug", key_tllr.c_str());
 
   std::string status;
-  TEST_ASSERT_EQ_INT(0, service.setPatchEnabled({"PPSA05684", "01.000.000"},
+  TEST_ASSERT_EQ_INT(0, service.set_patch_enabled({"PPSA05684", "01.000.000"},
                                                 key_eboot, true, std::nullopt,
                                                 status));
-  TEST_ASSERT_EQ_INT(0, service.setPatchEnabled({"PPSA05684", "01.000.000"},
+  TEST_ASSERT_EQ_INT(0, service.set_patch_enabled({"PPSA05684", "01.000.000"},
                                                 key_tllr, true, std::nullopt,
                                                 status));
   /* Memory untouched while game is closed. */
@@ -239,14 +239,14 @@ static int test_xml_patch_lifecycle_and_auto_apply(void) {
   ProcessIdentity proc{100, 1, "eboot.bin", 1};
   XmlPatchApplySummary summary;
   TEST_ASSERT_EQ_INT(
-      0, service.applyOnLaunch({"PPSA05684", "01.000.000"}, proc, summary));
+      0, service.apply_on_launch({"PPSA05684", "01.000.000"}, proc, summary));
   TEST_ASSERT_EQ_INT(1, static_cast<int>(summary.applied));
   TEST_ASSERT_EQ_INT(0, static_cast<int>(summary.failed));
   TEST_ASSERT_EQ_INT(0xeb, runtime.memory[runtime.base_addr + 0x10]);
   TEST_ASSERT_EQ_INT(0x2a, runtime.memory[runtime.base_addr + 0x11]);
 
   /* Live toggle OFF restores original bytes and updates persistent state. */
-  TEST_ASSERT_EQ_INT(0, service.setPatchEnabled({"PPSA05684", "01.000.000"},
+  TEST_ASSERT_EQ_INT(0, service.set_patch_enabled({"PPSA05684", "01.000.000"},
                                                 key_eboot, false, proc,
                                                 status));
   TEST_ASSERT_EQ_INT(0x74, runtime.memory[runtime.base_addr + 0x10]);
@@ -259,7 +259,7 @@ static int test_xml_patch_lifecycle_and_auto_apply(void) {
   TEST_ASSERT_TRUE(persisted.enabled[key_tllr]);
 
   alive = false;
-  service.onAppExited(100, "PPSA05684");
+  service.on_app_exited(100, "PPSA05684");
   return 0;
 }
 

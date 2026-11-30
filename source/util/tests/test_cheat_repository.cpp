@@ -21,7 +21,7 @@ namespace {
 class ScopedCheatFiles {
 public:
   ScopedCheatFiles(std::initializer_list<const char *> names) {
-    CheatRepository::ensureCheatsDir();
+    CheatRepository::ensure_cheats_dir();
     for (const char *name : names) {
       paths_.push_back(path(name));
       ::unlink(paths_.back().c_str());
@@ -62,9 +62,9 @@ TestGame makeGame(const char *title_id, const char *version,
 std::vector<std::string> resolveAllPaths(const TestGame &game) {
   std::vector<onion::cheats::CheatSourceDescriptor> sources;
   if (game.process.process_name.empty()) {
-    sources = CheatRepository::resolveBrowse(game.key);
+    sources = CheatRepository::resolve_browse(game.key);
   } else {
-    sources = CheatRepository::resolveRuntime(game.key, game.process);
+    sources = CheatRepository::resolve_runtime(game.key, game.process);
   }
   std::vector<std::string> paths;
   paths.reserve(sources.size());
@@ -239,7 +239,7 @@ int test_deleted_cached_alias_is_rescanned() {
 class ScopedDecoyFiles {
 public:
   explicit ScopedDecoyFiles(int count) {
-    CheatRepository::ensureCheatsDir();
+    CheatRepository::ensure_cheats_dir();
     paths_.reserve(static_cast<size_t>(count));
     for (int i = 0; i < count; ++i) {
       char name[64];
@@ -439,18 +439,18 @@ int test_battlefield_browse_and_running() {
   TEST_ASSERT_TRUE(resolveAllPaths(makeGame("PPSA19534", "01.000.016", "")) ==
                    std::vector<std::string>{expected});
 
-  TEST_ASSERT_TRUE(CheatRepository::resolveRuntime(
+  TEST_ASSERT_TRUE(CheatRepository::resolve_runtime(
                        game, ProcessIdentity{123, 1, "eboot.bin", 1})
                        .empty());
-  TEST_ASSERT_TRUE(CheatRepository::resolveRuntime(
+  TEST_ASSERT_TRUE(CheatRepository::resolve_runtime(
                        game, ProcessIdentity{123, 1, "BattlefieldGame.Main_Ps5_retail", 1})
                        .size() == 1);
-  const auto runtime_sources = CheatRepository::resolveRuntime(
+  const auto runtime_sources = CheatRepository::resolve_runtime(
       game, ProcessIdentity{123, 1, "BattlefieldGame.Main_Ps5_retail", 1});
   TEST_ASSERT_STREQ(expected.c_str(), runtime_sources.front().path.c_str());
 
   const GameKey wrong_version{"PPSA19534", "01.000.017"};
-  TEST_ASSERT_TRUE(CheatRepository::resolveBrowse(wrong_version).empty());
+  TEST_ASSERT_TRUE(CheatRepository::resolve_browse(wrong_version).empty());
   return 0;
 }
 
@@ -459,7 +459,7 @@ int test_standard_source_has_stable_empty_source_id() {
   ScopedCheatFiles files({name});
   TEST_ASSERT_TRUE(files.create(name));
   const GameKey game{"PPSA19535", "01.000.016"};
-  TEST_ASSERT_TRUE(CheatRepository::resolveBrowse(game).size() == 1);
+  TEST_ASSERT_TRUE(CheatRepository::resolve_browse(game).size() == 1);
   return 0;
 }
 
@@ -471,13 +471,13 @@ int test_file_signature_identity() {
   onion::cheats::FileSignature first;
   onion::cheats::FileSignature second;
   const std::string path = ScopedCheatFiles::path(name);
-  TEST_ASSERT_TRUE(CheatRepository::statSignature(path, first));
-  TEST_ASSERT_TRUE(CheatRepository::statSignature(path, second));
+  TEST_ASSERT_TRUE(CheatRepository::stat_signature(path, first));
+  TEST_ASSERT_TRUE(CheatRepository::stat_signature(path, second));
   TEST_ASSERT_TRUE(first == second);
-  TEST_ASSERT_TRUE(first.sameIdentity(second));
+  TEST_ASSERT_TRUE(first.same_identity(second));
   TEST_ASSERT_STREQ(path.c_str(), first.path.c_str());
-  TEST_ASSERT_TRUE(CheatRepository::fileExists(path));
-  TEST_ASSERT_TRUE(!CheatRepository::fileExists(""));
+  TEST_ASSERT_TRUE(CheatRepository::file_exists(path));
+  TEST_ASSERT_TRUE(!CheatRepository::file_exists(""));
   return 0;
 }
 

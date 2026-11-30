@@ -26,7 +26,7 @@ using plugin_pages::split_control_id;
 
 bool refresh_inventory() {
   std::vector<SprxInventoryItem> sprx;
-  const bool loaded = IPC_Client::getInstance(false).ListSprx(sprx);
+  const bool loaded = IPC_Client::get_instance(false).list_sprx(sprx);
   if (loaded)
     g_ui.external_sprx = std::move(sprx);
   return loaded;
@@ -83,17 +83,17 @@ void generate_config_xml(std::string &xml_buffer, std::string_view id) {
 
 DispatchResult dispatch(std::string_view control_id, std::string_view value) {
   DispatchResult result;
-  IPC_Client &client = IPC_Client::getInstance(false);
+  IPC_Client &client = IPC_Client::get_instance(false);
   if (control_id == kSprxReloadId) {
     result.owned = true;
     result.action = Action::Reloaded;
-    result.success = client.ReloadSprx(&result.error);
+    result.success = client.reload_sprx(&result.error);
     if (result.success)
       refresh_inventory();
   } else if (split_control_id(control_id, kSprxLoadPrefix, result.id, 1, 31)) {
     result.owned = true;
     result.action = Action::LoadNow;
-    result.success = client.LoadSprx(result.id, &result.error);
+    result.success = client.load_sprx(result.id, &result.error);
     if (result.success)
       refresh_inventory();
   } else if (split_control_id(control_id, kSprxEnabledPrefix, result.id, 1,
@@ -104,7 +104,7 @@ DispatchResult dispatch(std::string_view control_id, std::string_view value) {
     result.toggle_value = enabled;
     if (const SprxInventoryItem *existing = find_sprx(result.id))
       result.was_loaded = existing->loaded_for_current_target;
-    result.success = client.SetSprxEnabled(result.id, enabled);
+    result.success = client.set_sprx_enabled(result.id, enabled);
     if (result.success) {
       if (SprxInventoryItem *entry = find_sprx(result.id))
         entry->enabled = enabled;
@@ -115,7 +115,7 @@ DispatchResult dispatch(std::string_view control_id, std::string_view value) {
     result.action = Action::AutoStartChanged;
     const bool auto_start = value == "1" || value == "true";
     result.toggle_value = auto_start;
-    result.success = client.SetSprxAutoStart(result.id, auto_start);
+    result.success = client.set_sprx_auto_start(result.id, auto_start);
     if (result.success) {
       if (SprxInventoryItem *entry = find_sprx(result.id))
         entry->auto_start = auto_start;
@@ -124,21 +124,21 @@ DispatchResult dispatch(std::string_view control_id, std::string_view value) {
                               31)) {
     result.owned = true;
     result.action = Action::BoundCurrent;
-    result.success = client.BindSprxTarget(result.id, "current", &result.error);
+    result.success = client.bind_sprx_target(result.id, "current", &result.error);
     if (result.success)
       refresh_inventory();
   } else if (split_control_id(control_id, kSprxBindAllPrefix, result.id, 1,
                               31)) {
     result.owned = true;
     result.action = Action::BoundAll;
-    result.success = client.BindSprxTarget(result.id, "all", &result.error);
+    result.success = client.bind_sprx_target(result.id, "all", &result.error);
     if (result.success)
       refresh_inventory();
   } else if (split_control_id(control_id, kSprxDeletePrefix, result.id, 1,
                               31)) {
     result.owned = true;
     result.action = Action::Deleted;
-    result.success = client.DeleteSprx(result.id, &result.error);
+    result.success = client.delete_sprx(result.id, &result.error);
     if (result.success)
       refresh_inventory();
   }

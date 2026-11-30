@@ -244,9 +244,9 @@ void handle_file_action(const DirTarget &target, const BrowserEntry &entry,
     if (status == ImportStatus::Completed || status == ImportStatus::Replaced) {
       if (entry.kind == FileKind::Sprx) {
         std::string reload_err;
-        (void)IPC_Client::getInstance(false).ReloadSprx(&reload_err);
+        (void)IPC_Client::get_instance(false).reload_sprx(&reload_err);
       } else if (entry.kind == FileKind::Plugin && !entry.plugin_id.empty()) {
-        (void)IPC_Client::getInstance(false).ReloadPlugin(entry.plugin_id);
+        (void)IPC_Client::get_instance(false).reload_plugin(entry.plugin_id);
       }
     }
     notify_import_status(status, entry.name);

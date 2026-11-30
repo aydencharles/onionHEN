@@ -21,7 +21,7 @@ public:
   }
 };
 
-std::unique_ptr<ICheatParser> makeShnExtCheatParser() {
+std::unique_ptr<ICheatParser> make_shn_ext_cheat_parser() {
   return std::make_unique<ShnExtCheatParser>();
 }
 

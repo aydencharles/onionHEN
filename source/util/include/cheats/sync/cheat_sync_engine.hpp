@@ -29,14 +29,14 @@ public:
 
   CheatSyncEngine(IHttpTransport &http, FlattenFn flatten);
 
-  void setProgressHandler(SyncProgressFn fn, void *user);
-  void setCancelHandler(SyncCancelFn fn, void *user);
+  void set_progress_handler(SyncProgressFn fn, void *user);
+  void set_cancel_handler(SyncCancelFn fn, void *user);
 
   Result run(const ICheatCatalog &catalog, const ICheatMirror &primary,
              const ICheatMirror *fallback, const char *data_root);
 
 private:
-  SyncStatus tryOne(const ICheatCatalog &catalog, const ICheatMirror &mirror,
+  SyncStatus try_one(const ICheatCatalog &catalog, const ICheatMirror &mirror,
                     const char *data_root, Result &out);
 
   IHttpTransport &http_;

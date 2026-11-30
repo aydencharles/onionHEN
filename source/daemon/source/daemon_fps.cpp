@@ -387,7 +387,7 @@ void *vsync_fps_sampler_thread(void *args) noexcept {
 
     std::string tid;
     int app_id = 0;
-    if (!Get_Running_App_TID(tid, app_id)) {
+    if (!get_running_app_tid(tid, app_id)) {
       if (had_app)
         LOG_TRACE("fps-diag: vsync target cleared (no running big app)");
       had_app = false;
@@ -499,7 +499,7 @@ void *fps_sampler_thread(void *args) noexcept {
   while (!g_stack_shutting_down.load(std::memory_order_acquire)) {
     const time_t now_wall = time(nullptr);
     if (now_wall - last_cfg_check >= 1) {
-      (void)LoadSettings(false);
+      (void)load_settings(false);
       last_cfg_check = now_wall;
     }
     const onion::Settings cfg = g_settings.snapshot();
@@ -519,7 +519,7 @@ void *fps_sampler_thread(void *args) noexcept {
 
     std::string tid;
     int app_id = 0;
-    if (!Get_Running_App_TID(tid, app_id)) {
+    if (!get_running_app_tid(tid, app_id)) {
       if (had_app)
         LOG_DEBUG("fps-diag: render target cleared (no running big app)");
       had_app = false;

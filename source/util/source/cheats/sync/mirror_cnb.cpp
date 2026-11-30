@@ -9,10 +9,10 @@ class CnbCoolMirror final : public ICheatMirror {
 public:
   CheatMirrorId id() const override { return CheatMirrorId::Cnb; }
   const char *name() const override { return "cnb"; }
-  const char *archiveHost() const override { return "cnb.cool"; }
-  std::string archiveUrl(const ICheatCatalog &catalog) const override {
+  const char *archive_host() const override { return "cnb.cool"; }
+  std::string archive_url(const ICheatCatalog &catalog) const override {
     std::string url = "https://cnb.cool/";
-    url += catalog.slugFor(id());
+    url += catalog.slug_for(id());
     url += "/-/git/archive/refs/heads/";
     url += "chinese-build";
     url += ".zip";

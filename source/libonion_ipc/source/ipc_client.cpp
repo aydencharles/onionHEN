@@ -76,7 +76,7 @@ IPC_Client::IPC_Client(bool util_daemon, int recv_timeout_ms)
     : util_daemon(util_daemon), util_daemon_(util_daemon), socket_fd_(-1),
       recv_timeout_ms_(recv_timeout_ms) {}
 
-IPC_Client &IPC_Client::getInstance(bool is_util_daemon) {
+IPC_Client &IPC_Client::get_instance(bool is_util_daemon) {
   // Independent lifetimes and sockets — never share one object and flip flags.
   static IPC_Client crit(/*util=*/false, /*timeout_ms=*/25 * 1000);
   static IPC_Client util(/*util=*/true, /*timeout_ms=*/25 * 1000);
@@ -103,7 +103,7 @@ bool IPC_Client::require_crit(const char *what) const {
   return false;
 }
 
-int IPC_Client::OpenConnection(const char *path) {
+int IPC_Client::open_connection(const char *path) {
   const int soc = onion::ipc_unix_connect(path);
   if (soc < 0) {
     LOG_ERROR("Failed to connect to %s: %s", path, strerror(errno));
@@ -112,20 +112,20 @@ int IPC_Client::OpenConnection(const char *path) {
   return soc;
 }
 
-bool IPC_Client::IPCOpenConnection() {
+bool IPC_Client::ipc_open_connection() {
   if (socket_fd_ >= 0) {
     close(socket_fd_);
     socket_fd_ = -1;
   }
-  socket_fd_ = OpenConnection(socket_path());
+  socket_fd_ = open_connection(socket_path());
   return socket_fd_ >= 0;
 }
 
-bool IPC_Client::IPCOpenIfNotConnected() {
+bool IPC_Client::ipc_open_if_not_connected() {
   if (socket_fd_ >= 0) {
     return true;
   }
-  return IPCOpenConnection();
+  return ipc_open_connection();
 }
 
 int IPC_Client::send_frame_unlocked(const IPCMessage &msg) {
@@ -165,20 +165,20 @@ int IPC_Client::recv_frame_unlocked(IPCMessage &msg, int recv_timeout_ms) {
   if (ret < 0) {
     LOG_ERROR("recv failed: %s", strerror(errno));
     /* Drop the connection. The handler may still reply after SO_RCVTIMEO. */
-    IPCCloseConnection();
+    ipc_close_connection();
     return ret;
   }
   if (!onion::ipc_frame_is_complete(ret)) {
     LOG_DEBUG("short IPC frame %d (want %zu)", ret, sizeof(msg));
-    IPCCloseConnection();
+    ipc_close_connection();
     return -1;
   }
   onion::ipc_message_force_nul(msg);
   return ret;
 }
 
-int IPC_Client::IPCReceiveData(IPCMessage &msg, std::string &ipc_msg,
-                               int recv_timeout_ms) {
+int IPC_Client::ipc_receive_data(IPCMessage &msg, std::string &ipc_msg,
+                                 int recv_timeout_ms) {
   const int ret = recv_frame_unlocked(msg, recv_timeout_ms);
   if (ret < 0) {
     return ret;
@@ -213,11 +213,11 @@ int IPC_Client::IPCReceiveData(IPCMessage &msg, std::string &ipc_msg,
   return reply_error;
 }
 
-int IPC_Client::IPCSendData(const IPCMessage &msg) {
+int IPC_Client::ipc_send_data(const IPCMessage &msg) {
   return send_frame_unlocked(msg);
 }
 
-int IPC_Client::IPCCloseConnection() {
+int IPC_Client::ipc_close_connection() {
   if (socket_fd_ < 0) {
     return -1;
   }
@@ -226,8 +226,8 @@ int IPC_Client::IPCCloseConnection() {
   return 0;
 }
 
-bool IPC_Client::IPCSendCommand(DaemonCommands cmd, std::string &ipc_msg1,
-                                std::string ipc_msg2, int recv_timeout_ms) {
+bool IPC_Client::ipc_send_command(DaemonCommands cmd, std::string &ipc_msg1,
+                                  std::string ipc_msg2, int recv_timeout_ms) {
   std::lock_guard<std::mutex> lock(mu_);
   std::string json;
 
@@ -253,7 +253,7 @@ bool IPC_Client::IPCSendCommand(DaemonCommands cmd, std::string &ipc_msg1,
     json = std::move(ipc_msg2);
   }
 
-  if (!IPCOpenIfNotConnected()) {
+  if (!ipc_open_if_not_connected()) {
     LOG_ERROR("Failed to open connection to daemon");
     return false;
   }
@@ -264,7 +264,7 @@ bool IPC_Client::IPCSendCommand(DaemonCommands cmd, std::string &ipc_msg1,
   if (send_frame_unlocked(msg) < 0) {
     LOG_ERROR("Failed to send message to daemon");
     maybe_notify("Failed to send message to daemon");
-    IPCCloseConnection();
+    ipc_close_connection();
     return false;
   }
 
@@ -275,7 +275,7 @@ bool IPC_Client::IPCSendCommand(DaemonCommands cmd, std::string &ipc_msg1,
   }
 
   IPC_Ret error =
-      static_cast<IPC_Ret>(IPCReceiveData(msg, ipc_msg1, recv_timeout_ms));
+      static_cast<IPC_Ret>(ipc_receive_data(msg, ipc_msg1, recv_timeout_ms));
   if (error == IPC_Ret::NO_ERROR) {
     LOG_DEBUG("Daemon reply status for command 0x%X: NO_ERROR",
               static_cast<unsigned>(cmd));
@@ -285,10 +285,10 @@ bool IPC_Client::IPCSendCommand(DaemonCommands cmd, std::string &ipc_msg1,
   return false;
 }
 
-int IPC_Client::GetDaemonPid() {
+int IPC_Client::get_daemon_pid() {
   std::string ipc_msg;
-  if (!IPCSendCommand(util_daemon_ ? BREW_UTIL_DAEMON_PID : BREW_DAEMON_PID,
-                      ipc_msg)) {
+  if (!ipc_send_command(util_daemon_ ? BREW_UTIL_DAEMON_PID : BREW_DAEMON_PID,
+                        ipc_msg)) {
     LOG_ERROR("Failed to get daemon pid");
     return -1;
   }
@@ -296,10 +296,10 @@ int IPC_Client::GetDaemonPid() {
   return atoi(ipc_msg.c_str());
 }
 
-IPC_Ret IPC_Client::ToggleSetting(DaemonCommands cmd, bool turn_on) {
+IPC_Ret IPC_Client::toggle_setting(DaemonCommands cmd, bool turn_on) {
   std::string ipc_msg;
   std::string json = json_kv_number("toggle", turn_on ? 1 : 0);
-  if (!IPCSendCommand(cmd, ipc_msg, json)) {
+  if (!ipc_send_command(cmd, ipc_msg, json)) {
     LOG_ERROR("Failed to toggle setting 0x%X (%d)", cmd, cmd);
     return IPC_Ret::OPERATION_FAILED;
   }
@@ -307,107 +307,107 @@ IPC_Ret IPC_Client::ToggleSetting(DaemonCommands cmd, bool turn_on) {
   return IPC_Ret::NO_ERROR;
 }
 
-bool IPC_Client::SetSystemLanguage(int language) {
-  if (!require_util("SetSystemLanguage")) {
+bool IPC_Client::set_system_language(int language) {
+  if (!require_util("set_system_language")) {
     return false;
   }
   cJSON *j = cJSON_CreateObject();
   cJSON_AddNumberToObject(j, "lang", language);
   const std::string json = json_object_str(j);
   std::string ipc_msg;
-  if (!IPCSendCommand(BREW_UTIL_SET_SYSTEM_LANG, ipc_msg, json)) {
+  if (!ipc_send_command(BREW_UTIL_SET_SYSTEM_LANG, ipc_msg, json)) {
     LOG_ERROR("Failed to push system language %d", language);
     return false;
   }
   return true;
 }
 
-void IPC_Client::KillDaemon() {
+void IPC_Client::kill_daemon() {
   std::string ipc_msg;
-  IPCSendCommand(BREW_KILL_DAEMON, ipc_msg);
+  ipc_send_command(BREW_KILL_DAEMON, ipc_msg);
 }
 
-void IPC_Client::ShutdownStack() {
-  if (!require_crit("ShutdownStack")) {
+void IPC_Client::shutdown_stack() {
+  if (!require_crit("shutdown_stack")) {
     return;
   }
   std::string ipc_msg;
-  IPCSendCommand(BREW_SHUTDOWN_STACK, ipc_msg);
+  ipc_send_command(BREW_SHUTDOWN_STACK, ipc_msg);
 }
 
-void IPC_Client::ForceKillPID(int pid) {
-  if (!require_crit("ForceKillPID")) {
+void IPC_Client::force_kill_pid(int pid) {
+  if (!require_crit("force_kill_pid")) {
     return;
   }
   /* Never ask daemon to kill 0/1 — TerminateProcess(1) stalls ShellUI ~25s. */
   if (pid <= 1) {
-    LOG_ERROR("ForceKillPID: refusing invalid/system pid=%d", pid);
+    LOG_ERROR("force_kill_pid: refusing invalid/system pid=%d", pid);
     return;
   }
   std::string ipc_msg;
   cJSON *j = cJSON_CreateObject();
   cJSON_AddNumberToObject(j, "pid", pid);
   std::string json = json_object_str(j);
-  IPCSendCommand(BREW_FORCE_KILL_PID, ipc_msg, json);
+  ipc_send_command(BREW_FORCE_KILL_PID, ipc_msg, json);
 }
 
-IPC_Ret IPC_Client::CopyFile(std::string src, std::string dest) {
-  if (!require_crit("CopyFile")) {
+IPC_Ret IPC_Client::copy_file(std::string src, std::string dest) {
+  if (!require_crit("copy_file")) {
     return IPC_Ret::INVALID;
   }
   std::string ipc_msg;
   std::string json =
       json_kv_string2("path", src.c_str(), "dest", dest.c_str());
-  if (!IPCSendCommand(BREW_COPY_FILE, ipc_msg, json)) {
+  if (!ipc_send_command(BREW_COPY_FILE, ipc_msg, json)) {
     LOG_ERROR("Failed to copy file");
     return IPC_Ret::OPERATION_FAILED;
   }
   return IPC_Ret::NO_ERROR;
 }
 
-IPC_Ret IPC_Client::LaunchPayload(std::string payload_path, std::string tid) {
-  if (!require_util("LaunchPayload")) {
+IPC_Ret IPC_Client::launch_payload(std::string payload_path, std::string tid) {
+  if (!require_util("launch_payload")) {
     return IPC_Ret::INVALID;
   }
   std::string ipc_msg;
   std::string json = json_kv_string2("payload_path", payload_path.c_str(),
                                      "title_id", tid.c_str());
-  if (!IPCSendCommand(BREW_UTIL_LAUNCH_PAYLOAD, ipc_msg, json)) {
+  if (!ipc_send_command(BREW_UTIL_LAUNCH_PAYLOAD, ipc_msg, json)) {
     LOG_ERROR("Failed to launch payload");
     return IPC_Ret::OPERATION_FAILED;
   }
   return IPC_Ret::NO_ERROR;
 }
 
-bool IPC_Client::GameVerFromTid(std::string tid, std::string &out_ver) {
-  if (!require_util("GameVerFromTid")) {
+bool IPC_Client::game_ver_from_tid(std::string tid, std::string &out_ver) {
+  if (!require_util("game_ver_from_tid")) {
     return false;
   }
   std::string json = json_kv_string("tid", tid.c_str());
-  if (!IPCSendCommand(BREW_UTIL_GET_GAME_VER, out_ver, json)) {
+  if (!ipc_send_command(BREW_UTIL_GET_GAME_VER, out_ver, json)) {
     LOG_ERROR("Failed to get game name from tid");
     return false;
   }
   return true;
 }
 
-bool IPC_Client::Remount(const char *src, const char *dest) {
-  if (!require_crit("Remount")) {
+bool IPC_Client::remount(const char *src, const char *dest) {
+  if (!require_crit("remount")) {
     return false;
   }
   std::string in = src ? src : "";
-  if (!IPCSendCommand(BREW_REMOUNT_FOLDER, in, dest ? dest : "")) {
+  if (!ipc_send_command(BREW_REMOUNT_FOLDER, in, dest ? dest : "")) {
     LOG_ERROR("Failed to remount %s to %s", src, dest);
     return false;
   }
   return true;
 }
 
-bool IPC_Client::GetGameCheats(const std::string &tid, std::string &cheats,
-                               const std::string &mode, int pid, int appid,
-                               const std::string &process,
-                               uint64_t generation) {
-  if (!require_util("GetGameCheats")) {
+bool IPC_Client::get_game_cheats(const std::string &tid, std::string &cheats,
+                                 const std::string &mode, int pid, int appid,
+                                 const std::string &process,
+                                 uint64_t generation) {
+  if (!require_util("get_game_cheats")) {
     return false;
   }
   cJSON *request = cJSON_CreateObject();
@@ -431,18 +431,18 @@ bool IPC_Client::GetGameCheats(const std::string &tid, std::string &cheats,
    * SceShellUI killed on 4.03. One short exchange is enough for a directory
    * scan; a stuck param.json read must not hold the UI thread. */
   constexpr int kCheatListTimeoutMs = 5000;
-  if (!IPCSendCommand(BREW_UTIL_GET_GAME_CHEAT, cheats, json,
-                      kCheatListTimeoutMs)) {
+  if (!ipc_send_command(BREW_UTIL_GET_GAME_CHEAT, cheats, json,
+                        kCheatListTimeoutMs)) {
     LOG_ERROR("Failed to get cheats for %s", tid.c_str());
     return false;
   }
   return true;
 }
 
-bool IPC_Client::ToggleGameCheat(const std::string &session_id,
-                                 const std::string &cheat_key, bool enabled,
-                                 std::string &cheat_status) {
-  if (!require_util("ToggleGameCheat")) {
+bool IPC_Client::toggle_game_cheat(const std::string &session_id,
+                                   const std::string &cheat_key, bool enabled,
+                                   std::string &cheat_status) {
+  if (!require_util("toggle_game_cheat")) {
     return false;
   }
   cJSON *j = cJSON_CreateObject();
@@ -450,31 +450,31 @@ bool IPC_Client::ToggleGameCheat(const std::string &session_id,
   cJSON_AddStringToObject(j, "cheat_key", cheat_key.c_str());
   cJSON_AddBoolToObject(j, "enabled", enabled);
   std::string json = json_object_str(j);
-  if (!IPCSendCommand(BREW_UTIL_TOGGLE_CHEAT, cheat_status, json)) {
+  if (!ipc_send_command(BREW_UTIL_TOGGLE_CHEAT, cheat_status, json)) {
     LOG_ERROR("Failed to toggle cheat key %s", cheat_key.c_str());
     return false;
   }
   return true;
 }
 
-bool IPC_Client::ListPatchGames(std::string &out_path) {
-  if (!require_util("ListPatchGames")) {
+bool IPC_Client::list_patch_games(std::string &out_path) {
+  if (!require_util("list_patch_games")) {
     return false;
   }
   constexpr int kPatchListTimeoutMs = 5000;
-  if (!IPCSendCommand(BREW_UTIL_LIST_PATCH_GAMES, out_path, "{}",
-                      kPatchListTimeoutMs)) {
+  if (!ipc_send_command(BREW_UTIL_LIST_PATCH_GAMES, out_path, "{}",
+                        kPatchListTimeoutMs)) {
     LOG_ERROR("Failed to list installed XML patch games");
     return false;
   }
   return true;
 }
 
-bool IPC_Client::GetGamePatches(const std::string &tid, std::string &out_path,
-                                const std::string &mode, int pid, int appid,
-                                const std::string &process,
-                                uint64_t generation) {
-  if (!require_util("GetGamePatches")) {
+bool IPC_Client::get_game_patches(const std::string &tid, std::string &out_path,
+                                  const std::string &mode, int pid, int appid,
+                                  const std::string &process,
+                                  uint64_t generation) {
+  if (!require_util("get_game_patches")) {
     return false;
   }
   cJSON *request = cJSON_CreateObject();
@@ -495,19 +495,19 @@ bool IPC_Client::GetGamePatches(const std::string &tid, std::string &out_path,
   }
   std::string json = json_object_str(request);
   constexpr int kPatchListTimeoutMs = 5000;
-  if (!IPCSendCommand(BREW_UTIL_GET_GAME_PATCHES, out_path, json,
-                      kPatchListTimeoutMs)) {
+  if (!ipc_send_command(BREW_UTIL_GET_GAME_PATCHES, out_path, json,
+                        kPatchListTimeoutMs)) {
     LOG_ERROR("Failed to get XML patches for %s", tid.c_str());
     return false;
   }
   return true;
 }
 
-bool IPC_Client::SetGamePatch(const std::string &tid,
-                              const std::string &patch_key, bool enabled,
-                              std::string &patch_status, int pid, int appid,
-                              const std::string &process, uint64_t generation) {
-  if (!require_util("SetGamePatch")) {
+bool IPC_Client::set_game_patch(const std::string &tid,
+                                const std::string &patch_key, bool enabled,
+                                std::string &patch_status, int pid, int appid,
+                                const std::string &process, uint64_t generation) {
+  if (!require_util("set_game_patch")) {
     return false;
   }
   cJSON *j = cJSON_CreateObject();
@@ -528,7 +528,7 @@ bool IPC_Client::SetGamePatch(const std::string &tid,
                             std::to_string(generation).c_str());
   }
   std::string json = json_object_str(j);
-  if (!IPCSendCommand(BREW_UTIL_SET_GAME_PATCH, patch_status, json)) {
+  if (!ipc_send_command(BREW_UTIL_SET_GAME_PATCH, patch_status, json)) {
     LOG_ERROR("Failed to set XML patch '%s' for %s", patch_key.c_str(),
               tid.c_str());
     return false;
@@ -536,11 +536,11 @@ bool IPC_Client::SetGamePatch(const std::string &tid,
   return true;
 }
 
-bool IPC_Client::ApplyGamePatches(int pid, uint32_t appid,
-                                  const std::string &tid,
-                                  const std::string &process,
-                                  std::string &status) {
-  if (!require_util("ApplyGamePatches")) {
+bool IPC_Client::apply_game_patches(int pid, uint32_t appid,
+                                    const std::string &tid,
+                                    const std::string &process,
+                                    std::string &status) {
+  if (!require_util("apply_game_patches")) {
     return false;
   }
   cJSON *j = cJSON_CreateObject();
@@ -552,16 +552,16 @@ bool IPC_Client::ApplyGamePatches(int pid, uint32_t appid,
   }
   std::string json = json_object_str(j);
   constexpr int kApplyTimeoutMs = 6000;
-  if (!IPCSendCommand(BREW_UTIL_APPLY_GAME_PATCHES, status, json,
-                      kApplyTimeoutMs)) {
-    LOG_WARN("ApplyGamePatches IPC failed for %s pid=%d", tid.c_str(), pid);
+  if (!ipc_send_command(BREW_UTIL_APPLY_GAME_PATCHES, status, json,
+                        kApplyTimeoutMs)) {
+    LOG_WARN("apply_game_patches IPC failed for %s pid=%d", tid.c_str(), pid);
     return false;
   }
   return true;
 }
 
-bool IPC_Client::ClearGamePatches(int pid, const std::string &tid) {
-  if (!require_util("ClearGamePatches")) {
+bool IPC_Client::clear_game_patches(int pid, const std::string &tid) {
+  if (!require_util("clear_game_patches")) {
     return false;
   }
   cJSON *j = cJSON_CreateObject();
@@ -570,13 +570,13 @@ bool IPC_Client::ClearGamePatches(int pid, const std::string &tid) {
   std::string json = json_object_str(j);
   std::string out;
   constexpr int kClearTimeoutMs = 2000;
-  return IPCSendCommand(BREW_UTIL_CLEAR_GAME_PATCHES, out, json,
-                        kClearTimeoutMs);
+  return ipc_send_command(BREW_UTIL_CLEAR_GAME_PATCHES, out, json,
+                          kClearTimeoutMs);
 }
 
-bool IPC_Client::DownloadCheats(const char *catalog, const char *mirror,
-                                std::string &out) {
-  if (!require_util("DownloadCheats")) {
+bool IPC_Client::download_cheats(const char *catalog, const char *mirror,
+                                 std::string &out) {
+  if (!require_util("download_cheats")) {
     return false;
   }
   cJSON *j = cJSON_CreateObject();
@@ -587,54 +587,54 @@ bool IPC_Client::DownloadCheats(const char *catalog, const char *mirror,
     cJSON_AddStringToObject(j, "mirror", mirror);
   }
   std::string json = json_object_str(j);
-  if (!IPCSendCommand(BREW_UTIL_DOWNLOAD_CHEATS, out, json)) {
+  if (!ipc_send_command(BREW_UTIL_DOWNLOAD_CHEATS, out, json)) {
     LOG_ERROR("Failed to start cheat catalog download");
     return false;
   }
   return true;
 }
 
-bool IPC_Client::CheatSyncStatus(std::string &out) {
-  if (!require_util("CheatSyncStatus")) {
+bool IPC_Client::cheat_sync_status(std::string &out) {
+  if (!require_util("cheat_sync_status")) {
     return false;
   }
-  if (!IPCSendCommand(BREW_UTIL_CHEAT_SYNC_STATUS, out,
-                      json_empty_object())) {
+  if (!ipc_send_command(BREW_UTIL_CHEAT_SYNC_STATUS, out,
+                        json_empty_object())) {
     LOG_ERROR("Failed to query cheat sync status");
     return false;
   }
   return true;
 }
 
-bool IPC_Client::CancelCheatSync(uint32_t task_id, std::string &out) {
-  if (!require_util("CancelCheatSync")) {
+bool IPC_Client::cancel_cheat_sync(uint32_t task_id, std::string &out) {
+  if (!require_util("cancel_cheat_sync")) {
     return false;
   }
-  if (!IPCSendCommand(BREW_UTIL_CANCEL_CHEAT_SYNC, out,
-                      json_kv_number("task_id", task_id))) {
+  if (!ipc_send_command(BREW_UTIL_CANCEL_CHEAT_SYNC, out,
+                        json_kv_number("task_id", task_id))) {
     LOG_ERROR("Failed to cancel cheat sync");
     return false;
   }
   return true;
 }
 
-void IPC_Client::Reload_Daemon_Settings() {
+void IPC_Client::reload_daemon_settings() {
   std::string ipc_msg;
-  if (!IPCSendCommand(BREW_RELOAD_SETTINGS, ipc_msg)) {
+  if (!ipc_send_command(BREW_RELOAD_SETTINGS, ipc_msg)) {
     LOG_ERROR("Failed to reload daemon settings");
   } else {
     LOG_DEBUG("Daemon settings reloaded successfully");
   }
 }
 
-bool IPC_Client::Launch_Elfldr() {
-  LOG_WARN("Launch_Elfldr: unsupported "
+bool IPC_Client::launch_elfldr() {
+  LOG_WARN("launch_elfldr: unsupported "
               "(embedded 9020 is bootstrapper-managed)");
   return false;
 }
 
-bool IPC_Client::Set_Fan_Threshold(int temp, bool enabled) {
-  if (!require_crit("Set_Fan_Threshold")) {
+bool IPC_Client::set_fan_threshold(int temp, bool enabled) {
+  if (!require_crit("set_fan_threshold")) {
     return false;
   }
   cJSON *j = cJSON_CreateObject();
@@ -642,7 +642,7 @@ bool IPC_Client::Set_Fan_Threshold(int temp, bool enabled) {
   cJSON_AddNumberToObject(j, "enabled", enabled ? 1 : 0);
   std::string json = json_object_str(j);
   std::string ipc_msg;
-  if (!IPCSendCommand(BREW_ADJUST_FAN_SPEED, ipc_msg, json)) {
+  if (!ipc_send_command(BREW_ADJUST_FAN_SPEED, ipc_msg, json)) {
     LOG_ERROR("Failed to adjust fan speed");
     return false;
   }
@@ -650,30 +650,30 @@ bool IPC_Client::Set_Fan_Threshold(int temp, bool enabled) {
 }
 
 
-bool IPC_Client::EnableToolbox() {
-  if (!require_crit("EnableToolbox")) {
+bool IPC_Client::enable_toolbox() {
+  if (!require_crit("enable_toolbox")) {
     return false;
   }
   std::string ipc_msg;
   // Historical payload titleId; daemon ignores body for enable path.
   std::string json = json_kv_string("titleId", "ETAH00002");
-  if (!IPCSendCommand(BREW_ENABLE_TOOLBOX, ipc_msg, json)) {
-    LOG_ERROR("EnableToolbox failed");
+  if (!ipc_send_command(BREW_ENABLE_TOOLBOX, ipc_msg, json)) {
+    LOG_ERROR("enable_toolbox failed");
     return false;
   }
   return true;
 }
 
-bool IPC_Client::ListPlugins(std::vector<PluginInventoryItem> &plugins) {
-  if (!require_crit("ListPlugins")) return false;
+bool IPC_Client::list_plugins(std::vector<PluginInventoryItem> &plugins) {
+  if (!require_crit("list_plugins")) return false;
   plugins.clear();
   int offset = 0;
   for (;;) {
     cJSON *request = cJSON_CreateObject();
     cJSON_AddNumberToObject(request, "offset", offset);
     std::string response;
-    if (!IPCSendCommand(BREW_PLUGIN_LIST, response,
-                        json_object_str(request)))
+    if (!ipc_send_command(BREW_PLUGIN_LIST, response,
+                          json_object_str(request)))
       return false;
 
     onion_cjson::Root root(response);
@@ -697,49 +697,49 @@ bool IPC_Client::ListPlugins(std::vector<PluginInventoryItem> &plugins) {
   }
 }
 
-bool IPC_Client::PluginOperation(DaemonCommands command,
-                                 const std::string &plugin_id) {
-  if (!require_crit("PluginOperation")) return false;
+bool IPC_Client::plugin_operation(DaemonCommands command,
+                                  const std::string &plugin_id) {
+  if (!require_crit("plugin_operation")) return false;
   std::string response;
-  return IPCSendCommand(command, response,
-                        json_kv_string("plugin_id", plugin_id.c_str()));
+  return ipc_send_command(command, response,
+                          json_kv_string("plugin_id", plugin_id.c_str()));
 }
 
-bool IPC_Client::StartPlugin(const std::string &plugin_id) {
-  return PluginOperation(BREW_PLUGIN_START, plugin_id);
+bool IPC_Client::start_plugin(const std::string &plugin_id) {
+  return plugin_operation(BREW_PLUGIN_START, plugin_id);
 }
 
-bool IPC_Client::StopPlugin(const std::string &plugin_id) {
-  return PluginOperation(BREW_PLUGIN_STOP, plugin_id);
+bool IPC_Client::stop_plugin(const std::string &plugin_id) {
+  return plugin_operation(BREW_PLUGIN_STOP, plugin_id);
 }
 
-bool IPC_Client::ReloadPlugin(const std::string &plugin_id) {
-  return PluginOperation(BREW_PLUGIN_RELOAD, plugin_id);
+bool IPC_Client::reload_plugin(const std::string &plugin_id) {
+  return plugin_operation(BREW_PLUGIN_RELOAD, plugin_id);
 }
 
-bool IPC_Client::DeletePlugin(const std::string &plugin_id) {
-  return PluginOperation(BREW_PLUGIN_DELETE, plugin_id);
+bool IPC_Client::delete_plugin(const std::string &plugin_id) {
+  return plugin_operation(BREW_PLUGIN_DELETE, plugin_id);
 }
 
-bool IPC_Client::SetPluginAutoStart(const std::string &plugin_id, bool enabled) {
-  if (!require_crit("SetPluginAutoStart")) return false;
+bool IPC_Client::set_plugin_auto_start(const std::string &plugin_id, bool enabled) {
+  if (!require_crit("set_plugin_auto_start")) return false;
   cJSON *request = cJSON_CreateObject();
   cJSON_AddStringToObject(request, "plugin_id", plugin_id.c_str());
   cJSON_AddBoolToObject(request, "enabled", enabled);
   std::string response;
-  return IPCSendCommand(BREW_PLUGIN_SET_AUTO_START, response,
-                        json_object_str(request));
+  return ipc_send_command(BREW_PLUGIN_SET_AUTO_START, response,
+                          json_object_str(request));
 }
 
-bool IPC_Client::ListSprx(std::vector<SprxInventoryItem> &sprx) {
-  if (!require_crit("ListSprx")) return false;
+bool IPC_Client::list_sprx(std::vector<SprxInventoryItem> &sprx) {
+  if (!require_crit("list_sprx")) return false;
   sprx.clear();
   int offset = 0;
   for (;;) {
     cJSON *request = cJSON_CreateObject();
     cJSON_AddNumberToObject(request, "offset", offset);
     std::string response;
-    if (!IPCSendCommand(BREW_SPRX_LIST, response, json_object_str(request)))
+    if (!ipc_send_command(BREW_SPRX_LIST, response, json_object_str(request)))
       return false;
     onion_cjson::Root root(response);
     cJSON *items = root ? onion_cjson::item(root.get(), "sprx") : nullptr;
@@ -783,10 +783,10 @@ bool IPC_Client::ListSprx(std::vector<SprxInventoryItem> &sprx) {
   }
 }
 
-bool IPC_Client::SprxOperation(DaemonCommands command, const std::string &id,
-                               bool enabled, const std::string &scope,
-                               std::string *error_out) {
-  if (!require_crit("SprxOperation")) return false;
+bool IPC_Client::sprx_operation(DaemonCommands command, const std::string &id,
+                                bool enabled, const std::string &scope,
+                                std::string *error_out) {
+  if (!require_crit("sprx_operation")) return false;
   cJSON *request = cJSON_CreateObject();
   if (!id.empty())
     cJSON_AddStringToObject(request, "id", id.c_str());
@@ -795,33 +795,33 @@ bool IPC_Client::SprxOperation(DaemonCommands command, const std::string &id,
   if (command == BREW_SPRX_BIND_TARGET)
     cJSON_AddStringToObject(request, "scope", scope.c_str());
   std::string response;
-  const bool ok = IPCSendCommand(command, response, json_object_str(request));
+  const bool ok = ipc_send_command(command, response, json_object_str(request));
   if (!ok && error_out)
     *error_out = response;
   return ok;
 }
 
-bool IPC_Client::LoadSprx(const std::string &id, std::string *error_out) {
-  return SprxOperation(BREW_SPRX_LOAD, id, false, {}, error_out);
+bool IPC_Client::load_sprx(const std::string &id, std::string *error_out) {
+  return sprx_operation(BREW_SPRX_LOAD, id, false, {}, error_out);
 }
 
-bool IPC_Client::ReloadSprx(std::string *error_out) {
-  return SprxOperation(BREW_SPRX_RELOAD, {}, false, {}, error_out);
+bool IPC_Client::reload_sprx(std::string *error_out) {
+  return sprx_operation(BREW_SPRX_RELOAD, {}, false, {}, error_out);
 }
 
-bool IPC_Client::SetSprxEnabled(const std::string &id, bool enabled) {
-  return SprxOperation(BREW_SPRX_SET_ENABLED, id, enabled);
+bool IPC_Client::set_sprx_enabled(const std::string &id, bool enabled) {
+  return sprx_operation(BREW_SPRX_SET_ENABLED, id, enabled);
 }
 
-bool IPC_Client::SetSprxAutoStart(const std::string &id, bool auto_start) {
-  return SprxOperation(BREW_SPRX_SET_AUTO_START, id, auto_start);
+bool IPC_Client::set_sprx_auto_start(const std::string &id, bool auto_start) {
+  return sprx_operation(BREW_SPRX_SET_AUTO_START, id, auto_start);
 }
 
-bool IPC_Client::BindSprxTarget(const std::string &id, const std::string &scope,
-                                std::string *error_out) {
-  return SprxOperation(BREW_SPRX_BIND_TARGET, id, false, scope, error_out);
+bool IPC_Client::bind_sprx_target(const std::string &id, const std::string &scope,
+                                  std::string *error_out) {
+  return sprx_operation(BREW_SPRX_BIND_TARGET, id, false, scope, error_out);
 }
 
-bool IPC_Client::DeleteSprx(const std::string &id, std::string *error_out) {
-  return SprxOperation(BREW_SPRX_DELETE, id, false, {}, error_out);
+bool IPC_Client::delete_sprx(const std::string &id, std::string *error_out) {
+  return sprx_operation(BREW_SPRX_DELETE, id, false, {}, error_out);
 }

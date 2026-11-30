@@ -49,7 +49,7 @@ static int test_format_reply_escapes_var(void) {
 }
 
 static int test_null_path_policy(void) {
-  /* Mirror daemon handleIPC guards: missing path is hard fail. */
+  /* Mirror daemon handle_ipc guards: missing path is hard fail. */
   auto missing = [](const char *p) -> bool { return !p || !*p; };
   TEST_ASSERT_TRUE(missing(nullptr));
   TEST_ASSERT_TRUE(missing(""));

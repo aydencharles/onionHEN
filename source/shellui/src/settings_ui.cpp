@@ -37,7 +37,7 @@ void apply_overlay_layout(float screen_w, float screen_h) {
   apply_overlay_layout();
 }
 
-bool LoadSettings()
+bool load_settings()
 {
   onion::Settings s{};
   /* false from settings_load means defaults only — not a hard failure. */
@@ -80,10 +80,10 @@ void settings_commit(bool reload_main, bool reload_util)
     return;
   }
   if (reload_main) {
-    IPC_Client::getInstance(false).Reload_Daemon_Settings();
+    IPC_Client::get_instance(false).reload_daemon_settings();
   }
   if (reload_util) {
-    IPC_Client::getInstance(true).Reload_Daemon_Settings();
+    IPC_Client::get_instance(true).reload_daemon_settings();
   }
   /* Apply last so failures while persisting/propagating remain visible even
      when the newly selected level is off or more restrictive. */

@@ -81,14 +81,14 @@ int load_sources(const std::vector<CheatSourceDescriptor> &sources,
   for (const CheatSourceDescriptor &source : sources) {
     auto loaded = std::make_unique<LoadedCheatFile>();
     loaded->path = source.path;
-    if (!CheatRepository::statSignature(source.path, loaded->signature)) {
+    if (!CheatRepository::stat_signature(source.path, loaded->signature)) {
       out.clear();
       return -1;
     }
     const size_t slash = source.path.find_last_of('/');
     const std::string name = source.path.substr(slash + 1);
     if (onion_cheat_parse_filename(name.c_str(), &loaded->filename) < 0 ||
-        CheatRepository::loadFile(source.path, loaded->file, game) < 0) {
+        CheatRepository::load_file(source.path, loaded->file, game) < 0) {
       out.clear();
       return -1;
     }
@@ -108,21 +108,21 @@ CheatService::CheatService() = default;
 
 CheatService::~CheatService() {
   std::lock_guard<std::mutex> lock(mu_);
-  clearRuntimeLocked();
+  clear_runtime_locked();
 }
 
-void CheatService::ensureDir() { CheatRepository::ensureCheatsDir(); }
+void CheatService::ensure_dir() { CheatRepository::ensure_cheats_dir(); }
 
-void CheatService::clearRuntimeLocked() {
+void CheatService::clear_runtime_locked() {
   if (!runtime_) {
     return;
   }
-  (void)disableRuntimeLocked("session cleared");
-  runtime_->applier.clearOwnership();
+  (void)disable_runtime_locked("session cleared");
+  runtime_->applier.clear_ownership();
   runtime_.reset();
 }
 
-bool CheatService::disableRuntimeLocked(const char *reason) {
+bool CheatService::disable_runtime_locked(const char *reason) {
   if (!runtime_) {
     return true;
   }
@@ -146,7 +146,7 @@ bool CheatService::disableRuntimeLocked(const char *reason) {
   return ok;
 }
 
-int CheatService::ensureRuntimeLocked(const CheatRequest &request) {
+int CheatService::ensure_runtime_locked(const CheatRequest &request) {
   if (request.mode != CheatViewMode::Runtime || !request.process ||
       !request.process->valid()) {
     return -1;
@@ -161,13 +161,13 @@ int CheatService::ensureRuntimeLocked(const CheatRequest &request) {
                     (runtime_ && runtime_->game == request.game &&
                      same_process(runtime_->process, requested));
   const std::vector<CheatSourceDescriptor> sources =
-      CheatRepository::resolveRuntime(request.game, requested);
+      CheatRepository::resolve_runtime(request.game, requested);
   if (sources.empty()) {
     LOG_ERROR("[cheats] runtime sources unavailable title='%s' version='%s' "
               "process='%s' pid=%d",
               request.game.title_id.c_str(), request.game.version.c_str(),
               requested.process_name.c_str(), static_cast<int>(requested.pid));
-    clearRuntimeLocked();
+    clear_runtime_locked();
     return -1;
   }
 
@@ -175,7 +175,7 @@ int CheatService::ensureRuntimeLocked(const CheatRequest &request) {
   if (unchanged) {
     for (size_t i = 0; i < sources.size(); ++i) {
       FileSignature signature;
-      if (!CheatRepository::statSignature(sources[i].path, signature) ||
+      if (!CheatRepository::stat_signature(sources[i].path, signature) ||
           runtime_->files[i]->path != sources[i].path ||
           runtime_->files[i]->signature != signature) {
         unchanged = false;
@@ -187,7 +187,7 @@ int CheatService::ensureRuntimeLocked(const CheatRequest &request) {
     return 0;
   }
 
-  clearRuntimeLocked();
+  clear_runtime_locked();
   auto next = std::make_unique<RuntimeState>();
   next->game = request.game;
   next->process = requested;
@@ -209,7 +209,7 @@ int CheatService::ensureRuntimeLocked(const CheatRequest &request) {
   return 0;
 }
 
-int CheatService::writeListJson(
+int CheatService::write_list_json(
     const CheatListMetadata &metadata,
     const std::vector<std::unique_ptr<LoadedCheatFile>> &files,
     const std::string &out_path) const {
@@ -319,14 +319,14 @@ int CheatService::writeListJson(
   return output.good() ? 0 : -1;
 }
 
-int CheatService::exportList(const CheatRequest &request,
+int CheatService::export_list(const CheatRequest &request,
                              const std::string &out_path) {
   std::lock_guard<std::mutex> lock(mu_);
   if (runtime_ && !onion_proc_is_alive(runtime_->process.pid)) {
     LOG_INFO("[service] runtime process pid=%d is gone; clearing session=%s",
              static_cast<int>(runtime_->process.pid),
              runtime_->session_id.c_str());
-    clearRuntimeLocked();
+    clear_runtime_locked();
   }
   if (request.game.title_id.empty() || request.game.version.empty()) {
     return -1;
@@ -337,7 +337,7 @@ int CheatService::exportList(const CheatRequest &request,
       return -1;
     }
     const std::vector<CheatSourceDescriptor> sources =
-        CheatRepository::resolveBrowse(request.game);
+        CheatRepository::resolve_browse(request.game);
     if (sources.empty()) {
       LOG_INFO("[cheats] no cheat file for %s version %s",
                request.game.title_id.c_str(), request.game.version.c_str());
@@ -347,14 +347,14 @@ int CheatService::exportList(const CheatRequest &request,
     if (load_sources(sources, files, request.game) < 0) {
       return -1;
     }
-    return writeListJson(
+    return write_list_json(
         {CheatViewMode::Browse, {}, false, request.game.version}, files,
         out_path);
   }
-  if (ensureRuntimeLocked(request) < 0) {
+  if (ensure_runtime_locked(request) < 0) {
     return -1;
   }
-  return writeListJson(
+  return write_list_json(
       {CheatViewMode::Runtime, runtime_->session_id, true, request.game.version},
       runtime_->files, out_path);
 }
@@ -380,7 +380,7 @@ int CheatService::toggle(const std::string &session_id,
       continue;
     }
     FileSignature current;
-    if (!CheatRepository::statSignature(loaded->path, current) ||
+    if (!CheatRepository::stat_signature(loaded->path, current) ||
         current != loaded->signature) {
       status = status_tr("notify.cheats.invalid_mapping");
       LOG_WARN("[service] rejected stale cheat key for %s", loaded->path.c_str());

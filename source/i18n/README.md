@@ -67,7 +67,7 @@ Generated tables are embedded in `shellui` (toolbox) and
 4. Rebuild. Missing the key in one locale fails the catalog step.
 5. Switch Toolbox language, leave the page, and reopen it. XML is built
    when the page opens. The same save path used by log level
-   (`settings_commit` → `BREW_RELOAD_SETTINGS` → `LoadSettings`) tells
+   (`settings_commit` → `BREW_RELOAD_SETTINGS` → `load_settings`) tells
    daemon and util to apply the new language. That is a config reread,
    not a SceShellUI inject.
 

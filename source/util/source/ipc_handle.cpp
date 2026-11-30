@@ -45,7 +45,7 @@ extern "C" int sceKernelGetProcessName(int pid, char *name);
 
 void reply(int sender_socket, bool error, std::string out_var = "Nothing");
 extern "C" {
-int launchApp(const char *titleId);
+int launch_app(const char *title_id);
 }
 namespace {
 
@@ -95,8 +95,8 @@ std::string make_sync_status_json(
 
 } // namespace
 
-void handleIPC(clientArgs *client, std::string &inputStr,
-               DaemonCommands command) {
+void handle_ipc(clientArgs *client, std::string &inputStr,
+                DaemonCommands command) {
 
   int sender_app = client->socket;
 
@@ -241,8 +241,8 @@ void handleIPC(clientArgs *client, std::string &inputStr,
     }
 
     auto &cheats = onion::cheats::CheatService::instance();
-    cheats.ensureDir();
-    if (cheats.exportList(request, shm_path) == 0) {
+    cheats.ensure_dir();
+    if (cheats.export_list(request, shm_path) == 0) {
       reply(sender_app, false, shm_path);
     } else {
       onion_notify(true, "notify.cheats.none", title_id.c_str(),
@@ -277,8 +277,8 @@ void handleIPC(clientArgs *client, std::string &inputStr,
     const std::string shm_path =
         "/user/data/OnionHEN/patch_games_" + request_id;
     auto &patches = onion::cheats::XmlPatchService::instance();
-    patches.ensureDirs();
-    if (patches.exportInstalledGames(shm_path) == 0) {
+    patches.ensure_dirs();
+    if (patches.export_installed_games(shm_path) == 0) {
       reply(sender_app, false, shm_path);
     } else {
       reply(sender_app, true);
@@ -347,8 +347,8 @@ void handleIPC(clientArgs *client, std::string &inputStr,
     }
 
     auto &patches = onion::cheats::XmlPatchService::instance();
-    patches.ensureDirs();
-    if (patches.exportGamePatches(request, shm_path) == 0) {
+    patches.ensure_dirs();
+    if (patches.export_game_patches(request, shm_path) == 0) {
       reply(sender_app, false, shm_path);
     } else {
       reply(sender_app, true);
@@ -405,8 +405,8 @@ void handleIPC(clientArgs *client, std::string &inputStr,
 
     std::string status;
     auto &patches = onion::cheats::XmlPatchService::instance();
-    patches.ensureDirs();
-    if (patches.setPatchEnabled({title_id, resolved_version}, patch_key,
+    patches.ensure_dirs();
+    if (patches.set_patch_enabled({title_id, resolved_version}, patch_key,
                                 enabled, proc, status) == 0) {
       reply(sender_app, false, status);
     } else {
@@ -424,7 +424,7 @@ void handleIPC(clientArgs *client, std::string &inputStr,
         std::string(onion_cjson::string_item(my_json.get(), "process", ""));
 
     onion::cheats::PatchStateStore store;
-    if (store.countEnabled(title_id) == 0) {
+    if (store.count_enabled(title_id) == 0) {
       reply(sender_app, false, "none");
       break;
     }
@@ -457,7 +457,7 @@ void handleIPC(clientArgs *client, std::string &inputStr,
 
     onion::cheats::XmlPatchApplySummary summary;
     auto &patches = onion::cheats::XmlPatchService::instance();
-    if (patches.applyOnLaunch({title_id, resolved_version}, proc, summary) ==
+    if (patches.apply_on_launch({title_id, resolved_version}, proc, summary) ==
         0) {
       const char *label = !summary.game_name.empty() ? summary.game_name.c_str()
                                                      : title_id.c_str();
@@ -479,7 +479,7 @@ void handleIPC(clientArgs *client, std::string &inputStr,
     const int pid = onion_cjson::int_item(my_json.get(), "pid");
     const std::string title_id =
         std::string(onion_cjson::string_item(my_json.get(), "tid", ""));
-    onion::cheats::XmlPatchService::instance().onAppExited(pid, title_id);
+    onion::cheats::XmlPatchService::instance().on_app_exited(pid, title_id);
     reply(sender_app, false, "ok");
     break;
   }
@@ -582,7 +582,7 @@ void handleIPC(clientArgs *client, std::string &inputStr,
     break;
   }
   case BREW_RELOAD_SETTINGS: {
-    LoadSettings();
+    load_settings();
     //onion_notify(true, "notify.settings.reloaded");
     reply(sender_app, false);
     break;

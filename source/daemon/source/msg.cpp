@@ -19,9 +19,9 @@
 std::atomic_bool is_handler_enabled{true};
 std::atomic_bool g_stack_shutting_down{false};
 
-static void handleIPC_adapt(onion::IpcClientArgs *client, std::string &msg,
-                            DaemonCommands cmd) {
-  handleIPC(client, msg, cmd);
+static void handle_ipc_adapt(onion::IpcClientArgs *client, std::string &msg,
+                             DaemonCommands cmd) {
+  handle_ipc(client, msg, cmd);
 }
 
 static std::atomic_bool g_crit_ipc_running{true};
@@ -29,7 +29,7 @@ static std::atomic<int> g_crit_ipc_server_fd{-1};
 
 static onion::IpcServerOptions g_crit_ipc_opts = {
     CRIT_IPC_SOC,
-    handleIPC_adapt,
+    handle_ipc_adapt,
     BREW_RETURN_VALUE,
     true,
     "crit",
@@ -37,7 +37,7 @@ static onion::IpcServerOptions g_crit_ipc_opts = {
     &g_crit_ipc_server_fd,
 };
 
-void *IPC_loop(void *args) {
+void *ipc_loop(void *args) {
   (void)args;
   return onion::ipc_server_loop(&g_crit_ipc_opts);
 }

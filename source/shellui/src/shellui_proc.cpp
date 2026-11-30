@@ -78,13 +78,13 @@ int sceSystemServiceGetAppId(const char * tid){
 
 void KillAllWithName(const char * name, int signal){
     int pid = -1;
-    IPC_Client& main_ipc = IPC_Client::getInstance(false);
+    IPC_Client& main_ipc = IPC_Client::get_instance(false);
     while ((pid = onion_find_pid_ex(name, true, false)) > 0) {
-        main_ipc.ForceKillPID(pid);
+        main_ipc.force_kill_pid(pid);
     }
 }
 
-bool Get_Running_App_TID(std::string &title_id, int &BigAppid)
+bool get_running_app_tid(std::string &title_id, int &BigAppid)
 {
   char tid[255];
   BigAppid = sceSystemServiceGetAppIdOfRunningBigApp();

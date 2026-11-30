@@ -11,8 +11,8 @@ void *load_payload_thread(void *args) {
   PayloadEntry *entry = (PayloadEntry *)args;
 
   notify("notify.payload.loading", entry->path.c_str());
-  IPC_Client &util_ipc = IPC_Client::getInstance(true);
-  if (util_ipc.LaunchPayload(entry->shellui_path, entry->tid) !=
+  IPC_Client &util_ipc = IPC_Client::get_instance(true);
+  if (util_ipc.launch_payload(entry->shellui_path, entry->tid) !=
       IPC_Ret::NO_ERROR) {
     notify("notify.payload.launch_failed", entry->path.c_str(),
            entry->tid.c_str());

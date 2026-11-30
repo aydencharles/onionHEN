@@ -27,7 +27,7 @@ public:
                     onion_cheat_file_t &out) = 0;
 
   /** Optional context for formats scoped by the local cheat filename. */
-  virtual void setTargetGame(const char *title_id, const char *version) {
+  virtual void set_target_game(const char *title_id, const char *version) {
     (void)title_id;
     (void)version;
   }
@@ -47,16 +47,16 @@ public:
    * Accepts "json", "shn", "xml", "mc4", "shnext" / "ShnExt", optionally with leading '.'.
    */
   static std::unique_ptr<ICheatParser>
-  createByFormat(const std::string &format);
+  create_by_format(const std::string &format);
 
   /** Create parser from file path extension (default: json). */
   static std::unique_ptr<ICheatParser>
-  createByPath(const std::string &path);
+  create_by_path(const std::string &path);
 
-  static int loadFile(const std::string &path, onion_cheat_file_t &out,
+  static int load_file(const std::string &path, onion_cheat_file_t &out,
                       const char *target_title_id = nullptr,
                       const char *target_version = nullptr);
-  static int loadBuffer(const std::string &format, const uint8_t *data,
+  static int load_buffer(const std::string &format, const uint8_t *data,
                         size_t size, onion_cheat_file_t &out);
 };
 

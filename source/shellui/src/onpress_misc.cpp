@@ -9,7 +9,7 @@
 static OnPressResult id_download_cheats(OnPressContext &ctx) {
   ctx.dirty = false;
   std::string reply;
-  if (!IPC_Client::getInstance(true).DownloadCheats(nullptr, nullptr, reply)) {
+  if (!IPC_Client::get_instance(true).download_cheats(nullptr, nullptr, reply)) {
     notify("notify.cheats.sync.error", "ipc");
     return OnPressResult::Consumed;
   }

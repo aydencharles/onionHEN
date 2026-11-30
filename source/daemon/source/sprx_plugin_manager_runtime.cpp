@@ -31,7 +31,7 @@ public:
     std::string title_id;
     int app_id = -1;
     const int pid = get_game_pid();
-    if (pid <= 1 || !Get_Running_App_TID(title_id, app_id))
+    if (pid <= 1 || !get_running_app_tid(title_id, app_id))
       return false;
     out->pid = static_cast<pid_t>(pid);
     out->title_id = std::move(title_id);

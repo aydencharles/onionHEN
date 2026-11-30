@@ -26,10 +26,10 @@
 
 
 
-bool copyRecursive(const char *source, const char *destination);
-bool copyFile(const char *source, const char *destination);
-void calculateSize(uint64_t size, char *result);
-uint64_t calculateTotalSize(const char *path);
+bool copy_recursive(const char *source, const char *destination);
+bool copy_file(const char *source, const char *destination);
+void calculate_size(uint64_t size, char *result);
+uint64_t calculate_total_size(const char *path);
 extern "C" int unmount(const char *path, int flags);
 
 namespace {
@@ -119,8 +119,8 @@ onion::plugin::OperationResult plugin_operation(DaemonCommands command,
 
 } // namespace
 
-void handleIPC(clientArgs *client, std::string &inputStr,
-               DaemonCommands command) {
+void handle_ipc(clientArgs *client, std::string &inputStr,
+                DaemonCommands command) {
 
   int sender_app = client->socket;
 
@@ -355,7 +355,7 @@ void handleIPC(clientArgs *client, std::string &inputStr,
       reply(sender_app, true);
       break;
     }
-    uint64_t size = calculateTotalSize(path);
+    uint64_t size = calculate_total_size(path);
     snprintf(size_buf, sizeof(size_buf), "%lu",
              static_cast<unsigned long>(size));
     LOG_DEBUG("calculated directory size %s", size_buf);
@@ -370,7 +370,7 @@ void handleIPC(clientArgs *client, std::string &inputStr,
       reply(sender_app, true);
       break;
     }
-    if (copyFile(path, dest)) {
+    if (copy_file(path, dest)) {
       reply(sender_app, false);
     } else {
       LOG_ERROR("error for %s | %s", path, strerror(errno));
@@ -387,8 +387,8 @@ void handleIPC(clientArgs *client, std::string &inputStr,
       break;
     }
     snprintf(size_buf, sizeof(size_buf), "%lu",
-             static_cast<unsigned long>(calculateTotalSize(path)));
-    if (copyRecursive(path, dest)) {
+             static_cast<unsigned long>(calculate_total_size(path)));
+    if (copy_recursive(path, dest)) {
       reply(sender_app, false, size_buf);
     } else {
       LOG_ERROR("error for %s | %s", path, strerror(errno));
@@ -449,7 +449,7 @@ void handleIPC(clientArgs *client, std::string &inputStr,
         s.enable_fan_speed = false;
       });
       if (onion::settings_save(saved)) {
-        SettingsNoteDiskWritten();
+        settings_note_disk_written();
       } else {
         LOG_ERROR("Fan disable: failed to persist settings");
       }
@@ -464,7 +464,7 @@ void handleIPC(clientArgs *client, std::string &inputStr,
         s.fan_threshold = speed;
       });
       if (onion::settings_save(saved)) {
-        SettingsNoteDiskWritten();
+        settings_note_disk_written();
       } else {
         LOG_ERROR("Fan enable: memory updated but disk twin save failed");
       }
@@ -502,12 +502,12 @@ void handleIPC(clientArgs *client, std::string &inputStr,
       break;
     }
 
-    ForceKillProc(pid);
+    force_kill_proc(pid);
     reply(sender_app, false);
     break;
   }
   case BREW_RELOAD_SETTINGS: {
-    LoadSettings(/*force=*/true);
+    load_settings(/*force=*/true);
     onion_notify(true, "notify.settings.reloaded");
     reply(sender_app, false);
     break;

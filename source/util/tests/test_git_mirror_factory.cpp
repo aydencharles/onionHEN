@@ -20,11 +20,11 @@ static int test_auto_zh_hans_prefers_cnb(void) {
   TEST_ASSERT_TRUE(pick.fallback != nullptr);
   TEST_ASSERT_STREQ("cnb", pick.primary->name());
   TEST_ASSERT_STREQ("github", pick.fallback->name());
-  const std::string url = pick.primary->archiveUrl(cat);
+  const std::string url = pick.primary->archive_url(cat);
   TEST_ASSERT_STREQ("https://cnb.cool/PS5-xiexiyu/CN-Cheats-Collection/-/git/"
                     "archive/refs/heads/chinese-build.zip",
                     url.c_str());
-  TEST_ASSERT_STREQ("cnb.cool", pick.primary->archiveHost());
+  TEST_ASSERT_STREQ("cnb.cool", pick.primary->archive_host());
   return 0;
 }
 
@@ -36,11 +36,11 @@ static int test_auto_english_prefers_github(void) {
   TEST_ASSERT_TRUE(pick.fallback != nullptr);
   TEST_ASSERT_STREQ("github", pick.primary->name());
   TEST_ASSERT_STREQ("cnb", pick.fallback->name());
-  const std::string url = pick.primary->archiveUrl(cat);
+  const std::string url = pick.primary->archive_url(cat);
   TEST_ASSERT_TRUE(url.rfind("https://codeload.github.com/", 0) == 0);
-  TEST_ASSERT_TRUE(url.find(cat.slugFor(CheatMirrorId::Github)) !=
+  TEST_ASSERT_TRUE(url.find(cat.slug_for(CheatMirrorId::Github)) !=
                    std::string::npos);
-  TEST_ASSERT_STREQ("codeload.github.com", pick.primary->archiveHost());
+  TEST_ASSERT_STREQ("codeload.github.com", pick.primary->archive_host());
   return 0;
 }
 
@@ -66,15 +66,15 @@ static int test_explicit_has_no_fallback(void) {
 }
 
 static int test_parse_pref_tokens(void) {
-  TEST_ASSERT_TRUE(CheatMirrorFactory::parsePref("auto", CheatMirrorPref::Github) ==
+  TEST_ASSERT_TRUE(CheatMirrorFactory::parse_pref("auto", CheatMirrorPref::Github) ==
                    CheatMirrorPref::Auto);
-  TEST_ASSERT_TRUE(CheatMirrorFactory::parsePref("github", CheatMirrorPref::Auto) ==
+  TEST_ASSERT_TRUE(CheatMirrorFactory::parse_pref("github", CheatMirrorPref::Auto) ==
                    CheatMirrorPref::Github);
-  TEST_ASSERT_TRUE(CheatMirrorFactory::parsePref("cnb", CheatMirrorPref::Auto) ==
+  TEST_ASSERT_TRUE(CheatMirrorFactory::parse_pref("cnb", CheatMirrorPref::Auto) ==
                    CheatMirrorPref::Cnb);
-  TEST_ASSERT_TRUE(CheatMirrorFactory::parsePref("nope", CheatMirrorPref::Github) ==
+  TEST_ASSERT_TRUE(CheatMirrorFactory::parse_pref("nope", CheatMirrorPref::Github) ==
                    CheatMirrorPref::Github);
-  TEST_ASSERT_STREQ("auto", CheatMirrorFactory::prefName(CheatMirrorPref::Auto));
+  TEST_ASSERT_STREQ("auto", CheatMirrorFactory::pref_name(CheatMirrorPref::Auto));
   return 0;
 }
 

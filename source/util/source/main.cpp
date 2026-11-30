@@ -55,7 +55,7 @@ extern "C" {
 
 onion::SettingsStore g_settings;
 void start_ip_thread(void);
-void* IPC_loop(void* args);
+void* ipc_loop(void* args);
 bool shellui_patch(void);
 
 uintptr_t kernel_base = 0;
@@ -75,7 +75,7 @@ void __stack_chk_fail(void) {
     _exit(134);
 }
 
-bool LoadSettings() {
+bool load_settings() {
     onion::Settings s{};
     if (!onion::settings_load(&s)) {
         LOG_ERROR("config.ini missing; using defaults (path primary=%s)",
@@ -133,11 +133,11 @@ int main(void) {
 
     LOG_INFO("=========== starting OnionHEN Utilities... ===========");
 
-    LoadSettings();
+    load_settings();
 
     start_ip_thread();
     const int ipc_start_result =
-        pthread_create(&ipc_server, NULL, IPC_loop, NULL);
+        pthread_create(&ipc_server, NULL, ipc_loop, NULL);
     if (ipc_start_result != 0) {
         LOG_ERROR("failed to start utility IPC server thread rc=%d",
                   ipc_start_result);
@@ -160,7 +160,7 @@ int main(void) {
     onion_ready_signal(ONION_FLAG_UTIL_BOOTED);
 
     LOG_INFO("Initializing cheat engine...");
-    onion::cheats::CheatService::instance().ensureDir();
+    onion::cheats::CheatService::instance().ensure_dir();
 
     for (;;) {
         sleep(1);

@@ -133,11 +133,11 @@ static constexpr auto DEFAULT_PRIORITY = 256;
 uintptr_t kernel_base = 0;
 
 // Function declarations
-int launchApp(const char *titleId);
+int launch_app(const char *title_id);
 void sig_handler(int signo);
 int elfldr_raise_privileges(pid_t pid);
 extern void makenewapp();
-// fifo_and_dumper_thread / get_ip_address / IPC_loop / is_handler_enabled: daemon_ops.hpp
+// fifo_and_dumper_thread / get_ip_address / ipc_loop / is_handler_enabled: daemon_ops.hpp
 
 namespace {
 
@@ -200,7 +200,7 @@ bool start_worker_threads(pthread_t *app_jailbreak_thr, pthread_t *msg_thr) {
               "not ready");
   }
 
-  const int ipc_error = pthread_create(msg_thr, nullptr, IPC_loop, nullptr);
+  const int ipc_error = pthread_create(msg_thr, nullptr, ipc_loop, nullptr);
   if (ipc_error != 0) {
     LOG_ERROR("[daemon] required IPC worker creation failed: rc=%d", ipc_error);
     return false;
@@ -218,7 +218,7 @@ bool start_worker_threads(pthread_t *app_jailbreak_thr, pthread_t *msg_thr) {
   return true;
 }
 
-/** Keeps IPC_loop alive by rejoining and restarting it after exit.
+/** Keeps ipc_loop alive by rejoining and restarting it after exit.
  * @param msg_thr Receives the current IPC worker handle.
  */
 [[noreturn]] void ipc_supervisor_loop(pthread_t* msg_thr) {
@@ -232,7 +232,7 @@ bool start_worker_threads(pthread_t *app_jailbreak_thr, pthread_t *msg_thr) {
 
     int create_error = 0;
     do {
-      create_error = pthread_create(msg_thr, nullptr, IPC_loop, nullptr);
+      create_error = pthread_create(msg_thr, nullptr, ipc_loop, nullptr);
       if (create_error != 0) {
         LOG_ERROR("[daemon] IPC worker restart failed: rc=%d; retrying",
                   create_error);
@@ -244,7 +244,7 @@ bool start_worker_threads(pthread_t *app_jailbreak_thr, pthread_t *msg_thr) {
 
 } // namespace
 
-int launchApp(const char *titleId) {
+int launch_app(const char *titleId) {
     int id = 0;
 
     uint32_t res = sceUserServiceGetForegroundUser(&id);
@@ -318,7 +318,7 @@ int main() {
   LOG_DEBUG("daemon entered");
 
   /* Settings (incl. notify i18n language) before any user-facing toast. */
-  LoadSettings();
+  load_settings();
 
   OrbisKernelSwVersion sys_ver;
   sceKernelGetProsperoSystemSwVersion(&sys_ver);

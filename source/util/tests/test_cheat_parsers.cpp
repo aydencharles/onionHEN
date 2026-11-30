@@ -14,11 +14,11 @@ using onion::cheats::CheatParserFactory;
 namespace {
 
 int load_path(const char *path, onion_cheat_file_t &file) {
-  return CheatParserFactory::loadFile(path, file);
+  return CheatParserFactory::load_file(path, file);
 }
 
 int load_buf(const char *format, const char *data, onion_cheat_file_t &file) {
-  return CheatParserFactory::loadBuffer(
+  return CheatParserFactory::load_buffer(
       format, reinterpret_cast<const uint8_t *>(data), std::strlen(data), file);
 }
 
@@ -511,11 +511,11 @@ int test_fixture_shnext_file_loads() {
 }
 
 int test_factory_extension_routing() {
-  auto json = CheatParserFactory::createByFormat("json");
-  auto shn = CheatParserFactory::createByFormat(".shn");
-  auto mc4 = CheatParserFactory::createByFormat("MC4");
-  auto shnext = CheatParserFactory::createByFormat("ShnExt");
-  auto shnext_path = CheatParserFactory::createByPath("demo.SHNEXT");
+  auto json = CheatParserFactory::create_by_format("json");
+  auto shn = CheatParserFactory::create_by_format(".shn");
+  auto mc4 = CheatParserFactory::create_by_format("MC4");
+  auto shnext = CheatParserFactory::create_by_format("ShnExt");
+  auto shnext_path = CheatParserFactory::create_by_path("demo.SHNEXT");
 
   TEST_ASSERT_STREQ("json", json->name());
   TEST_ASSERT_STREQ("shn", shn->name());

@@ -26,4 +26,4 @@ along with this program; see the file COPYING. If not, see
 // Readers: g_settings.snapshot().  Writers: g_settings.store / update.
 extern onion::SettingsStore g_settings;
 
-int launchApp(const char *titleId);
+int launch_app(const char *title_id);

@@ -34,7 +34,7 @@ typedef struct app_info {
   char     unknown2[0x3c];
 } app_info_t;
 
-int launchApp(const char *titleId);
+int launch_app(const char *titleId);
 int sceSystemServiceGetAppId(const char *title_id);
 void free(void *ptr);
 void *malloc(size_t size);
@@ -62,14 +62,14 @@ int get_ip_address(char *ip_address, size_t size)
 
 
 
-bool copyFile(const char *source, const char *destination)
+bool copy_file(const char *source, const char *destination)
 {
 
     FILE *src = fopen(source, "rb");
     if (src == NULL)
     {
         onion_notify(false, "notify.fs.copy_file", source);
-        LOG_ERROR("copyFile failed for %s", source);
+        LOG_ERROR("copy_file failed for %s", source);
         return false;
     }
 
@@ -77,7 +77,7 @@ bool copyFile(const char *source, const char *destination)
     if (dest == NULL)
     {
         onion_notify(false, "notify.fs.copy_file", destination);
-        LOG_ERROR("copyFile failed for %s", destination);
+        LOG_ERROR("copy_file failed for %s", destination);
         fclose(src);
         return false;
     }
@@ -107,7 +107,7 @@ bool load_payload_with_key(const char *path, const char *key) {
   return onion_payload_load_with_key(path, /*filename=*/NULL, key);
 }
 
-int launchApp(const char *titleId)
+int launch_app(const char *titleId)
 {
 	int id = 0;
 

@@ -82,9 +82,9 @@ const std::filesystem::path &test_root() {
 class FakeCatalog final : public ICheatCatalog {
 public:
   const char *id() const override { return "fake-collection"; }
-  const char *defaultBranch() const override { return "main"; }
-  const char *slugFor(CheatMirrorId) const override { return "org/fake"; }
-  const char *const *flattenRoots(size_t *count) const override {
+  const char *default_branch() const override { return "main"; }
+  const char *slug_for(CheatMirrorId) const override { return "org/fake"; }
+  const char *const *flatten_roots(size_t *count) const override {
     static const char *const kRoots[] = {"cheats"};
     if (count) {
       *count = 1;
@@ -100,8 +100,8 @@ public:
       : id_(id), name_(name), host_(host), url_(url) {}
   CheatMirrorId id() const override { return id_; }
   const char *name() const override { return name_; }
-  const char *archiveHost() const override { return host_; }
-  std::string archiveUrl(const ICheatCatalog &) const override { return url_; }
+  const char *archive_host() const override { return host_; }
+  std::string archive_url(const ICheatCatalog &) const override { return url_; }
 
 private:
   CheatMirrorId id_;
@@ -269,7 +269,7 @@ public:
     }
     onion_notify_set_language(ONION_NOTIFY_LANG_ZH_HANS);
     onion_notify_set_send(capture_notification);
-    service_.setHttpTransportForTest(&http_);
+    service_.set_http_transport_for_test(&http_);
   }
 
   ~ServiceTestScope() {
@@ -279,7 +279,7 @@ public:
     }
     http_.release();
     (void)wait_until_not_running(service_);
-    service_.setHttpTransportForTest(nullptr);
+    service_.set_http_transport_for_test(nullptr);
     onion_notify_set_send(sceKernelSendNotificationRequest);
     onion_notify_set_language(ONION_NOTIFY_LANG_EN);
   }
@@ -379,7 +379,7 @@ static int test_download_extract_install_cleanup(void) {
   http.archive = make_archive();
   TEST_ASSERT_TRUE(!http.archive.empty());
   CheatSyncEngine engine(http, capture_flatten);
-  engine.setProgressHandler(capture_progress, nullptr);
+  engine.set_progress_handler(capture_progress, nullptr);
   const auto result = engine.run(catalog, mirror, nullptr, test_root().c_str());
   TEST_ASSERT_TRUE(result.status == SyncStatus::Ok);
   TEST_ASSERT_TRUE(result.used_mirror == CheatMirrorId::Github);
@@ -526,7 +526,7 @@ static int test_cancel_during_download_cleans_temp(void) {
   http.archive = make_archive();
   CancelState cancel{0, 2};
   CheatSyncEngine engine(http, capture_flatten);
-  engine.setCancelHandler(cancel_after_checks, &cancel);
+  engine.set_cancel_handler(cancel_after_checks, &cancel);
   const auto result = engine.run(catalog, mirror, nullptr, test_root().c_str());
   TEST_ASSERT_TRUE(result.status == SyncStatus::Cancelled);
   TEST_ASSERT_TRUE(g_flatten_roots.empty());
@@ -543,8 +543,8 @@ static int test_cancel_during_extract_cleans_temp(void) {
   http.archive = make_archive();
   PhaseCancelState cancel{"extract", 1, false};
   CheatSyncEngine engine(http, capture_flatten);
-  engine.setProgressHandler(capture_progress_and_cancel, &cancel);
-  engine.setCancelHandler(phase_cancel_requested, &cancel);
+  engine.set_progress_handler(capture_progress_and_cancel, &cancel);
+  engine.set_cancel_handler(phase_cancel_requested, &cancel);
   const auto result = engine.run(catalog, mirror, nullptr, test_root().c_str());
   TEST_ASSERT_TRUE(result.status == SyncStatus::Cancelled);
   TEST_ASSERT_TRUE(g_flatten_roots.empty());
@@ -561,8 +561,8 @@ static int test_cancel_during_install_cleans_temp(void) {
   http.archive = make_archive();
   PhaseCancelState cancel{"install", 1, false};
   CheatSyncEngine engine(http, capture_flatten);
-  engine.setProgressHandler(capture_progress_and_cancel, &cancel);
-  engine.setCancelHandler(phase_cancel_requested, &cancel);
+  engine.set_progress_handler(capture_progress_and_cancel, &cancel);
+  engine.set_cancel_handler(phase_cancel_requested, &cancel);
   const auto result = engine.run(catalog, mirror, nullptr, test_root().c_str());
   TEST_ASSERT_TRUE(result.status == SyncStatus::Cancelled);
   TEST_ASSERT_EQ_INT(1, static_cast<int>(g_flatten_roots.size()));
@@ -611,13 +611,13 @@ static int test_service_cancel_lifecycle(void) {
   TEST_ASSERT_TRUE(cancelling.state == CheatSyncStatus::State::Running);
   TEST_ASSERT_STREQ("cancel", cancelling.phase.c_str());
   TEST_ASSERT_EQ_INT(-1, cancelling.progress_percent);
-  TEST_ASSERT_TRUE(service.cancellationRequested());
+  TEST_ASSERT_TRUE(service.cancellation_requested());
   TEST_ASSERT_EQ_U64(1, notification_count(cancelling_text.c_str(), true));
 
   TEST_ASSERT_TRUE(!service.cancel(first_task));
   TEST_ASSERT_EQ_U64(1, notification_count(cancelling_text.c_str(), true));
 
-  service.noteProgress("cleanup", 100, 99, 99);
+  service.note_progress("cleanup", 100, 99, 99);
   const CheatSyncStatus after_late_progress = service.status();
   TEST_ASSERT_STREQ("cancel", after_late_progress.phase.c_str());
   TEST_ASSERT_EQ_INT(-1, after_late_progress.progress_percent);
@@ -634,7 +634,7 @@ static int test_service_cancel_lifecycle(void) {
   TEST_ASSERT_TRUE(cancelled.state == CheatSyncStatus::State::Idle);
   TEST_ASSERT_EQ_U64(first_task, cancelled.task_id);
   TEST_ASSERT_TRUE(cancelled.error.empty());
-  TEST_ASSERT_TRUE(!service.cancellationRequested());
+  TEST_ASSERT_TRUE(!service.cancellation_requested());
   TEST_ASSERT_TRUE(!std::filesystem::exists(service_temp));
   TEST_ASSERT_EQ_U64(1, notification_count(cancelling_text.c_str(), true));
   TEST_ASSERT_EQ_U64(1, notification_count(cancelled_text.c_str(), true));

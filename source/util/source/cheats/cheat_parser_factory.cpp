@@ -13,15 +13,15 @@
 namespace onion::cheats {
 
 /* Factories implemented in format translation units */
-std::unique_ptr<ICheatParser> makeJsonCheatParser();
-std::unique_ptr<ICheatParser> makeXmlCheatParser();
-std::unique_ptr<ICheatParser> makePsGamePatchXmlParser();
-std::unique_ptr<ICheatParser> makeMc4CheatParser();
-std::unique_ptr<ICheatParser> makeShnExtCheatParser();
+std::unique_ptr<ICheatParser> make_json_cheat_parser();
+std::unique_ptr<ICheatParser> make_xml_cheat_parser();
+std::unique_ptr<ICheatParser> make_ps_game_patch_xml_parser();
+std::unique_ptr<ICheatParser> make_mc4_cheat_parser();
+std::unique_ptr<ICheatParser> make_shn_ext_cheat_parser();
 
 namespace {
 
-std::string normalizeFormat(std::string format) {
+std::string normalize_format(std::string format) {
   while (!format.empty() && format.front() == '.') {
     format.erase(format.begin());
   }
@@ -34,45 +34,45 @@ std::string normalizeFormat(std::string format) {
 } // namespace
 
 std::unique_ptr<ICheatParser>
-CheatParserFactory::createByFormat(const std::string &format) {
-  const std::string f = normalizeFormat(format);
+CheatParserFactory::create_by_format(const std::string &format) {
+  const std::string f = normalize_format(format);
   if (f == "shn") {
-    return makeXmlCheatParser();
+    return make_xml_cheat_parser();
   }
   if (f == "xml") {
-    return makePsGamePatchXmlParser();
+    return make_ps_game_patch_xml_parser();
   }
   if (f == "mc4") {
-    return makeMc4CheatParser();
+    return make_mc4_cheat_parser();
   }
   if (f == "shnext") {
-    return makeShnExtCheatParser();
+    return make_shn_ext_cheat_parser();
   }
   /* json or unknown → JSON (GoldHEN-style default) */
-  return makeJsonCheatParser();
+  return make_json_cheat_parser();
 }
 
 std::unique_ptr<ICheatParser>
-CheatParserFactory::createByPath(const std::string &path) {
+CheatParserFactory::create_by_path(const std::string &path) {
   char format[16];
   if (!onion_cheat_match_ext(path.c_str(), format, sizeof(format))) {
-    return createByFormat({});
+    return create_by_format({});
   }
-  return createByFormat(format);
+  return create_by_format(format);
 }
 
-int CheatParserFactory::loadBuffer(const std::string &format,
+int CheatParserFactory::load_buffer(const std::string &format,
                                    const uint8_t *data, size_t size,
                                    onion_cheat_file_t &out) {
   if (data == nullptr || size == 0) {
     return -1;
   }
-  auto parser = createByFormat(format);
+  auto parser = create_by_format(format);
   LOG_DEBUG("[engine] parse format=%s size=%zu", parser->name(), size);
   return parser->parse(data, size, out);
 }
 
-int CheatParserFactory::loadFile(const std::string &path,
+int CheatParserFactory::load_file(const std::string &path,
                                  onion_cheat_file_t &out,
                                  const char *target_title_id,
                                  const char *target_version) {
@@ -92,18 +92,18 @@ int CheatParserFactory::loadFile(const std::string &path,
     return -1;
   }
 
-  auto parser = createByPath(path);
+  auto parser = create_by_path(path);
   if (std::strcmp(parser->name(), "xml") == 0) {
     if (target_title_id != nullptr && target_title_id[0] != '\0' &&
         target_version != nullptr && target_version[0] != '\0') {
-      parser->setTargetGame(target_title_id, target_version);
+      parser->set_target_game(target_title_id, target_version);
     } else {
       const size_t slash = path.find_last_of("/\\");
       const std::string filename =
           slash == std::string::npos ? path : path.substr(slash + 1);
       onion_cheat_filename_t parts{};
       if (onion_cheat_parse_filename(filename.c_str(), &parts) == 0) {
-        parser->setTargetGame(parts.title_id, parts.version);
+        parser->set_target_game(parts.title_id, parts.version);
       }
     }
   }

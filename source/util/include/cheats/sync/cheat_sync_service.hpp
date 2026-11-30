@@ -41,16 +41,16 @@ public:
   StartResult start(const onion::Settings &settings, const char *catalog_id,
                     const char *mirror_override, uint32_t *task_id = nullptr);
   bool cancel(uint32_t task_id);
-  bool cancellationRequested() const;
+  bool cancellation_requested() const;
 
   CheatSyncStatus status() const;
 
-  void setHttpTransportForTest(IHttpTransport *http);
+  void set_http_transport_for_test(IHttpTransport *http);
 
   void worker(onion::Settings settings, std::string catalog_id,
               std::string mirror_override, uint32_t task_id);
 
-  void noteProgress(const char *phase, int percent, size_t completed,
+  void note_progress(const char *phase, int percent, size_t completed,
                     size_t total);
 
   CheatSyncService(const CheatSyncService &) = delete;
@@ -60,7 +60,7 @@ private:
   CheatSyncService();
   ~CheatSyncService();
 
-  IHttpTransport &httpTransport();
+  IHttpTransport &http_transport();
 
   mutable std::mutex mu_;
   CheatSyncStatus status_{};

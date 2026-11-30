@@ -54,19 +54,7 @@ extern int shellui_pid_for_comp;
 extern uintptr_t code_addr;
 
 
-extern "C" int launchApp(const char *titleId);
-
-void activate_shellui_patch();
-
-
-struct sockaddr_in networkAdress(uint16_t port) {
-  struct sockaddr_in address;
-  address.sin_len = sizeof(address);
-  address.sin_family = AF_INET;
-  address.sin_port = htons(port);
-  memset(address.sin_zero, 0, sizeof(address.sin_zero));
-  return address;
-}
+extern "C" int launch_app(const char *title_id);
 
 void reply(int sender_socket, bool error, std::string out_var = "Nothing") {
   onion::ipc_reply(sender_socket, BREW_UTIL_RETURN_VALUE, error, out_var);
@@ -78,13 +66,13 @@ size_t write_callback(void *contents, size_t size, size_t nmemb, void *userp) {
   return fwrite(contents, size, nmemb, fp);
 }
 
-/* handleIPC → ipc_handle.cpp */
-void handleIPC(clientArgs *client, std::string &inputStr,
-               DaemonCommands command);
+/* handle_ipc → ipc_handle.cpp */
+void handle_ipc(clientArgs *client, std::string &inputStr,
+                DaemonCommands command);
 
-static void handleIPC_adapt(onion::IpcClientArgs *client, std::string &msg,
-                            DaemonCommands cmd) {
-  handleIPC(client, msg, cmd);
+static void handle_ipc_adapt(onion::IpcClientArgs *client, std::string &msg,
+                             DaemonCommands cmd) {
+  handle_ipc(client, msg, cmd);
 }
 
 static std::atomic_bool g_util_ipc_running{true};
@@ -92,7 +80,7 @@ static std::atomic<int> g_util_ipc_server_fd{-1};
 
 static onion::IpcServerOptions g_util_ipc_opts = {
     UTIL_IPC_SOC,
-    handleIPC_adapt,
+    handle_ipc_adapt,
     BREW_UTIL_RETURN_VALUE,
     true,
     "util",
@@ -100,7 +88,7 @@ static onion::IpcServerOptions g_util_ipc_opts = {
     &g_util_ipc_server_fd,
 };
 
-void *IPC_loop(void *args) {
+void *ipc_loop(void *args) {
   (void)args;
   return onion::ipc_server_loop(&g_util_ipc_opts);
 }

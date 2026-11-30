@@ -1,6 +1,6 @@
 /* Copyright (C) 2025 OnionHEN / LightningMods
  *
- * Daemon domain ops — settings, FS, inject. msg.cpp only owns IPC_loop.
+ * Daemon domain ops — settings, FS, inject. msg.cpp only owns ipc_loop.
  */
 #pragma once
 
@@ -30,10 +30,10 @@ extern std::atomic_bool g_stack_shutting_down;
  * Returns true if store is usable (including defaults / skip-if-current).
  * Missing config is not an error.
  */
-bool LoadSettings(bool force = false);
+bool load_settings(bool force = false);
 
 /** After settings_save from this process, refresh mtime gate so we don't thrash. */
-void SettingsNoteDiskWritten();
+void settings_note_disk_written();
 
 void reply(int sender_socket, bool error, std::string out_var = "Nothing");
 /** Last reply error for BREW_LAST_RET (0 = success, -1 = error). */
@@ -43,7 +43,7 @@ int change_permissions_recursive(const char *path);
 bool test_sb_file(const char *filename);
 int get_shellui_pid();
 int get_game_pid();
-void ForceKillProc(int pid);
+void force_kill_proc(int pid);
 bool set_fan_threshold(int temp);
 /** Write the stock 77 C threshold used when manual control is turned off. */
 bool restore_automatic_fan();
@@ -71,7 +71,7 @@ void toolbox_on_new_shellui(pid_t pid);
 /** Reconcile the current ShellUI after the WORKING power-state transition. */
 void toolbox_on_resume();
 
-void *IPC_loop(void *args);
+void *ipc_loop(void *args);
 /** LAN TCP :9048 — PC can trigger BREW_SHUTDOWN_STACK without Unix socket. */
 void *control_tcp_loop(void *args);
 /** Re-bind the TCP :9048 listener after resume or accept failure. */
@@ -82,12 +82,12 @@ bool control_tcp_is_listening();
 void restart_crit_ipc_server();
 /** True while the crit Unix IPC accept loop holds a live listen fd. */
 bool crit_ipc_is_listening();
-void handleIPC(clientArgs *client, std::string &inputStr, DaemonCommands command);
+void handle_ipc(clientArgs *client, std::string &input_str, DaemonCommands command);
 
 /* ---- shared helpers (daemon_utils.cpp) ---- */
 /* Console IP: onion_net_get_ip_address() from <onion/net.h>. */
-bool Get_Running_App_TID(std::string &title_id, int &BigAppid);
-bool Open_Utility_Elf(const char *path, uint8_t **buffer);
+bool get_running_app_tid(std::string &title_id, int &big_app_id);
+bool open_utility_elf(const char *path, uint8_t **buffer);
 
 /* ---- background threads ---- */
 /** Update the app-jailbreak gate and wake its runtime to rebuild. */

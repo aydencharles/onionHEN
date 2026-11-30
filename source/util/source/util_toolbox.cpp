@@ -31,7 +31,7 @@ bool enable_toolbox() {
       sleep(1);
     }
     LOG_DEBUG("rest: sending BREW_ENABLE_TOOLBOX to crit");
-    const bool ok = IPC_Client::getInstance(/*util=*/false).EnableToolbox();
+    const bool ok = IPC_Client::get_instance(/*util=*/false).enable_toolbox();
     LOG_DEBUG("rest: EnableToolbox returned %d", ok ? 1 : 0);
     return ok;
 }

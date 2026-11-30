@@ -32,7 +32,7 @@ std::unique_ptr<ICheatMirror> CheatMirrorFactory::make(CheatMirrorId id) {
   return make_github_mirror();
 }
 
-CheatMirrorPref CheatMirrorFactory::parsePref(const char *token,
+CheatMirrorPref CheatMirrorFactory::parse_pref(const char *token,
                                               CheatMirrorPref def) {
   if (iequals(token, "auto")) {
     return CheatMirrorPref::Auto;
@@ -46,7 +46,7 @@ CheatMirrorPref CheatMirrorFactory::parsePref(const char *token,
   return def;
 }
 
-const char *CheatMirrorFactory::prefName(CheatMirrorPref pref) {
+const char *CheatMirrorFactory::pref_name(CheatMirrorPref pref) {
   switch (pref) {
   case CheatMirrorPref::Github:
     return "github";

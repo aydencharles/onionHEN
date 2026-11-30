@@ -23,7 +23,7 @@ struct CodeCavePageRange {
   size_t length = 0;
 };
 
-inline bool computeCodeCavePageRange(uint64_t addr, size_t len,
+inline bool compute_code_cave_page_range(uint64_t addr, size_t len,
                                      CodeCavePageRange &out) {
   out = {};
   if (len == 0 || addr > std::numeric_limits<uint64_t>::max() - len) {
@@ -48,7 +48,7 @@ inline bool computeCodeCavePageRange(uint64_t addr, size_t len,
   return true;
 }
 
-inline bool isZeroBytes(const uint8_t *bytes, size_t len) {
+inline bool is_zero_bytes(const uint8_t *bytes, size_t len) {
   if (bytes == nullptr || len == 0) {
     return false;
   }
@@ -60,14 +60,14 @@ inline bool isZeroBytes(const uint8_t *bytes, size_t len) {
  * during enable preflight only when its OFF bytes are all zeroes (the natural
  * state of an unmapped code cave) and it does not depend on live game code.
  */
-inline bool canMapCodeCaveOnSnapshotFailure(bool enabling,
+inline bool can_map_code_cave_on_snapshot_failure(bool enabling,
                                             bool allow_code_cave_reloc,
                                             bool already_relocated,
                                             bool restore_original,
                                             const uint8_t *off_bytes,
                                             size_t off_len) {
   return enabling && allow_code_cave_reloc && !already_relocated &&
-         !restore_original && isZeroBytes(off_bytes, off_len);
+         !restore_original && is_zero_bytes(off_bytes, off_len);
 }
 
 struct CodeCaveMapOps {
@@ -95,13 +95,13 @@ enum class CodeCaveMapStatus {
  * Map an RWX code cave at [addr, addr + len) and fault in every 4 KiB PTE.
  * Always detaches after attach and unmaps any stray/partial mapping on failure.
  */
-inline CodeCaveMapStatus mapCodeCaveWithOps(pid_t pid, uint64_t addr,
+inline CodeCaveMapStatus map_code_cave_with_ops(pid_t pid, uint64_t addr,
                                             size_t len,
                                             const CodeCaveMapOps &ops,
                                             uint64_t *mapped_page_out = nullptr,
                                             intptr_t *mmap_ret_out = nullptr) {
   CodeCavePageRange range{};
-  if (!computeCodeCavePageRange(addr, len, range) || ops.attach == nullptr ||
+  if (!compute_code_cave_page_range(addr, len, range) || ops.attach == nullptr ||
       ops.mmap == nullptr || ops.copyin == nullptr ||
       ops.mprotect_rwx == nullptr || ops.detach == nullptr) {
     return CodeCaveMapStatus::InvalidRange;

@@ -54,9 +54,5 @@ typedef struct {
 } OrbisKernelSwVersion;
 extern "C" int sceKernelGetProsperoSystemSwVersion(OrbisKernelSwVersion *sw);
 
-void startMessageReceiver();
-bool notifyHandlers(const uint32_t prefix, const pid_t pid, const bool isHomebrew) noexcept;
-bool hasPrefixHandler(const uint32_t prefix) noexcept;
-void* messageThread(void*);
 // touch_file: libonion_platform (onion/fs.h)
-void *IPC_loop(void *args);
+void *ipc_loop(void *args);

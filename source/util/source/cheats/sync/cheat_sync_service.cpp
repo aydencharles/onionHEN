@@ -37,9 +37,9 @@ SyncStatus flatten_existing(const char *root,
                             CheatSyncEngine::InstallProgressFn progress,
                             void *progress_user, SyncCancelFn should_cancel,
                             void *cancel_user) {
-  CheatRepository::ensureCheatsDir();
+  CheatRepository::ensure_cheats_dir();
   FlattenCancelBridge cancel_bridge{should_cancel, cancel_user};
-  const int result = CheatRepository::flattenInstallTree(
+  const int result = CheatRepository::flatten_install_tree(
       root ? root : "", progress, progress_user,
       should_cancel ? flatten_cancel_bridge : nullptr,
       should_cancel ? &cancel_bridge : nullptr);
@@ -88,12 +88,12 @@ void on_sync_progress(const char *phase, size_t completed, size_t total,
       percent = 100;
     }
   }
-  svc->noteProgress(phase ? phase : "", percent, completed, total);
+  svc->note_progress(phase ? phase : "", percent, completed, total);
 }
 
 bool should_cancel_sync(void *user) {
   auto *svc = static_cast<CheatSyncService *>(user);
-  return svc && svc->cancellationRequested();
+  return svc && svc->cancellation_requested();
 }
 
 } // namespace
@@ -106,12 +106,12 @@ CheatSyncService &CheatSyncService::instance() {
 CheatSyncService::CheatSyncService() = default;
 CheatSyncService::~CheatSyncService() = default;
 
-void CheatSyncService::setHttpTransportForTest(IHttpTransport *http) {
+void CheatSyncService::set_http_transport_for_test(IHttpTransport *http) {
   std::lock_guard<std::mutex> lock(mu_);
   test_http_ = http;
 }
 
-IHttpTransport &CheatSyncService::httpTransport() {
+IHttpTransport &CheatSyncService::http_transport() {
   if (test_http_) {
     return *test_http_;
   }
@@ -140,12 +140,12 @@ bool CheatSyncService::cancel(uint32_t task_id) {
   return true;
 }
 
-bool CheatSyncService::cancellationRequested() const {
+bool CheatSyncService::cancellation_requested() const {
   std::lock_guard<std::mutex> lock(mu_);
   return cancel_requested_;
 }
 
-void CheatSyncService::noteProgress(const char *phase, int percent,
+void CheatSyncService::note_progress(const char *phase, int percent,
                                     size_t completed, size_t total) {
   std::lock_guard<std::mutex> lock(mu_);
   if (!running_ || cancel_requested_) {
@@ -232,7 +232,7 @@ void CheatSyncService::worker(onion::Settings settings, std::string catalog_id,
   CheatMirrorPref pref =
       static_cast<CheatMirrorPref>(settings.cheats_mirror);
   if (!mirror_override.empty()) {
-    pref = CheatMirrorFactory::parsePref(mirror_override.c_str(), pref);
+    pref = CheatMirrorFactory::parse_pref(mirror_override.c_str(), pref);
   }
 
   const int system_lang = util_cached_system_language();
@@ -243,17 +243,17 @@ void CheatSyncService::worker(onion::Settings settings, std::string catalog_id,
   LOG_INFO("cheat sync started catalog=%s mirror=%s", catalog->id(),
            pick.primary->name());
   LOG_DEBUG("cheat sync config pref=%s fallback=%s url=%s",
-            CheatMirrorFactory::prefName(pref),
+            CheatMirrorFactory::pref_name(pref),
             pick.fallback ? pick.fallback->name() : "-",
-            pick.primary->archiveUrl(*catalog).c_str());
+            pick.primary->archive_url(*catalog).c_str());
 
-  CheatSyncEngine engine(httpTransport(), flatten_existing);
-  engine.setProgressHandler(on_sync_progress, this);
-  engine.setCancelHandler(should_cancel_sync, this);
+  CheatSyncEngine engine(http_transport(), flatten_existing);
+  engine.set_progress_handler(on_sync_progress, this);
+  engine.set_cancel_handler(should_cancel_sync, this);
   CheatSyncEngine::Result result =
       engine.run(*catalog, *pick.primary, pick.fallback.get(), ONION_DATA_ROOT);
-  engine.setProgressHandler(nullptr, nullptr);
-  engine.setCancelHandler(nullptr, nullptr);
+  engine.set_progress_handler(nullptr, nullptr);
+  engine.set_cancel_handler(nullptr, nullptr);
 
   done.catalog_id = catalog->id();
   done.mirror = result.used_mirror;

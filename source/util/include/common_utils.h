@@ -66,7 +66,7 @@ extern "C++" {
 #include <onion/settings.hpp>
 extern onion::SettingsStore g_settings;
 /** Reload twin config into g_settings; missing file applies defaults (true). */
-bool LoadSettings();
+bool load_settings();
 } /* extern "C++" */
 #endif
 /*================ SETTINGS ==============*/
@@ -99,7 +99,7 @@ typedef struct
 
 #include <onion/lnc.h>
 
-bool copyFile(const char *source, const char *destination);
+bool copy_file(const char *source, const char *destination);
 
 int32_t sceKernelSendNotificationRequest(int32_t device, OrbisNotificationRequest *req, size_t size, int32_t blocking);
 

@@ -31,21 +31,21 @@ struct XmlNode {
   std::vector<size_t> children;
 };
 
-bool isSpace(char c) {
+bool is_space(char c) {
   return c == ' ' || c == '\t' || c == '\r' || c == '\n';
 }
 
 std::string_view trim(std::string_view value) {
-  while (!value.empty() && isSpace(value.front())) {
+  while (!value.empty() && is_space(value.front())) {
     value.remove_prefix(1);
   }
-  while (!value.empty() && isSpace(value.back())) {
+  while (!value.empty() && is_space(value.back())) {
     value.remove_suffix(1);
   }
   return value;
 }
 
-bool appendUtf8(uint32_t cp, std::string &out) {
+bool append_utf8(uint32_t cp, std::string &out) {
   if (cp == 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
     return false;
   }
@@ -67,7 +67,7 @@ bool appendUtf8(uint32_t cp, std::string &out) {
   return true;
 }
 
-bool parseCodepoint(std::string_view digits, unsigned base, uint32_t &out) {
+bool parse_codepoint(std::string_view digits, unsigned base, uint32_t &out) {
   if (digits.empty()) {
     return false;
   }
@@ -92,7 +92,7 @@ bool parseCodepoint(std::string_view digits, unsigned base, uint32_t &out) {
   return true;
 }
 
-bool decodeEntities(std::string_view input, std::string &out) {
+bool decode_entities(std::string_view input, std::string &out) {
   for (size_t i = 0; i < input.size();) {
     if (input[i] != '&') {
       if (input[i] == '\0') {
@@ -121,8 +121,8 @@ bool decodeEntities(std::string_view input, std::string &out) {
                        (entity[1] == 'x' || entity[1] == 'X');
       const std::string_view digits = entity.substr(hex ? 2 : 1);
       uint32_t cp = 0;
-      if (!parseCodepoint(digits, hex ? 16u : 10u, cp) ||
-          !appendUtf8(cp, out)) {
+      if (!parse_codepoint(digits, hex ? 16u : 10u, cp) ||
+          !append_utf8(cp, out)) {
         return false;
       }
     } else {
@@ -133,13 +133,13 @@ bool decodeEntities(std::string_view input, std::string &out) {
   return true;
 }
 
-bool isNameStart(char c) {
+bool is_name_start(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' ||
          c == ':';
 }
 
-bool isNameChar(char c) {
-  return isNameStart(c) || (c >= '0' && c <= '9') || c == '-' || c == '.';
+bool is_name_char(char c) {
+  return is_name_start(c) || (c >= '0' && c <= '9') || c == '-' || c == '.';
 }
 
 class XmlDocumentParser {
@@ -163,27 +163,27 @@ public:
 
     while (pos_ < input_.size()) {
       if (input_[pos_] != '<') {
-        if (!parseText()) {
+        if (!parse_text()) {
           return false;
         }
         continue;
       }
-      if (startsWith("<!--")) {
-        if (!parseComment()) {
+      if (starts_with("<!--")) {
+        if (!parse_comment()) {
           return false;
         }
-      } else if (startsWith("<?")) {
-        if (!parseProcessingInstruction()) {
+      } else if (starts_with("<?")) {
+        if (!parse_processing_instruction()) {
           return false;
         }
-      } else if (startsWith("</")) {
-        if (!parseEndTag()) {
+      } else if (starts_with("</")) {
+        if (!parse_end_tag()) {
           return false;
         }
-      } else if (startsWith("<!")) {
+      } else if (starts_with("<!")) {
         return false; // DTD and other declarations are not needed here.
       } else {
-        if (!parseStartTag(root_count)) {
+        if (!parse_start_tag(root_count)) {
           return false;
         }
       }
@@ -195,33 +195,33 @@ public:
   const std::vector<XmlNode> &nodes() const { return nodes_; }
 
 private:
-  bool startsWith(std::string_view value) const {
+  bool starts_with(std::string_view value) const {
     return input_.substr(pos_, value.size()) == value;
   }
 
-  void skipSpace() {
-    while (pos_ < input_.size() && isSpace(input_[pos_])) {
+  void skip_space() {
+    while (pos_ < input_.size() && is_space(input_[pos_])) {
       ++pos_;
     }
   }
 
-  bool parseName(std::string &out) {
-    if (pos_ >= input_.size() || !isNameStart(input_[pos_])) {
+  bool parse_name(std::string &out) {
+    if (pos_ >= input_.size() || !is_name_start(input_[pos_])) {
       return false;
     }
     const size_t begin = pos_++;
-    while (pos_ < input_.size() && isNameChar(input_[pos_])) {
+    while (pos_ < input_.size() && is_name_char(input_[pos_])) {
       ++pos_;
     }
     out.assign(input_.substr(begin, pos_ - begin));
     return true;
   }
 
-  bool parseText() {
+  bool parse_text() {
     const size_t end = input_.find('<', pos_);
     const size_t stop = end == std::string_view::npos ? input_.size() : end;
     std::string decoded;
-    if (!decodeEntities(input_.substr(pos_, stop - pos_), decoded)) {
+    if (!decode_entities(input_.substr(pos_, stop - pos_), decoded)) {
       return false;
     }
     if (stack_.size() == 1) {
@@ -235,7 +235,7 @@ private:
     return true;
   }
 
-  bool parseComment() {
+  bool parse_comment() {
     const size_t end = input_.find("-->", pos_ + 4);
     if (end == std::string_view::npos ||
         input_.substr(pos_ + 4, end - pos_ - 4).find("--") !=
@@ -246,7 +246,7 @@ private:
     return true;
   }
 
-  bool parseProcessingInstruction() {
+  bool parse_processing_instruction() {
     const size_t end = input_.find("?>", pos_ + 2);
     if (end == std::string_view::npos) {
       return false;
@@ -255,13 +255,13 @@ private:
     return true;
   }
 
-  bool parseEndTag() {
+  bool parse_end_tag() {
     pos_ += 2;
     std::string name;
-    if (!parseName(name)) {
+    if (!parse_name(name)) {
       return false;
     }
-    skipSpace();
+    skip_space();
     if (pos_ >= input_.size() || input_[pos_++] != '>' || stack_.size() <= 1 ||
         nodes_[stack_.back()].name != name) {
       return false;
@@ -270,15 +270,15 @@ private:
     return true;
   }
 
-  bool parseStartTag(size_t &root_count) {
+  bool parse_start_tag(size_t &root_count) {
     ++pos_; // '<'
     XmlNode node;
-    if (!parseName(node.name)) {
+    if (!parse_name(node.name)) {
       return false;
     }
     for (;;) {
       const size_t before_space = pos_;
-      skipSpace();
+      skip_space();
       const bool separated = pos_ != before_space;
       if (pos_ >= input_.size()) {
         return false;
@@ -300,7 +300,7 @@ private:
       if (node.attributes.size() >= 64) {
         return false;
       }
-      if (!parseName(attr.name)) {
+      if (!parse_name(attr.name)) {
         return false;
       }
       for (const XmlAttribute &previous : node.attributes) {
@@ -308,11 +308,11 @@ private:
           return false;
         }
       }
-      skipSpace();
+      skip_space();
       if (pos_ >= input_.size() || input_[pos_++] != '=') {
         return false;
       }
-      skipSpace();
+      skip_space();
       if (pos_ >= input_.size() ||
           (input_[pos_] != '\'' && input_[pos_] != '"')) {
         return false;
@@ -321,7 +321,7 @@ private:
       const size_t end = input_.find(quote, pos_);
       if (end == std::string_view::npos ||
           input_.substr(pos_, end - pos_).find('<') != std::string_view::npos ||
-          !decodeEntities(input_.substr(pos_, end - pos_), attr.value)) {
+          !decode_entities(input_.substr(pos_, end - pos_), attr.value)) {
         return false;
       }
       pos_ = end + 1;
@@ -352,7 +352,7 @@ private:
   std::vector<size_t> stack_;
 };
 
-std::vector<const XmlNode *> childrenNamed(const std::vector<XmlNode> &nodes,
+std::vector<const XmlNode *> children_named(const std::vector<XmlNode> &nodes,
                                            const XmlNode &parent,
                                            const char *name) {
   std::vector<const XmlNode *> result;
@@ -373,7 +373,7 @@ const std::string *attribute(const XmlNode &node, const char *name) {
   return nullptr;
 }
 
-bool uniqueNodeValue(const std::vector<XmlNode> &nodes, const XmlNode &node,
+bool unique_node_value(const std::vector<XmlNode> &nodes, const XmlNode &node,
                      const char *name, std::string_view &value) {
   const std::string *attr = attribute(node, name);
   const XmlNode *child = nullptr;
@@ -397,14 +397,14 @@ bool uniqueNodeValue(const std::vector<XmlNode> &nodes, const XmlNode &node,
   return true;
 }
 
-std::string_view nodeValue(const std::vector<XmlNode> &nodes,
+std::string_view node_value(const std::vector<XmlNode> &nodes,
                            const XmlNode &node, const char *name) {
   std::string_view value;
-  return uniqueNodeValue(nodes, node, name, value) ? value
+  return unique_node_value(nodes, node, name, value) ? value
                                                    : std::string_view{};
 }
 
-bool copyString(std::string_view value, char *out, size_t capacity,
+bool copy_string(std::string_view value, char *out, size_t capacity,
                 bool required) {
   value = trim(value);
   if (capacity == 0 || (required && value.empty()) || value.size() >= capacity) {
@@ -417,7 +417,7 @@ bool copyString(std::string_view value, char *out, size_t capacity,
   return true;
 }
 
-void copyStringTruncatedUtf8(std::string_view value, char *out,
+void copy_string_truncated_utf8(std::string_view value, char *out,
                              size_t capacity) {
   if (capacity == 0) {
     return;
@@ -438,7 +438,7 @@ void copyStringTruncatedUtf8(std::string_view value, char *out,
   out[len] = '\0';
 }
 
-bool versionMatches(std::string_view versions, std::string_view target) {
+bool version_matches(std::string_view versions, std::string_view target) {
   while (!versions.empty()) {
     const size_t comma = versions.find(',');
     const std::string_view candidate =
@@ -460,7 +460,7 @@ bool versionMatches(std::string_view versions, std::string_view target) {
   return false;
 }
 
-std::string uppercaseAscii(std::string_view value) {
+std::string uppercase_ascii(std::string_view value) {
   std::string result(value);
   for (char &c : result) {
     if (c >= 'a' && c <= 'z') {
@@ -470,7 +470,7 @@ std::string uppercaseAscii(std::string_view value) {
   return result;
 }
 
-bool parseUnsignedDigits(std::string_view value, unsigned base,
+bool parse_unsigned_digits(std::string_view value, unsigned base,
                          uint64_t &out) {
   if (value.empty()) {
     return false;
@@ -497,7 +497,7 @@ bool parseUnsignedDigits(std::string_view value, unsigned base,
   return true;
 }
 
-bool parseHex(std::string_view value, uint64_t &out) {
+bool parse_hex(std::string_view value, uint64_t &out) {
   value = trim(value);
   if (value.size() >= 2 && value[0] == '0' &&
       (value[1] == 'x' || value[1] == 'X')) {
@@ -505,23 +505,23 @@ bool parseHex(std::string_view value, uint64_t &out) {
   } else if (!value.empty() && (value.front() == '#' || value.front() == '$')) {
     value.remove_prefix(1);
   }
-  return parseUnsignedDigits(value, 16, out);
+  return parse_unsigned_digits(value, 16, out);
 }
 
-bool parseAddressNumber(std::string_view value, uint64_t &out) {
+bool parse_address_number(std::string_view value, uint64_t &out) {
   value = trim(value);
   if (value.size() >= 2 && value[0] == '0' &&
       (value[1] == 'x' || value[1] == 'X')) {
     value.remove_prefix(2);
-    return parseUnsignedDigits(value, 16, out);
+    return parse_unsigned_digits(value, 16, out);
   }
   if (value.size() > 1 && value.front() == '0') {
-    return parseUnsignedDigits(value.substr(1), 8, out);
+    return parse_unsigned_digits(value.substr(1), 8, out);
   }
-  return parseUnsignedDigits(value, 10, out);
+  return parse_unsigned_digits(value, 10, out);
 }
 
-bool parseSignedOffset(std::string_view value, int64_t &out) {
+bool parse_signed_offset(std::string_view value, int64_t &out) {
   value = trim(value);
   if (value.empty()) {
     out = 0;
@@ -547,7 +547,7 @@ bool parseSignedOffset(std::string_view value, int64_t &out) {
   uint64_t magnitude = 0;
   const uint64_t negative_limit =
       static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + 1;
-  if (!parseUnsignedDigits(value, base, magnitude) ||
+  if (!parse_unsigned_digits(value, base, magnitude) ||
       magnitude > (negative ? negative_limit
                             : static_cast<uint64_t>(
                                   std::numeric_limits<int64_t>::max()))) {
@@ -562,7 +562,7 @@ bool parseSignedOffset(std::string_view value, int64_t &out) {
   return true;
 }
 
-int hexNibble(char c) {
+int hex_nibble(char c) {
   if (c >= '0' && c <= '9') {
     return c - '0';
   }
@@ -575,10 +575,10 @@ int hexNibble(char c) {
   return -1;
 }
 
-bool decodePattern(std::string_view value, onion_patch_t &patch) {
+bool decode_pattern(std::string_view value, onion_patch_t &patch) {
   size_t fixed_bytes = 0;
   for (size_t i = 0; i < value.size();) {
-    if (isSpace(value[i])) {
+    if (is_space(value[i])) {
       ++i;
       continue;
     }
@@ -597,8 +597,8 @@ bool decodePattern(std::string_view value, onion_patch_t &patch) {
     if (i + 1 >= value.size()) {
       return false;
     }
-    const int high = hexNibble(value[i]);
-    const int low = hexNibble(value[i + 1]);
+    const int high = hex_nibble(value[i]);
+    const int low = hex_nibble(value[i + 1]);
     if (high < 0 || low < 0) {
       return false;
     }
@@ -611,14 +611,14 @@ bool decodePattern(std::string_view value, onion_patch_t &patch) {
   return patch.pattern_len > 0 && fixed_bytes > 0;
 }
 
-bool parseJumpSize(std::string_view value, uint16_t &out) {
+bool parse_jump_size(std::string_view value, uint16_t &out) {
   value = trim(value);
   if (value.empty()) {
     out = 5;
     return true;
   }
   uint64_t parsed = 0;
-  if (!parseUnsignedDigits(value, 10, parsed) || parsed < 5 ||
+  if (!parse_unsigned_digits(value, 10, parsed) || parsed < 5 ||
       parsed > ONION_MAX_PATCH_BYTES) {
     return false;
   }
@@ -626,7 +626,7 @@ bool parseJumpSize(std::string_view value, uint16_t &out) {
   return true;
 }
 
-bool hasHexAlpha(std::string_view value) {
+bool has_hex_alpha(std::string_view value) {
   for (char c : value) {
     if ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
       return true;
@@ -635,7 +635,7 @@ bool hasHexAlpha(std::string_view value) {
   return false;
 }
 
-bool parseTypedInteger(std::string_view value, size_t width, uint64_t &out) {
+bool parse_typed_integer(std::string_view value, size_t width, uint64_t &out) {
   value = trim(value);
   bool negative = false;
   if (!value.empty() && value.front() == '-') {
@@ -651,12 +651,12 @@ bool parseTypedInteger(std::string_view value, size_t width, uint64_t &out) {
              (value.front() == '#' || value.front() == '$')) {
     value.remove_prefix(1);
     base = 16;
-  } else if (!negative && hasHexAlpha(value)) {
+  } else if (!negative && has_hex_alpha(value)) {
     /* Upstream PS-Game-Patch occasionally omits 0x on hex literals (e.g. "6a0159"). */
     base = 16;
   }
   uint64_t number = 0;
-  if (!parseUnsignedDigits(value, base, number)) {
+  if (!parse_unsigned_digits(value, base, number)) {
     return false;
   }
   if (negative) {
@@ -673,7 +673,7 @@ bool parseTypedInteger(std::string_view value, size_t width, uint64_t &out) {
   return true;
 }
 
-bool decodeBytes(std::string_view value, uint8_t *out, size_t capacity,
+bool decode_bytes(std::string_view value, uint8_t *out, size_t capacity,
                  size_t &length) {
   value = trim(value);
   if (value.size() >= 2 && value[0] == '0' &&
@@ -685,7 +685,7 @@ bool decodeBytes(std::string_view value, uint8_t *out, size_t capacity,
   std::string digits;
   digits.reserve(value.size());
   for (char c : value) {
-    if (isSpace(c) || c == '-' || c == '_') {
+    if (is_space(c) || c == '-' || c == '_') {
       continue;
     }
     digits.push_back(c);
@@ -696,7 +696,7 @@ bool decodeBytes(std::string_view value, uint8_t *out, size_t capacity,
   }
   for (size_t i = 0; i < digits.size(); i += 2) {
     uint64_t byte = 0;
-    if (!parseHex(std::string_view(digits).substr(i, 2), byte)) {
+    if (!parse_hex(std::string_view(digits).substr(i, 2), byte)) {
       return false;
     }
     out[i / 2] = static_cast<uint8_t>(byte);
@@ -705,7 +705,7 @@ bool decodeBytes(std::string_view value, uint8_t *out, size_t capacity,
   return true;
 }
 
-bool decodeUtf8(std::string_view input, std::vector<uint32_t> &codepoints) {
+bool decode_utf8(std::string_view input, std::vector<uint32_t> &codepoints) {
   for (size_t i = 0; i < input.size();) {
     const uint8_t first = static_cast<uint8_t>(input[i++]);
     uint32_t cp;
@@ -746,7 +746,7 @@ bool decodeUtf8(std::string_view input, std::vector<uint32_t> &codepoints) {
   return true;
 }
 
-bool parseStringEscape(std::string_view input, size_t &position,
+bool parse_string_escape(std::string_view input, size_t &position,
                        uint32_t &codepoint) {
   if (position >= input.size() || input[position] != '\\' ||
       position + 1 >= input.size()) {
@@ -775,7 +775,7 @@ bool parseStringEscape(std::string_view input, size_t &position,
       return false;
     }
     uint64_t byte = 0;
-    if (!parseUnsignedDigits(input.substr(position, 2), 16, byte)) {
+    if (!parse_unsigned_digits(input.substr(position, 2), 16, byte)) {
       return false;
     }
     position += 2;
@@ -787,11 +787,11 @@ bool parseStringEscape(std::string_view input, size_t &position,
   }
 }
 
-bool appendUtf8Value(std::string_view value, onion_patch_t &patch) {
+bool append_utf8_value(std::string_view value, onion_patch_t &patch) {
   for (size_t position = 0; position < value.size();) {
     if (value[position] == '\\') {
       uint32_t cp = 0;
-      if (!parseStringEscape(value, position, cp) || cp > 0xff ||
+      if (!parse_string_escape(value, position, cp) || cp > 0xff ||
           patch.on_len >= sizeof(patch.on)) {
         return false;
       }
@@ -802,7 +802,7 @@ bool appendUtf8Value(std::string_view value, onion_patch_t &patch) {
     const size_t end = escape == std::string_view::npos ? value.size() : escape;
     std::vector<uint32_t> codepoints;
     const std::string_view segment = value.substr(position, end - position);
-    if (!decodeUtf8(segment, codepoints) ||
+    if (!decode_utf8(segment, codepoints) ||
         segment.size() > sizeof(patch.on) - patch.on_len) {
       return false;
     }
@@ -813,12 +813,12 @@ bool appendUtf8Value(std::string_view value, onion_patch_t &patch) {
   return patch.on_len > 0;
 }
 
-bool decodeStringCodepoints(std::string_view value,
+bool decode_string_codepoints(std::string_view value,
                             std::vector<uint32_t> &codepoints) {
   for (size_t position = 0; position < value.size();) {
     if (value[position] == '\\') {
       uint32_t cp = 0;
-      if (!parseStringEscape(value, position, cp)) {
+      if (!parse_string_escape(value, position, cp)) {
         return false;
       }
       codepoints.push_back(cp);
@@ -827,7 +827,7 @@ bool decodeStringCodepoints(std::string_view value,
     const size_t escape = value.find('\\', position);
     const size_t end = escape == std::string_view::npos ? value.size() : escape;
     std::vector<uint32_t> segment;
-    if (!decodeUtf8(value.substr(position, end - position), segment)) {
+    if (!decode_utf8(value.substr(position, end - position), segment)) {
       return false;
     }
     codepoints.insert(codepoints.end(), segment.begin(), segment.end());
@@ -836,14 +836,14 @@ bool decodeStringCodepoints(std::string_view value,
   return !codepoints.empty();
 }
 
-bool decodeValue(std::string_view type, std::string_view value,
+bool decode_value(std::string_view type, std::string_view value,
                  onion_patch_t &patch) {
   if (type == "bytes") {
-    return decodeBytes(value, patch.on, sizeof(patch.on), patch.on_len);
+    return decode_bytes(value, patch.on, sizeof(patch.on), patch.on_len);
   }
   if (type == "utf8") {
     if (value.empty() || value.size() > sizeof(patch.on) ||
-        !appendUtf8Value(value, patch)) {
+        !append_utf8_value(value, patch)) {
       return false;
     }
     return true;
@@ -851,7 +851,7 @@ bool decodeValue(std::string_view type, std::string_view value,
   if (type == "utf16") {
     std::vector<uint32_t> codepoints;
     if (value.empty() || value.size() > sizeof(patch.on) ||
-        !decodeStringCodepoints(value, codepoints)) {
+        !decode_string_codepoints(value, codepoints)) {
       return false;
     }
     for (uint32_t cp : codepoints) {
@@ -930,7 +930,7 @@ bool decodeValue(std::string_view type, std::string_view value,
     return false;
   }
   uint64_t number = 0;
-  if (!parseTypedInteger(value, width, number)) {
+  if (!parse_typed_integer(value, width, number)) {
     return false;
   }
   for (size_t i = 0; i < width; ++i) {
@@ -940,12 +940,12 @@ bool decodeValue(std::string_view type, std::string_view value,
   return true;
 }
 
-bool isPatchLineField(std::string_view name) {
+bool is_patch_line_field(std::string_view name) {
   return name == "Type" || name == "Address" || name == "Value" ||
          name == "Offset" || name == "Target" || name == "Size";
 }
 
-bool hasNodeField(const std::vector<XmlNode> &nodes, const XmlNode &node,
+bool has_node_field(const std::vector<XmlNode> &nodes, const XmlNode &node,
                   const char *name) {
   if (attribute(node, name) != nullptr) {
     return true;
@@ -958,32 +958,32 @@ bool hasNodeField(const std::vector<XmlNode> &nodes, const XmlNode &node,
   return false;
 }
 
-bool buildMetadata(const std::vector<XmlNode> &nodes, const XmlNode &metadata,
+bool build_metadata(const std::vector<XmlNode> &nodes, const XmlNode &metadata,
                    uint64_t image_base, onion_cheat_entry_t &entry,
                    std::string &reason) {
   std::string_view name;
   std::string_view app_elf;
   std::string_view note;
-  if (!uniqueNodeValue(nodes, metadata, "Name", name) ||
-      !uniqueNodeValue(nodes, metadata, "AppElf", app_elf) ||
-      !uniqueNodeValue(nodes, metadata, "Note", note)) {
+  if (!unique_node_value(nodes, metadata, "Name", name) ||
+      !unique_node_value(nodes, metadata, "AppElf", app_elf) ||
+      !unique_node_value(nodes, metadata, "Note", note)) {
     reason = "repeated or ambiguous Name/AppElf/Note";
     return false;
   }
-  if (!copyString(name, entry.name, sizeof(entry.name), true) ||
-      !copyString(app_elf, entry.module_name, sizeof(entry.module_name), true)) {
+  if (!copy_string(name, entry.name, sizeof(entry.name), true) ||
+      !copy_string(app_elf, entry.module_name, sizeof(entry.module_name), true)) {
     reason = "missing or oversized Name/AppElf";
     return false;
   }
-  copyStringTruncatedUtf8(note, entry.description, sizeof(entry.description));
+  copy_string_truncated_utf8(note, entry.description, sizeof(entry.description));
   const std::vector<const XmlNode *> patch_lists =
-      childrenNamed(nodes, metadata, "PatchList");
+      children_named(nodes, metadata, "PatchList");
   if (patch_lists.size() != 1) {
     reason = "PatchList is missing or repeated";
     return false;
   }
   const XmlNode *list = patch_lists.front();
-  const std::vector<const XmlNode *> lines = childrenNamed(nodes, *list, "Line");
+  const std::vector<const XmlNode *> lines = children_named(nodes, *list, "Line");
   if (lines.empty()) {
     reason = "PatchList is empty";
     return false;
@@ -1006,13 +1006,13 @@ bool buildMetadata(const std::vector<XmlNode> &nodes, const XmlNode &metadata,
       return false;
     }
     for (const XmlAttribute &attr : line->attributes) {
-      if (!isPatchLineField(attr.name)) {
+      if (!is_patch_line_field(attr.name)) {
         reason = "Line contains an unsupported attribute";
         return false;
       }
     }
     for (size_t child : line->children) {
-      if (!isPatchLineField(nodes[child].name) ||
+      if (!is_patch_line_field(nodes[child].name) ||
           !nodes[child].children.empty() ||
           !nodes[child].attributes.empty()) {
         reason = "Line contains an unsupported element";
@@ -1026,19 +1026,19 @@ bool buildMetadata(const std::vector<XmlNode> &nodes, const XmlNode &metadata,
     std::string_view offset_text;
     std::string_view target_text;
     std::string_view size_text;
-    if (!uniqueNodeValue(nodes, *line, "Type", type) ||
-        !uniqueNodeValue(nodes, *line, "Address", address) ||
-        !uniqueNodeValue(nodes, *line, "Value", value) ||
-        !uniqueNodeValue(nodes, *line, "Offset", offset_text) ||
-        !uniqueNodeValue(nodes, *line, "Target", target_text) ||
-        !uniqueNodeValue(nodes, *line, "Size", size_text)) {
+    if (!unique_node_value(nodes, *line, "Type", type) ||
+        !unique_node_value(nodes, *line, "Address", address) ||
+        !unique_node_value(nodes, *line, "Value", value) ||
+        !unique_node_value(nodes, *line, "Offset", offset_text) ||
+        !unique_node_value(nodes, *line, "Target", target_text) ||
+        !unique_node_value(nodes, *line, "Size", size_text)) {
       reason = "line has repeated or ambiguous fields";
       return false;
     }
 
-    const bool has_offset = hasNodeField(nodes, *line, "Offset");
-    const bool has_target = hasNodeField(nodes, *line, "Target");
-    const bool has_size = hasNodeField(nodes, *line, "Size");
+    const bool has_offset = has_node_field(nodes, *line, "Offset");
+    const bool has_target = has_node_field(nodes, *line, "Target");
+    const bool has_size = has_node_field(nodes, *line, "Size");
     const bool is_pattern = type == "mask" || type == "mask_jump32";
     if ((!is_pattern && (has_offset || has_target || has_size)) ||
         (type == "mask" && (has_target || has_size))) {
@@ -1052,19 +1052,19 @@ bool buildMetadata(const std::vector<XmlNode> &nodes, const XmlNode &metadata,
                                   : ONION_PATCH_MASK_JUMP32;
       if (address.empty() || value.empty() ||
           (has_offset && offset_text.empty()) ||
-          !decodePattern(address, patch) ||
-          !parseSignedOffset(offset_text, patch.pattern_offset) ||
-          !decodeValue("bytes", value, patch)) {
+          !decode_pattern(address, patch) ||
+          !parse_signed_offset(offset_text, patch.pattern_offset) ||
+          !decode_value("bytes", value, patch)) {
         reason = "malformed pattern, offset, or payload";
         return false;
       }
       if (type == "mask_jump32") {
         size_t target_len = 0;
-        if (!decodeBytes(target_text, patch.target, sizeof(patch.target),
+        if (!decode_bytes(target_text, patch.target, sizeof(patch.target),
                          target_len) ||
             target_len > ONION_MAX_PATTERN_BYTES ||
             (has_size && size_text.empty()) ||
-            !parseJumpSize(size_text, patch.jump_size)) {
+            !parse_jump_size(size_text, patch.jump_size)) {
           reason = "mask_jump32 requires valid Target bytes and Size >= 5";
           return false;
         }
@@ -1074,9 +1074,9 @@ bool buildMetadata(const std::vector<XmlNode> &nodes, const XmlNode &metadata,
       patch.kind = ONION_PATCH_DIRECT;
       uint64_t parsed_address = 0;
       if (type.empty() || address.empty() || value.empty() ||
-          !parseAddressNumber(address, parsed_address) ||
+          !parse_address_number(address, parsed_address) ||
           parsed_address < image_base ||
-          !decodeValue(type, value, patch)) {
+          !decode_value(type, value, patch)) {
         reason = "malformed address/value or unsupported Type";
         return false;
       }
@@ -1124,7 +1124,7 @@ class PsGamePatchXmlParser final : public ICheatParser {
 public:
   const char *name() const override { return "xml"; }
 
-  void setTargetGame(const char *title_id, const char *version) override {
+  void set_target_game(const char *title_id, const char *version) override {
     target_title_id_ = title_id ? title_id : "";
     target_version_ = version ? version : "";
   }
@@ -1147,15 +1147,15 @@ public:
       return -1;
     }
     const std::vector<const XmlNode *> title_lists =
-        childrenNamed(nodes, root, "TitleID");
+        children_named(nodes, root, "TitleID");
     if (title_lists.size() != 1) {
       LOG_WARN("[cheats] Illusion XML TitleID list is missing or repeated");
       return -1;
     }
     const XmlNode *title_list = title_lists.front();
     bool title_matches = false;
-    for (const XmlNode *id : childrenNamed(nodes, *title_list, "ID")) {
-      if (uppercaseAscii(trim(id->text)) == target_title_id_) {
+    for (const XmlNode *id : children_named(nodes, *title_list, "ID")) {
+      if (uppercase_ascii(trim(id->text)) == target_title_id_) {
         title_matches = true;
         break;
       }
@@ -1169,29 +1169,29 @@ public:
     std::snprintf(out.name, sizeof(out.name), "XML Game Patch");
     bool title_populated = false;
     const std::vector<const XmlNode *> metadata_nodes =
-        childrenNamed(nodes, root, "Metadata");
+        children_named(nodes, root, "Metadata");
     size_t accepted = 0;
     size_t total_patches = 0;
     for (const XmlNode *metadata : metadata_nodes) {
       std::string_view app_version;
-      if (!uniqueNodeValue(nodes, *metadata, "AppVer", app_version)) {
+      if (!unique_node_value(nodes, *metadata, "AppVer", app_version)) {
         LOG_WARN("[cheats] skip Illusion metadata with ambiguous AppVer");
         continue;
       }
-      if (!versionMatches(app_version, target_version_)) {
+      if (!version_matches(app_version, target_version_)) {
         continue;
       }
       uint64_t image_base = 0x00400000;
       std::string_view base;
-      if (!uniqueNodeValue(nodes, *metadata, "ImageBase", base) ||
-          (!base.empty() && !parseAddressNumber(base, image_base))) {
+      if (!unique_node_value(nodes, *metadata, "ImageBase", base) ||
+          (!base.empty() && !parse_address_number(base, image_base))) {
         LOG_WARN("[cheats] Illusion metadata has invalid or ambiguous ImageBase");
         continue;
       }
       onion_cheat_entry_t entry{};
       std::string reason;
-      if (!buildMetadata(nodes, *metadata, image_base, entry, reason)) {
-        std::string metadata_name(nodeValue(nodes, *metadata, "Name"));
+      if (!build_metadata(nodes, *metadata, image_base, entry, reason)) {
+        std::string metadata_name(node_value(nodes, *metadata, "Name"));
         if (metadata_name.size() > 127) {
           metadata_name.resize(127);
         }
@@ -1213,13 +1213,13 @@ public:
         return -1;
       }
       if (!title_populated) {
-        const std::string_view game_title = nodeValue(nodes, *metadata, "Title");
+        const std::string_view game_title = node_value(nodes, *metadata, "Title");
         if (!game_title.empty()) {
-          copyStringTruncatedUtf8(game_title, out.name, sizeof(out.name));
+          copy_string_truncated_utf8(game_title, out.name, sizeof(out.name));
           title_populated = true;
         }
       }
-      const std::string_view author_field = nodeValue(nodes, *metadata, "Author");
+      const std::string_view author_field = node_value(nodes, *metadata, "Author");
       if (!author_field.empty()) {
         std::string_view remaining = author_field;
         while (!remaining.empty()) {
@@ -1257,7 +1257,7 @@ private:
   std::string target_version_;
 };
 
-bool inspectPsGamePatchXmlSummary(const uint8_t *data, size_t size,
+bool inspect_ps_game_patch_xml_summary(const uint8_t *data, size_t size,
                                   PsGamePatchXmlSummary &out) {
   out = {};
   XmlDocumentParser parser;
@@ -1270,12 +1270,12 @@ bool inspectPsGamePatchXmlSummary(const uint8_t *data, size_t size,
     return false;
   }
   const std::vector<const XmlNode *> title_lists =
-      childrenNamed(nodes, root, "TitleID");
+      children_named(nodes, root, "TitleID");
   if (title_lists.size() != 1) {
     return false;
   }
-  for (const XmlNode *id : childrenNamed(nodes, *title_lists.front(), "ID")) {
-    const std::string tid = uppercaseAscii(trim(id->text));
+  for (const XmlNode *id : children_named(nodes, *title_lists.front(), "ID")) {
+    const std::string tid = uppercase_ascii(trim(id->text));
     if (!tid.empty()) {
       out.title_ids.push_back(tid);
     }
@@ -1284,9 +1284,9 @@ bool inspectPsGamePatchXmlSummary(const uint8_t *data, size_t size,
     return false;
   }
   const std::vector<const XmlNode *> metas =
-      childrenNamed(nodes, root, "Metadata");
+      children_named(nodes, root, "Metadata");
   for (const XmlNode *meta : metas) {
-    const std::string_view title = nodeValue(nodes, *meta, "Title");
+    const std::string_view title = node_value(nodes, *meta, "Title");
     if (!title.empty()) {
       out.game_title.assign(title);
       break;
@@ -1295,7 +1295,7 @@ bool inspectPsGamePatchXmlSummary(const uint8_t *data, size_t size,
   return true;
 }
 
-std::unique_ptr<ICheatParser> makePsGamePatchXmlParser() {
+std::unique_ptr<ICheatParser> make_ps_game_patch_xml_parser() {
   return std::make_unique<PsGamePatchXmlParser>();
 }
 

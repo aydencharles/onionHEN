@@ -56,7 +56,7 @@ void *system_language_poll_thread(void *args) noexcept {
     last_pushed = system_language;
 
     onion_notify_apply_ui_language(cfg.ui_lang, system_language);
-    if (IPC_Client::getInstance(true).SetSystemLanguage(system_language)) {
+    if (IPC_Client::get_instance(true).set_system_language(system_language)) {
       LOG_DEBUG("pushed console system language %d to util", system_language);
     }
   }

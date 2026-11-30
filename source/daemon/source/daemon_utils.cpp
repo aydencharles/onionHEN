@@ -21,21 +21,21 @@ extern "C" {
   int sceSystemServiceGetAppTitleId(int app_id, char *title_id);
 }
 
-bool Get_Running_App_TID(std::string &title_id, int &BigAppid) {
+bool get_running_app_tid(std::string &title_id, int &big_app_id) {
   char tid[255];
-  BigAppid = sceSystemServiceGetAppIdOfRunningBigApp();
-  if (BigAppid < 0)
+  big_app_id = sceSystemServiceGetAppIdOfRunningBigApp();
+  if (big_app_id < 0)
     return false;
 
   (void)memset(tid, 0, sizeof tid);
-  if (sceSystemServiceGetAppTitleId(BigAppid, &tid[0]) != 0)
+  if (sceSystemServiceGetAppTitleId(big_app_id, &tid[0]) != 0)
     return false;
 
   title_id = std::string(tid);
   return true;
 }
 
-bool Open_Utility_Elf(const char *path, uint8_t **buffer) {
+bool open_utility_elf(const char *path, uint8_t **buffer) {
   if (!path || !buffer) {
     LOG_ERROR("Invalid arguments: path or buffer is null.");
     return false;

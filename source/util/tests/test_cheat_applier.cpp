@@ -20,21 +20,21 @@ namespace onion::cheats {
 namespace {
 class NullCheatRuntime final : public ICheatRuntime {
 public:
-  uint32_t firmwareMajor() const override { return 0; }
-  std::unique_ptr<IMemoryBackend> createBackend(uint32_t) const override {
+  uint32_t firmware_major() const override { return 0; }
+  std::unique_ptr<IMemoryBackend> create_backend(uint32_t) const override {
     return nullptr;
   }
-  int findModule(pid_t, const char *, util_module_info_t *) const override {
+  int find_module(pid_t, const char *, util_module_info_t *) const override {
     return -1;
   }
-  int findModuleInApp(int32_t, const char *, pid_t *,
+  int find_module_in_app(int32_t, const char *, pid_t *,
                       util_module_info_t *) const override {
     return -1;
   }
 };
 } // namespace
 
-const ICheatRuntime &defaultCheatRuntime() {
+const ICheatRuntime &default_cheat_runtime() {
   static const NullCheatRuntime kNull;
   return kNull;
 }
@@ -106,7 +106,7 @@ struct FakeMemorySpace {
     return 0;
   }
 
-  int mapCodeCave(pid_t pid, uint64_t addr, size_t len) {
+  int map_code_cave(pid_t pid, uint64_t addr, size_t len) {
     ++map_calls;
     mapped_addrs.push_back(addr);
     if (fail_next_map) {
@@ -114,7 +114,7 @@ struct FakeMemorySpace {
       return -1;
     }
     CodeCavePageRange range{};
-    if (!computeCodeCavePageRange(addr, len, range)) {
+    if (!compute_code_cave_page_range(addr, len, range)) {
       return -1;
     }
     for (uint64_t pg = range.start; pg < range.start + range.length;
@@ -138,8 +138,8 @@ public:
   int write(pid_t pid, uint64_t addr, const void *buf, size_t len) override {
     return space_->write(pid, addr, buf, len);
   }
-  int mapCodeCave(pid_t pid, uint64_t addr, size_t len) override {
-    return space_->mapCodeCave(pid, addr, len);
+  int map_code_cave(pid_t pid, uint64_t addr, size_t len) override {
+    return space_->map_code_cave(pid, addr, len);
   }
 
 private:
@@ -160,14 +160,14 @@ public:
     modules[{pid, name}] = info;
   }
 
-  uint32_t firmwareMajor() const override { return fw; }
+  uint32_t firmware_major() const override { return fw; }
 
-  std::unique_ptr<IMemoryBackend> createBackend(uint32_t) const override {
+  std::unique_ptr<IMemoryBackend> create_backend(uint32_t) const override {
     return std::make_unique<FakeMemoryBackend>(
         const_cast<FakeMemorySpace *>(&memory));
   }
 
-  int findModule(pid_t pid, const char *name,
+  int find_module(pid_t pid, const char *name,
                  util_module_info_t *out) const override {
     if (name == nullptr || out == nullptr) {
       return -1;
@@ -180,7 +180,7 @@ public:
     return 0;
   }
 
-  int findModuleInApp(int32_t, const char *, pid_t *,
+  int find_module_in_app(int32_t, const char *, pid_t *,
                       util_module_info_t *) const override {
     return -1;
   }
@@ -307,21 +307,21 @@ CodeCaveMapOps makeMockOps(MockCaveOpsState &state) {
 
 int test_code_cave_page_range_validation() {
   CodeCavePageRange r{};
-  TEST_ASSERT_TRUE(computeCodeCavePageRange(0x405A69EC0ULL, 20, r));
+  TEST_ASSERT_TRUE(compute_code_cave_page_range(0x405A69EC0ULL, 20, r));
   TEST_ASSERT_EQ_U64(0x405A68000ULL, r.start);
   TEST_ASSERT_EQ_U64(0x4000ULL, r.length);
 
   // Straddling a 16 KiB boundary spans two 16 KiB pages.
-  TEST_ASSERT_TRUE(computeCodeCavePageRange(0x405A6BFF8ULL, 16, r));
+  TEST_ASSERT_TRUE(compute_code_cave_page_range(0x405A6BFF8ULL, 16, r));
   TEST_ASSERT_EQ_U64(0x405A68000ULL, r.start);
   TEST_ASSERT_EQ_U64(0x8000ULL, r.length);
 
   // Invalid zero length and overflow cases.
-  TEST_ASSERT_TRUE(!computeCodeCavePageRange(0x405A69EC0ULL, 0, r));
+  TEST_ASSERT_TRUE(!compute_code_cave_page_range(0x405A69EC0ULL, 0, r));
   TEST_ASSERT_TRUE(
-      !computeCodeCavePageRange(UINT64_MAX - 8ULL, 16, r));
+      !compute_code_cave_page_range(UINT64_MAX - 8ULL, 16, r));
   TEST_ASSERT_TRUE(
-      !computeCodeCavePageRange(UINT64_MAX - 0x100ULL, 16, r));
+      !compute_code_cave_page_range(UINT64_MAX - 0x100ULL, 16, r));
   return 0;
 }
 
@@ -332,7 +332,7 @@ int test_code_cave_mapper_faults_every_4kb_pte_before_rwx() {
 
   // Single 16 KiB page -> 4 x 4 KiB PTE fault-ins before mprotect.
   const CodeCaveMapStatus rc =
-      mapCodeCaveWithOps(100, 0x405A69EC0ULL, 20, ops, &page);
+      map_code_cave_with_ops(100, 0x405A69EC0ULL, 20, ops, &page);
   TEST_ASSERT_EQ_INT(static_cast<int>(CodeCaveMapStatus::Ok),
                      static_cast<int>(rc));
   TEST_ASSERT_EQ_U64(0x405A68000ULL, page);
@@ -358,7 +358,7 @@ int test_code_cave_mapper_faults_every_4kb_pte_before_rwx() {
   const CodeCaveMapOps span_ops = makeMockOps(span);
   TEST_ASSERT_EQ_INT(
       static_cast<int>(CodeCaveMapStatus::Ok),
-      static_cast<int>(mapCodeCaveWithOps(100, 0x405A6BFF8ULL, 16, span_ops)));
+      static_cast<int>(map_code_cave_with_ops(100, 0x405A6BFF8ULL, 16, span_ops)));
   TEST_ASSERT_EQ_INT(8, static_cast<int>(span.faulted_addrs.size()));
   TEST_ASSERT_EQ_U64(0x405A6F000ULL, span.faulted_addrs[7]);
   return 0;
@@ -373,7 +373,7 @@ int test_code_cave_mapper_cleans_up_on_errors() {
     const CodeCaveMapOps ops = makeMockOps(state);
     TEST_ASSERT_EQ_INT(
         static_cast<int>(CodeCaveMapStatus::MmapFailed),
-        static_cast<int>(mapCodeCaveWithOps(100, 0x405A69EC0ULL, 20, ops)));
+        static_cast<int>(map_code_cave_with_ops(100, 0x405A69EC0ULL, 20, ops)));
     TEST_ASSERT_EQ_INT(1, state.munmap_calls);
     TEST_ASSERT_EQ_U64(0x700000000ULL, state.unmapped_addrs[0]);
     TEST_ASSERT_EQ_INT(1, state.detach_calls);
@@ -386,7 +386,7 @@ int test_code_cave_mapper_cleans_up_on_errors() {
     const CodeCaveMapOps ops = makeMockOps(state);
     TEST_ASSERT_EQ_INT(
         static_cast<int>(CodeCaveMapStatus::MmapFailed),
-        static_cast<int>(mapCodeCaveWithOps(100, 0x405A69EC0ULL, 20, ops)));
+        static_cast<int>(map_code_cave_with_ops(100, 0x405A69EC0ULL, 20, ops)));
     TEST_ASSERT_EQ_INT(0, state.munmap_calls);
     TEST_ASSERT_EQ_INT(1, state.detach_calls);
   }
@@ -397,7 +397,7 @@ int test_code_cave_mapper_cleans_up_on_errors() {
     const CodeCaveMapOps ops = makeMockOps(state);
     TEST_ASSERT_EQ_INT(
         static_cast<int>(CodeCaveMapStatus::FaultInFailed),
-        static_cast<int>(mapCodeCaveWithOps(100, 0x405A69EC0ULL, 20, ops)));
+        static_cast<int>(map_code_cave_with_ops(100, 0x405A69EC0ULL, 20, ops)));
     TEST_ASSERT_EQ_INT(1, state.munmap_calls);
     TEST_ASSERT_EQ_U64(0x405A68000ULL, state.unmapped_addrs[0]);
     TEST_ASSERT_EQ_INT(0, state.mprotect_calls);
@@ -410,7 +410,7 @@ int test_code_cave_mapper_cleans_up_on_errors() {
     const CodeCaveMapOps ops = makeMockOps(state);
     TEST_ASSERT_EQ_INT(
         static_cast<int>(CodeCaveMapStatus::MprotectFailed),
-        static_cast<int>(mapCodeCaveWithOps(100, 0x405A69EC0ULL, 20, ops)));
+        static_cast<int>(map_code_cave_with_ops(100, 0x405A69EC0ULL, 20, ops)));
     TEST_ASSERT_EQ_INT(1, state.munmap_calls);
     TEST_ASSERT_EQ_INT(1, state.detach_calls);
   }
@@ -421,7 +421,7 @@ int test_code_cave_mapper_cleans_up_on_errors() {
     const CodeCaveMapOps ops = makeMockOps(state);
     TEST_ASSERT_EQ_INT(
         static_cast<int>(CodeCaveMapStatus::AttachFailed),
-        static_cast<int>(mapCodeCaveWithOps(100, 0x405A69EC0ULL, 20, ops)));
+        static_cast<int>(map_code_cave_with_ops(100, 0x405A69EC0ULL, 20, ops)));
     TEST_ASSERT_EQ_INT(0, state.detach_calls);
   }
   return 0;
@@ -489,7 +489,7 @@ int test_applier_maps_unmapped_code_cave_gta_v_maze_bank() {
   TEST_ASSERT_TRUE(live_cave == cave_off);
   TEST_ASSERT_TRUE(live_hook == hook_orig);
 
-  // Re-enable: page is already mapped, no extra mapCodeCave call.
+  // Re-enable: page is already mapped, no extra map_code_cave call.
   TEST_ASSERT_EQ_INT(0, applier.toggle(game, file, 0, status, "gta.mc4"));
   TEST_ASSERT_TRUE(file.cheats[0].enabled);
   TEST_ASSERT_EQ_INT(1, runtime.memory.map_calls);
@@ -594,7 +594,7 @@ int test_applier_transient_map_failure_allows_retry_and_pid_reset() {
   CheatApplier applier(&runtime);
   std::string status;
 
-  // Transient mapCodeCave failure does not permanently set code_cave_reloc.
+  // Transient map_code_cave failure does not permanently set code_cave_reloc.
   runtime.memory.fail_next_map = true;
   TEST_ASSERT_EQ_INT(-1, applier.toggle(makeGame(42), file, 0, status, "r.mc4"));
   TEST_ASSERT_TRUE(!file.cheats[0].patches[0].code_cave_reloc);

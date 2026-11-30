@@ -20,7 +20,7 @@ namespace onion::cheats {
 
 namespace {
 
-void uppercaseAscii(char *value) {
+void uppercase_ascii(char *value) {
   if (value == nullptr) {
     return;
   }
@@ -29,7 +29,7 @@ void uppercaseAscii(char *value) {
   }
 }
 
-int64_t statMtimeNsec(const struct stat &st) {
+int64_t stat_mtime_nsec(const struct stat &st) {
 #if defined(__APPLE__)
   return static_cast<int64_t>(st.st_mtimespec.tv_nsec);
 #else
@@ -37,7 +37,7 @@ int64_t statMtimeNsec(const struct stat &st) {
 #endif
 }
 
-int64_t statCtimeNsec(const struct stat &st) {
+int64_t stat_ctime_nsec(const struct stat &st) {
 #if defined(__APPLE__)
   return static_cast<int64_t>(st.st_ctimespec.tv_nsec);
 #else
@@ -45,18 +45,18 @@ int64_t statCtimeNsec(const struct stat &st) {
 #endif
 }
 
-void fillSignature(FileSignature &out, const std::string &path,
+void fill_signature(FileSignature &out, const std::string &path,
                    const struct stat &st) {
   out.path = path;
   out.size = static_cast<uint64_t>(st.st_size);
   out.inode = static_cast<uint64_t>(st.st_ino);
   out.mtime = static_cast<int64_t>(st.st_mtime);
-  out.mtime_nsec = statMtimeNsec(st);
+  out.mtime_nsec = stat_mtime_nsec(st);
   out.ctime = static_cast<int64_t>(st.st_ctime);
-  out.ctime_nsec = statCtimeNsec(st);
+  out.ctime_nsec = stat_ctime_nsec(st);
 }
 
-bool cheatDirectoryAvailable() {
+bool cheat_directory_available() {
   struct stat st {};
   if (::stat(ONION_CHEATS_DIR, &st) != 0 || !S_ISDIR(st.st_mode)) {
     return false;
@@ -64,7 +64,7 @@ bool cheatDirectoryAvailable() {
   return true;
 }
 
-bool isRegularEntry(const char *directory, const struct dirent *entry) {
+bool is_regular_entry(const char *directory, const struct dirent *entry) {
   if (directory == nullptr || entry == nullptr) {
     return false;
   }
@@ -94,7 +94,7 @@ struct ScannedCandidate {
   std::string name;
 };
 
-std::vector<ScannedCandidate> scanMatchingPaths(
+std::vector<ScannedCandidate> scan_matching_paths(
     const char *title_id, const std::string &version, std::string_view process,
     bool allow_any_process) {
   std::vector<ScannedCandidate> matches;
@@ -122,7 +122,7 @@ std::vector<ScannedCandidate> scanMatchingPaths(
         std::strcmp(parts.version, version.c_str()) != 0) {
       continue;
     }
-    if (!isRegularEntry(ONION_CHEATS_DIR, entry)) {
+    if (!is_regular_entry(ONION_CHEATS_DIR, entry)) {
       LOG_DEBUG("[cheats] skip %s: not a regular file", entry->d_name);
       continue;
     }
@@ -149,7 +149,7 @@ std::vector<ScannedCandidate> scanMatchingPaths(
   return matches;
 }
 
-std::vector<CheatSourceDescriptor> toDescriptors(
+std::vector<CheatSourceDescriptor> to_descriptors(
     const std::vector<ScannedCandidate> &candidates) {
   std::vector<CheatSourceDescriptor> result;
   result.reserve(candidates.size());
@@ -164,7 +164,7 @@ std::vector<CheatSourceDescriptor> toDescriptors(
   return result;
 }
 
-bool normalizeGame(const GameKey &game, std::string &title_id,
+bool normalize_game(const GameKey &game, std::string &title_id,
                    std::string &version) {
   if (game.title_id.empty() || game.version.empty() ||
       game.version == "unknown") {
@@ -173,7 +173,7 @@ bool normalizeGame(const GameKey &game, std::string &title_id,
   char title[32];
   char ver[32];
   std::snprintf(title, sizeof(title), "%s", game.title_id.c_str());
-  uppercaseAscii(title);
+  uppercase_ascii(title);
   onion_cheat_normalize_filename_token(game.version.c_str(), ver, sizeof(ver));
   title_id = title;
   version = ver;
@@ -182,64 +182,64 @@ bool normalizeGame(const GameKey &game, std::string &title_id,
 
 } // namespace
 
-std::vector<CheatSourceDescriptor> CheatRepository::resolveBrowse(
+std::vector<CheatSourceDescriptor> CheatRepository::resolve_browse(
     const GameKey &game) {
   std::string title_id;
   std::string version;
-  if (!normalizeGame(game, title_id, version) ||
-      !cheatDirectoryAvailable()) {
+  if (!normalize_game(game, title_id, version) ||
+      !cheat_directory_available()) {
     return {};
   }
-  return toDescriptors(
-      scanMatchingPaths(title_id.c_str(), version, {}, true));
+  return to_descriptors(
+      scan_matching_paths(title_id.c_str(), version, {}, true));
 }
 
-std::vector<CheatSourceDescriptor> CheatRepository::resolveRuntime(
+std::vector<CheatSourceDescriptor> CheatRepository::resolve_runtime(
     const GameKey &game, const ProcessIdentity &process_identity) {
   std::string title_id;
   std::string version;
   char process[ONION_CHEAT_PROCESS_LEN] = {};
   onion_cheat_normalize_filename_token(process_identity.process_name.c_str(),
                                         process, sizeof(process));
-  if (!normalizeGame(game, title_id, version) || process[0] == '\0' ||
-      !cheatDirectoryAvailable()) {
+  if (!normalize_game(game, title_id, version) || process[0] == '\0' ||
+      !cheat_directory_available()) {
     return {};
   }
-  return toDescriptors(
-      scanMatchingPaths(title_id.c_str(), version, process, false));
+  return to_descriptors(
+      scan_matching_paths(title_id.c_str(), version, process, false));
 }
 
-bool CheatRepository::fileExists(const std::string &path) {
+bool CheatRepository::file_exists(const std::string &path) {
   return !path.empty() && if_exists(path.c_str());
 }
 
-bool CheatRepository::statSignature(const std::string &path,
+bool CheatRepository::stat_signature(const std::string &path,
                                     FileSignature &out) {
   struct stat st {};
   if (::stat(path.c_str(), &st) != 0) {
     return false;
   }
-  fillSignature(out, path, st);
+  fill_signature(out, path, st);
   return true;
 }
 
-int CheatRepository::loadFile(const std::string &path, onion_cheat_file_t &out,
+int CheatRepository::load_file(const std::string &path, onion_cheat_file_t &out,
                               const GameKey &game) {
   std::string title_id;
   std::string version;
-  if (!normalizeGame(game, title_id, version)) {
-    return CheatParserFactory::loadFile(path, out);
+  if (!normalize_game(game, title_id, version)) {
+    return CheatParserFactory::load_file(path, out);
   }
-  return CheatParserFactory::loadFile(path, out, title_id.c_str(),
+  return CheatParserFactory::load_file(path, out, title_id.c_str(),
                                       version.c_str());
 }
 
-void CheatRepository::ensureCheatsDir() {
+void CheatRepository::ensure_cheats_dir() {
   ::mkdir(ONION_DATA_ROOT, 0777);
   ::mkdir(ONION_CHEATS_DIR, 0777);
 }
 
-int CheatRepository::flattenInstallTree(const std::string &root,
+int CheatRepository::flatten_install_tree(const std::string &root,
                                         onion_cheat_progress_fn progress,
                                         void *progress_user,
                                         onion_cheat_cancel_fn should_cancel,

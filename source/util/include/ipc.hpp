@@ -23,9 +23,3 @@ extern bool show_notification;
 #ifdef __cplusplus
 #define restrict // Define restrict as empty for C++
 #endif
-
-
-
-void startMessageReceiver();
-bool hasPrefixHandler(const uint32_t prefix) noexcept;
-void* messageThread(void*);

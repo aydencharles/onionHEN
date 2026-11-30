@@ -27,7 +27,7 @@ namespace {
 // looking for a master of its own.
 thread_local int master_auto_depth = 0;
 
-bool containsToken(const char *hay, const char *needle) {
+bool contains_token(const char *hay, const char *needle) {
   return hay && needle && std::strstr(hay, needle) != nullptr;
 }
 
@@ -95,7 +95,7 @@ constexpr uint64_t kMaxModuleScanBytes = uint64_t{1} << 30;
 constexpr uint32_t kElfProgramExecute = 1;
 constexpr uint32_t kElfProgramRead = 4;
 
-bool rangesOverlap(uint64_t lhs_start, size_t lhs_length, uint64_t rhs_start,
+bool ranges_overlap(uint64_t lhs_start, size_t lhs_length, uint64_t rhs_start,
                    size_t rhs_length) {
   if (lhs_length == 0 || rhs_length == 0) {
     return false;
@@ -111,7 +111,7 @@ bool rangesOverlap(uint64_t lhs_start, size_t lhs_length, uint64_t rhs_start,
   return lhs_start < rhs_end && rhs_start < lhs_end;
 }
 
-std::string ownerFor(const onion_cheat_file_t &file, int index,
+std::string owner_for(const onion_cheat_file_t &file, int index,
                      const std::string &source_key) {
   if (!source_key.empty()) {
     return source_key + "#" + std::to_string(index);
@@ -120,7 +120,7 @@ std::string ownerFor(const onion_cheat_file_t &file, int index,
          "#" + std::to_string(index);
 }
 
-uint64_t resolveAddr(const util_module_info_t &mod, const onion_patch_t &patch,
+uint64_t resolve_addr(const util_module_info_t &mod, const onion_patch_t &patch,
                      bool is_ps2, uint64_t base) {
   if (is_ps2 || patch.absolute) {
     return patch.offset;
@@ -129,10 +129,10 @@ uint64_t resolveAddr(const util_module_info_t &mod, const onion_patch_t &patch,
   return base + patch.offset;
 }
 
-void fixMasterCode(const game_context_t &game, onion_cheat_file_t &file,
+void fix_master_code(const game_context_t &game, onion_cheat_file_t &file,
                    onion_cheat_entry_t &entry, bool is_ps2, uint64_t base,
                    IMemoryBackend &mem) {
-  if (file.master_code_id < 0 || !containsToken(entry.name, "MC") ||
+  if (file.master_code_id < 0 || !contains_token(entry.name, "MC") ||
       entry.patch_count != 1 || entry.patches[0].section == 0) {
     return;
   }
@@ -177,7 +177,7 @@ const char *source_label(const std::string &source_key) {
   return source_key.c_str();
 }
 
-bool addScanRange(std::vector<ModuleRange> &ranges, uint64_t start,
+bool add_scan_range(std::vector<ModuleRange> &ranges, uint64_t start,
                   uint64_t size, uint64_t &total_size) {
   if (start == 0 || size == 0 ||
       start > std::numeric_limits<uint64_t>::max() - size ||
@@ -190,7 +190,7 @@ bool addScanRange(std::vector<ModuleRange> &ranges, uint64_t start,
   return true;
 }
 
-bool deriveElfScanRanges(pid_t pid, uint64_t base, IMemoryBackend &mem,
+bool derive_elf_scan_ranges(pid_t pid, uint64_t base, IMemoryBackend &mem,
                          uint32_t required_flags,
                          std::vector<ModuleRange> &ranges) {
   Elf64Header header{};
@@ -257,7 +257,7 @@ bool deriveElfScanRanges(pid_t pid, uint64_t base, IMemoryBackend &mem,
     }
     if (load_bias > std::numeric_limits<uint64_t>::max() -
                         program.virtual_address ||
-        !addScanRange(ranges, load_bias + program.virtual_address,
+        !add_scan_range(ranges, load_bias + program.virtual_address,
                       program.memory_size, total_size)) {
       ranges.clear();
       return false;
@@ -266,7 +266,7 @@ bool deriveElfScanRanges(pid_t pid, uint64_t base, IMemoryBackend &mem,
   return !ranges.empty();
 }
 
-bool getModuleScanRanges(pid_t pid, const util_module_info_t &module,
+bool get_module_scan_ranges(pid_t pid, const util_module_info_t &module,
                          uint64_t base, IMemoryBackend &mem,
                          uint32_t required_prot, uint32_t required_flags,
                          std::vector<ModuleRange> &ranges) {
@@ -277,7 +277,7 @@ bool getModuleScanRanges(pid_t pid, const util_module_info_t &module,
         (section.prot & required_prot) != required_prot) {
       continue;
     }
-    if (!addScanRange(ranges, section.vaddr, section.size, total_size)) {
+    if (!add_scan_range(ranges, section.vaddr, section.size, total_size)) {
       ranges.clear();
       return false;
     }
@@ -289,10 +289,10 @@ bool getModuleScanRanges(pid_t pid, const util_module_info_t &module,
               });
     return true;
   }
-  return deriveElfScanRanges(pid, base, mem, required_flags, ranges);
+  return derive_elf_scan_ranges(pid, base, mem, required_flags, ranges);
 }
 
-bool containsRange(const std::vector<ModuleRange> &ranges, uint64_t address,
+bool contains_range(const std::vector<ModuleRange> &ranges, uint64_t address,
                    size_t length) {
   if (length == 0 ||
       address > std::numeric_limits<uint64_t>::max() - length) {
@@ -310,7 +310,7 @@ bool containsRange(const std::vector<ModuleRange> &ranges, uint64_t address,
   return false;
 }
 
-bool addSignedOffset(uint64_t address, int64_t offset, uint64_t &result) {
+bool add_signed_offset(uint64_t address, int64_t offset, uint64_t &result) {
   if (offset >= 0) {
     const uint64_t amount = static_cast<uint64_t>(offset);
     if (address > std::numeric_limits<uint64_t>::max() - amount) {
@@ -327,7 +327,7 @@ bool addSignedOffset(uint64_t address, int64_t offset, uint64_t &result) {
   return true;
 }
 
-bool scanUnique(pid_t pid, const std::vector<ModuleRange> &ranges,
+bool scan_unique(pid_t pid, const std::vector<ModuleRange> &ranges,
                 const uint8_t *pattern, const uint8_t *pattern_mask,
                 size_t pattern_length, IMemoryBackend &mem,
                 uint64_t &match_address) {
@@ -386,7 +386,7 @@ bool scanUnique(pid_t pid, const std::vector<ModuleRange> &ranges,
   return true;
 }
 
-bool makeRel32(uint64_t instruction_address, uint64_t destination,
+bool make_rel32(uint64_t instruction_address, uint64_t destination,
                int32_t &relative) {
   if (instruction_address > std::numeric_limits<uint64_t>::max() - 5) {
     return false;
@@ -412,11 +412,11 @@ bool makeRel32(uint64_t instruction_address, uint64_t destination,
   return true;
 }
 
-std::vector<uint8_t> makeJumpBytes(uint64_t instruction_address,
+std::vector<uint8_t> make_jump_bytes(uint64_t instruction_address,
                                    uint64_t destination, size_t size) {
   std::vector<uint8_t> bytes(size, 0x90);
   int32_t relative = 0;
-  if (size < 5 || !makeRel32(instruction_address, destination, relative)) {
+  if (size < 5 || !make_rel32(instruction_address, destination, relative)) {
     return {};
   }
   const uint32_t encoded = static_cast<uint32_t>(relative);
@@ -440,7 +440,7 @@ struct TransactionItem {
  * Pass 2 lazily maps eligible unmapped code caves (zero-filled OFF bytes) and
  * retries the snapshot read, reusing pages already mapped by earlier segments.
  */
-bool captureSnapshots(pid_t pid, const onion_cheat_entry_t &entry,
+bool capture_snapshots(pid_t pid, const onion_cheat_entry_t &entry,
                       bool enabling,
                       const std::vector<TransactionItem> &transaction,
                       IMemoryBackend &backend, std::vector<Snapshot> &snapshots,
@@ -466,7 +466,7 @@ bool captureSnapshots(pid_t pid, const onion_cheat_entry_t &entry,
     const int read_result = backend.read(
         pid, snapshot.address, snapshot.bytes.data(), snapshot.bytes.size());
     if (read_result < 0) {
-      if (canMapCodeCaveOnSnapshotFailure(
+      if (can_map_code_cave_on_snapshot_failure(
               enabling, segment.allow_code_cave_reloc,
               item.patch->code_cave_reloc, segment.restore_original,
               segment.off.data(), segment.off.size())) {
@@ -498,7 +498,7 @@ bool captureSnapshots(pid_t pid, const onion_cheat_entry_t &entry,
         pid, snapshot.address, snapshot.bytes.data(), snapshot.bytes.size());
     if (read_result < 0) {
       const int map_rc =
-          backend.mapCodeCave(pid, snapshot.address, snapshot.bytes.size());
+          backend.map_code_cave(pid, snapshot.address, snapshot.bytes.size());
       if (map_rc != 0) {
         LOG_ERROR(
             "[Cheat] Snapshot code cave map failed pid=%d patch=%zu/%zu "
@@ -545,15 +545,15 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
 
   auto &entry = file.cheats[index];
   const ICheatRuntime &runtime =
-      runtime_ != nullptr ? *runtime_ : defaultCheatRuntime();
-  const std::string owner = ownerFor(file, index, source_key);
-  const uint32_t fw = runtime.firmwareMajor();
+      runtime_ != nullptr ? *runtime_ : default_cheat_runtime();
+  const std::string owner = owner_for(file, index, source_key);
+  const uint32_t fw = runtime.firmware_major();
   if (fw == 0) {
     status = status_tr("notify.cheats.fw_unavailable", entry.name);
     return -1;
   }
 
-  auto backend = runtime.createBackend(fw);
+  auto backend = runtime.create_backend(fw);
   if (!backend) {
     status = status_tr("notify.cheats.backend_unavailable", entry.name);
     return -1;
@@ -605,9 +605,9 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
 
   util_module_info_t mod{};
   util_module_info_t ps2{};
-  if (runtime.findModule(pid, entry.module_name, &mod) < 0) {
+  if (runtime.find_module(pid, entry.module_name, &mod) < 0) {
     pid_t fallback_pid = -1;
-    if (runtime.findModuleInApp(game.appid, entry.module_name, &fallback_pid,
+    if (runtime.find_module_in_app(game.appid, entry.module_name, &fallback_pid,
                                 &mod) < 0) {
       status = status_tr("notify.cheats.module_missing", entry.module_name);
       return -1;
@@ -617,14 +617,14 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
   }
 
   const bool is_ps2 =
-      runtime.findModule(pid, "libScePs2EmuMenuDialog.sprx", &ps2) == 0;
+      runtime.find_module(pid, "libScePs2EmuMenuDialog.sprx", &ps2) == 0;
   const uint64_t base = mod.sections[0].vaddr;
   if (file.master_code_id < 0 &&
-      (containsToken(entry.name, "Master Code") ||
-       containsToken(entry.name, "Mastercode"))) {
+      (contains_token(entry.name, "Master Code") ||
+       contains_token(entry.name, "Mastercode"))) {
     file.master_code_id = index;
   } else {
-    fixMasterCode(target, file, entry, is_ps2, base, *backend);
+    fix_master_code(target, file, entry, is_ps2, base, *backend);
   }
 
   std::vector<ModuleRange> readable_ranges;
@@ -655,7 +655,7 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
           return -1;
         }
         ResolvedSegment segment;
-        segment.address = resolveAddr(mod, patch, is_ps2, base);
+        segment.address = resolve_addr(mod, patch, is_ps2, base);
         segment.patch_index = patch_index;
         segment.segment_index = 0;
         segment.transaction_phase = 2;
@@ -676,7 +676,7 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
           return -1;
         }
         if (!ranges_ready) {
-          if (!getModuleScanRanges(pid, mod, base, *backend, PROT_READ,
+          if (!get_module_scan_ranges(pid, mod, base, *backend, PROT_READ,
                                    kElfProgramRead, readable_ranges)) {
             LOG_WARN("[Cheat] Cannot establish safe scan ranges for '%s'",
                      entry.name);
@@ -690,7 +690,7 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
         const std::vector<ModuleRange> *search_ranges = &readable_ranges;
         if (patch.kind == ONION_PATCH_MASK_JUMP32) {
           if (!executable_ranges_ready) {
-            if (!getModuleScanRanges(
+            if (!get_module_scan_ranges(
                     pid, mod, base, *backend, PROT_READ | PROT_EXEC,
                     kElfProgramRead | kElfProgramExecute, executable_ranges)) {
               LOG_WARN("[Cheat] Cannot establish executable scan ranges for '%s'",
@@ -702,10 +702,10 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
           }
           search_ranges = &executable_ranges;
         }
-        if (!scanUnique(pid, *search_ranges, patch.pattern,
+        if (!scan_unique(pid, *search_ranges, patch.pattern,
                         patch.pattern_mask, patch.pattern_len, *backend,
                         pattern_match) ||
-            !addSignedOffset(pattern_match, patch.pattern_offset,
+            !add_signed_offset(pattern_match, patch.pattern_offset,
                              patch_address)) {
           LOG_WARN("[Cheat] Pattern missing, ambiguous, or offset invalid for '%s'",
                    entry.name);
@@ -713,7 +713,7 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
           return -1;
         }
         if (patch.kind == ONION_PATCH_MASK) {
-          if (!containsRange(readable_ranges, patch_address, patch.on_len)) {
+          if (!contains_range(readable_ranges, patch_address, patch.on_len)) {
             status = status_tr("notify.cheats.invalid_patch", entry.name);
             return -1;
           }
@@ -738,10 +738,10 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
           }
           uint64_t cave_address = 0;
           const size_t cave_length = patch.on_len + 5;
-          if (!scanUnique(pid, executable_ranges, patch.target, nullptr,
+          if (!scan_unique(pid, executable_ranges, patch.target, nullptr,
                           patch.target_len, *backend, cave_address) ||
-              !containsRange(executable_ranges, cave_address, cave_length) ||
-              !containsRange(executable_ranges, patch_address,
+              !contains_range(executable_ranges, cave_address, cave_length) ||
+              !contains_range(executable_ranges, patch_address,
                              patch.jump_size) ||
               cave_address >
                   std::numeric_limits<uint64_t>::max() - patch.on_len) {
@@ -757,8 +757,8 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
             return -1;
           }
           std::vector<uint8_t> source_jump =
-              makeJumpBytes(patch_address, cave_address, patch.jump_size);
-          std::vector<uint8_t> cave_return = makeJumpBytes(
+              make_jump_bytes(patch_address, cave_address, patch.jump_size);
+          std::vector<uint8_t> cave_return = make_jump_bytes(
               cave_return_address, patch_address + patch.jump_size, 5);
           if (source_jump.empty() || cave_return.empty()) {
             LOG_WARN("[Cheat] mask_jump32 rel32 displacement is out of range for '%s'",
@@ -943,7 +943,7 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
         const ResolvedSegment &previous = *transaction[j].segment;
         const size_t previous_len =
             std::max(previous.on.size(), previous.off.size());
-        if (rangesOverlap(candidate.address, candidate_len, previous.address,
+        if (ranges_overlap(candidate.address, candidate_len, previous.address,
                           previous_len)) {
           LOG_WARN("[Cheat] Refusing overlapping lines in '%s'", entry.name);
           status = status_tr("notify.cheats.invalid_patch", entry.name);
@@ -959,7 +959,7 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
             (index == file.master_code_id ||
              active.cheat_index == file.master_code_id);
         if (active.pid == pid && active.owner != owner && !master_overlap &&
-            rangesOverlap(candidate.address, candidate_len, active.start,
+            ranges_overlap(candidate.address, candidate_len, active.start,
                           active.length)) {
           char address[32];
           std::snprintf(address, sizeof(address), "%llx",
@@ -978,7 +978,7 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
             entry.enabled ? "ON->OFF" : "OFF->ON");
 
   std::vector<Snapshot> snapshots;
-  if (!captureSnapshots(pid, entry, enabling, transaction, *backend, snapshots,
+  if (!capture_snapshots(pid, entry, enabling, transaction, *backend, snapshots,
                         status)) {
     return -1;
   }
@@ -1060,7 +1060,7 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
               std::memcmp(verify, data.data(), len) == 0;
     if (!ok && enabling && segment.allow_code_cave_reloc &&
         !patch.code_cave_reloc) {
-      if (backend->mapCodeCave(pid, segment.address, len) == 0) {
+      if (backend->map_code_cave(pid, segment.address, len) == 0) {
         patch.code_cave_reloc = true;
         wrote = backend->write(pid, segment.address, data.data(), len) >= 0;
         ok = wrote &&
@@ -1107,6 +1107,6 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
   LOG_INFO("[Cheat] %s", status.c_str());
   return 0;
 }
-void CheatApplier::clearOwnership() { active_ranges_.clear(); }
+void CheatApplier::clear_ownership() { active_ranges_.clear(); }
 
 } // namespace onion::cheats

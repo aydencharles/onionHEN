@@ -65,8 +65,10 @@ typedef struct notify_request
 extern "C++" {
 #include <onion/settings.hpp>
 extern onion::SettingsStore g_settings;
-/** Reload twin config into g_settings; missing file applies defaults (true). */
+/** Reload live settings from shared memory (or /data/OnionHEN/config.ini fallback). */
 bool load_settings();
+/** Fast generation-gated sync against /system_tmp/onionhen/settings_snapshot. */
+void sync_settings_from_shm();
 } /* extern "C++" */
 #endif
 /*================ SETTINGS ==============*/

@@ -157,15 +157,19 @@ bool write_asset(const char* path, const void* start, uint32_t size);
 int ini_parser_load(IniParser* parser, const char* filename);
 const char* ini_parser_get(IniParser* parser, const char* key, const char* default_value);
 bool load_settings();
-bool SaveSettings();
-/** Recompute g_overlay_layout from overlay edge and align. */
+/** Recompute cached OverlayLayout from live settings and current canvas size. */
 void apply_overlay_layout();
-/** Apply the overlay layout using the live ShellUI logical canvas dimensions. */
+/** Update logical canvas dimensions and recompute cached OverlayLayout. */
 void apply_overlay_layout(float screen_w, float screen_h);
+/** Rebuild all enabled overlay widgets on the UI/render thread. */
+void rebuild_overlay_bar();
 /** Read both logical canvas dimensions from a ShellUI RootWidget. */
 bool resolve_root_dimensions(MonoObject *root, float *screen_w, float *screen_h);
-/** Persist g_settings and optionally reload daemon/util settings via IPC. */
-void settings_commit(bool reload_main = false, bool reload_util = false);
+/** Commit incremental diff(baseline, pending) to daemon via BREW_UPDATE_SETTINGS. */
+bool settings_commit(const onion::Settings &baseline,
+                     const onion::Settings &pending);
+/** Apply process-local logger/i18n side effects when SHM generation advances. */
+void shellui_sync_runtime_settings(const onion::Settings &s);
 
 /**
  * Queue one NPXS40002 ReloadApp for the next OnRender. Display-TID spoof and

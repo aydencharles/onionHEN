@@ -110,6 +110,7 @@ enum DaemonCommands : unsigned int {
   // Legacy: manual elfldr launch removed (embedded 9020 is bootstrapper-managed)
   BREW_UTIL_LAUNCH_ELFLDR = 0xE1F1D8u,
   BREW_RELOAD_SETTINGS = 0xC0FFEEu,
+  BREW_UPDATE_SETTINGS = 0xC0FFEFu,
 
   // BREW_TOGGLE_PS5DEBUG removed (ps5debug no longer embedded)
 

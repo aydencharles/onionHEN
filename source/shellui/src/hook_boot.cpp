@@ -149,11 +149,12 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
     static std::chrono::steady_clock::time_point toolbox_press_start;
     static bool toolbox_long_press_triggered = false;
 
+    const onion::Settings cfg = shellui_settings();
     // Cheats Shortcut
-    if (g_settings.cheats_shortcut_opt != CHEATS_SC_OFF) {
+    if (cfg.cheats_shortcut_opt != CHEATS_SC_OFF) {
       bool cheats_buttons_held = false;
   
-      switch (g_settings.cheats_shortcut_opt) {
+      switch (cfg.cheats_shortcut_opt) {
       case R3_L3:
         cheats_buttons_held = (result.Buttons & R3) && (result.Buttons & L3);
         break;
@@ -219,10 +220,10 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
     }
   
     // Toolbox Shortcut
-    if (g_settings.toolbox_shortcut_opt != TOOLBOX_SC_OFF) {
+    if (cfg.toolbox_shortcut_opt != TOOLBOX_SC_OFF) {
       bool toolbox_buttons_held = false;
   
-      switch (g_settings.toolbox_shortcut_opt) {
+      switch (cfg.toolbox_shortcut_opt) {
       case L2_R3:
         toolbox_buttons_held = (result.Buttons & L2) && (result.Buttons & R3);
         break;

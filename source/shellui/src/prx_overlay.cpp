@@ -16,8 +16,6 @@
 
 extern MonoObject* rootWidget;
 extern MonoObject* font;
-extern OverlayLayout g_overlay_layout;
-extern onion::Settings g_settings;
 #include "shellui_state.hpp"
 void RemoveGameWidget(RemoveWidget widget);
 bool CreateGameWidget(CreateWidget widget);
@@ -185,8 +183,8 @@ void set_label_text(const char *widget_name, const char *text) {
     Set_Property(label_cls, label, "Text", mono_string_new(Root_Domain, text));
 }
 
-void set_label_layout(const char *widget_name, float margin_left,
-                      float margin_top, float width) {
+void set_label_layout(const OverlayLayout &layout, const char *widget_name,
+                      float margin_left, float margin_top, float width) {
   MonoClass *label_cls =
       mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label");
   MonoClass *panel_cls =
@@ -200,9 +198,9 @@ void set_label_layout(const char *widget_name, float margin_left,
   MonoObject *cell = find_label(cell_name);
   if (cell) {
     Set_Property(panel_cls, cell, "X", margin_left);
-    Set_Property(panel_cls, cell, "Y", g_overlay_layout.bar_y);
+    Set_Property(panel_cls, cell, "Y", layout.bar_y);
     Set_Property(panel_cls, cell, "Width", width);
-    Set_Property(panel_cls, cell, "Height", g_overlay_layout.bar_h);
+    Set_Property(panel_cls, cell, "Height", layout.bar_h);
   }
 
   Set_Property(label_cls, label, "PositionType", 1);
@@ -224,12 +222,15 @@ void set_label_layout(const char *widget_name, float margin_left,
  * Width is measured from the live text so groups (esp. RAM / IP / all-CPU)
  * expand instead of wrapping when every metric is enabled.
  */
-void layout_bar_labels(const char *fps_str, const char *cpu_temp,
-                       const char *cpu_usage, const char *gpu_temp,
-                       const char *gpu_usage, const char *ram_str,
-                       const char *ip_str, const char *fan_str) {
+void layout_bar_labels(const ShelluiOverlaySnapshot &snap, const char *fps_str,
+                       const char *cpu_temp, const char *cpu_usage,
+                       const char *gpu_temp, const char *gpu_usage,
+                       const char *ram_str, const char *ip_str,
+                       const char *fan_str) {
+  const onion::Settings &cfg = snap.settings;
+  const OverlayLayout &layout = snap.layout;
   const float font_pt =
-      static_cast<float>(onion::overlay_font_pt(g_settings.overlay_font_size));
+      static_cast<float>(onion::overlay_font_pt(cfg.overlay_font_size));
   const float scale = font_pt / onion::overlay::kRefFontSize;
   const float kPairGap = 8.0f * scale;   /* label → first value */
   const float kValGap = 10.0f * scale;   /* value → value (temp / usage) */
@@ -258,7 +259,7 @@ void layout_bar_labels(const char *fps_str, const char *cpu_temp,
     const char *id_sep;
   };
   GroupSpec specs[onion::kOverlayMetricCount]{};
-  specs[onion::kOverlayMetricFps] = {g_settings.overlay_fps && fps_str,
+  specs[onion::kOverlayMetricFps] = {cfg.overlay_fps && fps_str,
                                      "id_fps_label",
                                      "FPS",
                                      "id_fps_value",
@@ -267,7 +268,7 @@ void layout_bar_labels(const char *fps_str, const char *cpu_temp,
                                      nullptr,
                                      "id_fps_sep"};
   specs[onion::kOverlayMetricCpu] = {
-      (g_settings.overlay_cpu || g_settings.all_cpu_usage) && cpu_temp,
+      (cfg.overlay_cpu || cfg.all_cpu_usage) && cpu_temp,
       "id_cpu_label",
       "CPU",
       "id_cpu_temp_value",
@@ -275,7 +276,7 @@ void layout_bar_labels(const char *fps_str, const char *cpu_temp,
       "id_cpu_usage_value",
       cpu_usage,
       "id_cpu_sep"};
-  specs[onion::kOverlayMetricGpu] = {g_settings.overlay_gpu && gpu_temp,
+  specs[onion::kOverlayMetricGpu] = {cfg.overlay_gpu && gpu_temp,
                                      "id_gpu_label",
                                      "GPU",
                                      "id_gpu_temp_value",
@@ -283,7 +284,7 @@ void layout_bar_labels(const char *fps_str, const char *cpu_temp,
                                      "id_gpu_usage_value",
                                      gpu_usage,
                                      "id_gpu_sep"};
-  specs[onion::kOverlayMetricMemory] = {g_settings.overlay_ram && ram_str,
+  specs[onion::kOverlayMetricMemory] = {cfg.overlay_ram && ram_str,
                                         "id_ram_label",
                                         "RAM",
                                         "id_ram_value",
@@ -291,7 +292,7 @@ void layout_bar_labels(const char *fps_str, const char *cpu_temp,
                                         nullptr,
                                         nullptr,
                                         "id_ram_sep"};
-  specs[onion::kOverlayMetricIp] = {g_settings.overlay_ip && ip_str,
+  specs[onion::kOverlayMetricIp] = {cfg.overlay_ip && ip_str,
                                     "id_ip_label",
                                     "IP",
                                     "id_ip_value",
@@ -299,7 +300,7 @@ void layout_bar_labels(const char *fps_str, const char *cpu_temp,
                                     nullptr,
                                     nullptr,
                                     "id_ip_sep"};
-  specs[onion::kOverlayMetricFan] = {g_settings.overlay_fan && fan_str,
+  specs[onion::kOverlayMetricFan] = {cfg.overlay_fan && fan_str,
                                      "id_fan_label",
                                      "FAN",
                                      "id_fan_value",
@@ -308,7 +309,7 @@ void layout_bar_labels(const char *fps_str, const char *cpu_temp,
                                      nullptr,
                                      "id_fan_sep"};
 
-  auto order = g_settings.overlay_order;
+  auto order = cfg.overlay_order;
   onion::overlay_normalize_order(order);
   GroupSpec groups[onion::kOverlayMetricCount];
   int ng = 0;
@@ -367,13 +368,13 @@ void layout_bar_labels(const char *fps_str, const char *cpu_temp,
     total += gap_after(i);
   }
 
-  const float screen_w = g_overlay_layout.bar_w;
+  const float screen_w = layout.bar_w;
   if (screen_w <= 1.0f)
     return;
   float x = onion::overlay::pack_origin(
       screen_w, total,
-      onion::overlay::bar_align_from_value(g_settings.overlay_align));
-  const float margin_top = g_overlay_layout.label_margin_top;
+      onion::overlay::bar_align_from_value(cfg.overlay_align));
+  const float margin_top = layout.label_margin_top;
 
   static const char *kAll[] = {
       "id_fps_label",        "id_fps_value",       "id_fps_sep",
@@ -385,10 +386,10 @@ void layout_bar_labels(const char *fps_str, const char *cpu_temp,
       "id_fan_value",        "id_fan_sep",
   };
   for (const char *id : kAll)
-    set_label_layout(id, kOff, margin_top, 0.0f);
+    set_label_layout(layout, id, kOff, margin_top, 0.0f);
 
   for (size_t i = 0; i < pieces.size(); ++i) {
-    set_label_layout(pieces[i].id, x, margin_top, pieces[i].width);
+    set_label_layout(layout, pieces[i].id, x, margin_top, pieces[i].width);
     set_label_text(pieces[i].id, pieces[i].text);
     x += pieces[i].width + gap_after(i);
   }
@@ -423,39 +424,40 @@ bool init_overlay_once(unsigned int idle_tid[kCpuCores]) {
     return false;
 
   apply_overlay_layout(screen_w, screen_h);
+  const ShelluiOverlaySnapshot snap = shellui_overlay_snapshot();
+  const onion::Settings &cfg = snap.settings;
   discover_idle_thread_ids(idle_tid);
-  if (!g_settings.overlay_enabled)
+  if (!cfg.overlay_enabled)
     return true;
 
   /* style=Bold(1), weight=900 */
-  font = CreateUIFont(onion::overlay_font_pt(g_settings.overlay_font_size), 1,
-                      900);
+  font = CreateUIFont(onion::overlay_font_pt(cfg.overlay_font_size), 1, 900);
   if (!font)
     return false;
 
   RemoveGameWidget(REMOVE_ALL_OVERLAYS);
   bool widgets_ready = true;
-  if (g_settings.overlay_fps) {
+  if (cfg.overlay_fps) {
     if (!CreateGameWidget(CREATE_FPS_OVERLAY))
       widgets_ready = false;
   }
-  if (g_settings.overlay_cpu || g_settings.all_cpu_usage) {
+  if (cfg.overlay_cpu || cfg.all_cpu_usage) {
     if (!CreateGameWidget(CREATE_CPU_OVERLAY))
       widgets_ready = false;
   }
-  if (g_settings.overlay_gpu) {
+  if (cfg.overlay_gpu) {
     if (!CreateGameWidget(CREATE_GPU_OVERLAY))
       widgets_ready = false;
   }
-  if (g_settings.overlay_ram) {
+  if (cfg.overlay_ram) {
     if (!CreateGameWidget(CREATE_RAM_OVERLAY))
       widgets_ready = false;
   }
-  if (g_settings.overlay_ip) {
+  if (cfg.overlay_ip) {
     if (!CreateGameWidget(CREATE_IP_OVERLAY))
       widgets_ready = false;
   }
-  if (g_settings.overlay_fan) {
+  if (cfg.overlay_fan) {
     if (!CreateGameWidget(CREATE_FAN_OVERLAY))
       widgets_ready = false;
   }
@@ -466,21 +468,21 @@ bool init_overlay_once(unsigned int idle_tid[kCpuCores]) {
 
   /* First paint: center placeholders on the full-width bar. */
   layout_bar_labels(
-      g_settings.overlay_fps ? "--" : nullptr,
-      (g_settings.overlay_cpu || g_settings.all_cpu_usage) ? "--C" : nullptr,
-      (g_settings.overlay_cpu || g_settings.all_cpu_usage) ? "--%" : nullptr,
-      g_settings.overlay_gpu ? "--C" : nullptr,
-      g_settings.overlay_gpu ? "--%" : nullptr,
-      g_settings.overlay_ram ? "---- MB" : nullptr,
-      g_settings.overlay_ip ? "---.---.---.---" : nullptr,
-      g_settings.overlay_fan ? "--%" : nullptr);
+      snap, cfg.overlay_fps ? "--" : nullptr,
+      (cfg.overlay_cpu || cfg.all_cpu_usage) ? "--C" : nullptr,
+      (cfg.overlay_cpu || cfg.all_cpu_usage) ? "--%" : nullptr,
+      cfg.overlay_gpu ? "--C" : nullptr, cfg.overlay_gpu ? "--%" : nullptr,
+      cfg.overlay_ram ? "---- MB" : nullptr,
+      cfg.overlay_ip ? "---.---.---.---" : nullptr,
+      cfg.overlay_fan ? "--%" : nullptr);
   return true;
 }
 
 /** Sample CPU into Usage[]; formats CPU_USAGE. Returns false if sampling skipped/failed. */
-bool sample_cpu_usage(unsigned int idle_tid[kCpuCores], int& current_bank,
+bool sample_cpu_usage(const onion::Settings &cfg,
+                      unsigned int idle_tid[kCpuCores], int& current_bank,
                       char* cpu_usage, size_t cpu_usage_sz) {
-  if (!g_settings.overlay_cpu && !g_settings.all_cpu_usage)
+  if (!cfg.overlay_cpu && !cfg.all_cpu_usage)
     return false;
 
   /*
@@ -506,7 +508,7 @@ bool sample_cpu_usage(unsigned int idle_tid[kCpuCores], int& current_bank,
     calc_usage(idle_tid, &gThread_Data[!current_bank], &gThread_Data[current_bank],
                Usage);
 
-    if (g_settings.all_cpu_usage) {
+    if (cfg.all_cpu_usage) {
       snprintf(cpu_usage, cpu_usage_sz,
                "%2.0f%% %2.0f%% %2.0f%% %2.0f%% %2.0f%% %2.0f%% %2.0f%% %2.0f%%",
                Usage[0], Usage[1], Usage[2], Usage[3], Usage[4], Usage[5], Usage[6],
@@ -538,23 +540,24 @@ void format_fps_text(char *buf, size_t buf_sz) {
   }
 }
 
-void update_overlay_metrics(unsigned int idle_tid[kCpuCores], int& current_bank,
+void update_overlay_metrics(const onion::Settings &cfg,
+                            unsigned int idle_tid[kCpuCores], int& current_bank,
                             char *cpu_temp, size_t cpu_temp_sz, char *cpu_usage,
                             size_t cpu_usage_sz, char *gpu_temp, size_t gpu_temp_sz,
                             char *gpu_usage, size_t gpu_usage_sz, char *ram_str,
                             size_t ram_sz, char *ip_address, size_t ip_sz,
                             char *fan_str, size_t fan_sz) {
-  if (!g_settings.overlay_enabled)
+  if (!cfg.overlay_enabled)
     return;
 
-  sample_cpu_usage(idle_tid, current_bank, cpu_usage, cpu_usage_sz);
+  sample_cpu_usage(cfg, idle_tid, current_bank, cpu_usage, cpu_usage_sz);
 
-  if (g_settings.overlay_ram) {
+  if (cfg.overlay_ram) {
     Get_Page_Table_Stats(kVmSystem, kPageTableRam, &RAM.Used, &RAM.Free, &RAM.Total);
     snprintf(ram_str, ram_sz, "%u MB", RAM.Used);
   }
 
-  if (g_settings.overlay_gpu) {
+  if (cfg.overlay_gpu) {
     int soc_temp = 0;
     sceKernelGetSocSensorTemperature(0, &soc_temp);
     snprintf(gpu_temp, gpu_temp_sz, "%dC", soc_temp);
@@ -565,16 +568,16 @@ void update_overlay_metrics(unsigned int idle_tid[kCpuCores], int& current_bank,
     snprintf(gpu_usage, gpu_usage_sz, "%.0f%%", VRAM.Percentage);
   }
 
-  if (g_settings.overlay_ip)
+  if (cfg.overlay_ip)
     (void)onion_net_get_ip_address(ip_address, ip_sz);
 
-  if (g_settings.overlay_cpu || g_settings.all_cpu_usage) {
+  if (cfg.overlay_cpu || cfg.all_cpu_usage) {
     int cpu_t = 0;
     sceKernelGetCpuTemperature(&cpu_t);
     snprintf(cpu_temp, cpu_temp_sz, "%dC", cpu_t);
   }
 
-  if (g_settings.overlay_fan) {
+  if (cfg.overlay_fan) {
     uint16_t duty = 0;
     uint64_t chassis = 0;
     if (sceKernelGetCurrentFanDuty &&
@@ -585,6 +588,18 @@ void update_overlay_metrics(unsigned int idle_tid[kCpuCores], int& current_bank,
       snprintf(fan_str, fan_sz, "--%%");
     }
   }
+}
+
+bool overlay_structure_changed(const onion::Settings &a,
+                               const onion::Settings &b) {
+  return a.overlay_enabled != b.overlay_enabled ||
+         a.overlay_background != b.overlay_background ||
+         a.overlay_fps != b.overlay_fps || a.overlay_cpu != b.overlay_cpu ||
+         a.all_cpu_usage != b.all_cpu_usage ||
+         a.overlay_gpu != b.overlay_gpu || a.overlay_ram != b.overlay_ram ||
+         a.overlay_ip != b.overlay_ip || a.overlay_fan != b.overlay_fan ||
+         a.overlay_font_size != b.overlay_font_size ||
+         a.overlay_pos != b.overlay_pos;
 }
 
 } // namespace
@@ -617,10 +632,16 @@ void OnRender_Hook(MonoObject* instance) {
   static char fan_str[32] = "--%";
   static char fps_str[16] = "--";
 
+  static uint64_t last_gen = 0;
+  static onion::Settings last_cfg{};
+
   if (!inited) {
     if (frames_until_init > 0) {
       --frames_until_init;
     } else if (init_overlay_once(idle_thread_id)) {
+      const ShelluiOverlaySnapshot init_snap = shellui_overlay_snapshot();
+      last_gen = init_snap.generation;
+      last_cfg = init_snap.settings;
       inited = true;
     }
     if (!inited) {
@@ -629,8 +650,25 @@ void OnRender_Hook(MonoObject* instance) {
     }
   }
 
+  ShelluiOverlaySnapshot snap = shellui_overlay_snapshot();
+  if (snap.generation != 0 && snap.generation != last_gen) {
+    shellui_sync_runtime_settings(snap.settings);
+    if (last_cfg.display_tids != snap.settings.display_tids) {
+      shellui_request_home_reload();
+    }
+    if (overlay_structure_changed(last_cfg, snap.settings)) {
+      rebuild_overlay_bar();
+      snap = shellui_overlay_snapshot();
+      frames_until_update = 0;
+      frames_until_fps = 0;
+    }
+    last_gen = snap.generation;
+    last_cfg = snap.settings;
+  }
+  const onion::Settings &cfg = snap.settings;
+
   if (frames_until_update <= 0) {
-    update_overlay_metrics(idle_thread_id, current_bank, cpu_temp,
+    update_overlay_metrics(cfg, idle_thread_id, current_bank, cpu_temp,
                            sizeof(cpu_temp), cpu_usage, sizeof(cpu_usage),
                            gpu_temp, sizeof(gpu_temp), gpu_usage,
                            sizeof(gpu_usage), ram_str, sizeof(ram_str),
@@ -642,21 +680,19 @@ void OnRender_Hook(MonoObject* instance) {
   }
 
   if (frames_until_fps <= 0) {
-    if (g_settings.overlay_fps)
+    if (cfg.overlay_fps)
       format_fps_text(fps_str, sizeof(fps_str));
     else
       fps_str[0] = '\0';
     layout_bar_labels(
-        g_settings.overlay_fps ? fps_str : nullptr,
-        (g_settings.overlay_cpu || g_settings.all_cpu_usage) ? cpu_temp
-                                                             : nullptr,
-        (g_settings.overlay_cpu || g_settings.all_cpu_usage) ? cpu_usage
-                                                             : nullptr,
-        g_settings.overlay_gpu ? gpu_temp : nullptr,
-        g_settings.overlay_gpu ? gpu_usage : nullptr,
-        g_settings.overlay_ram ? ram_str : nullptr,
-        g_settings.overlay_ip ? ip_address : nullptr,
-        g_settings.overlay_fan ? fan_str : nullptr);
+        snap, cfg.overlay_fps ? fps_str : nullptr,
+        (cfg.overlay_cpu || cfg.all_cpu_usage) ? cpu_temp : nullptr,
+        (cfg.overlay_cpu || cfg.all_cpu_usage) ? cpu_usage : nullptr,
+        cfg.overlay_gpu ? gpu_temp : nullptr,
+        cfg.overlay_gpu ? gpu_usage : nullptr,
+        cfg.overlay_ram ? ram_str : nullptr,
+        cfg.overlay_ip ? ip_address : nullptr,
+        cfg.overlay_fan ? fan_str : nullptr);
     frames_until_fps = kFpsUpdateIntervalFrames;
   } else {
     frames_until_fps--;

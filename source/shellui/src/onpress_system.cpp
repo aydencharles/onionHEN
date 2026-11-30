@@ -16,11 +16,11 @@ static OnPressResult id_start_opt(OnPressContext &ctx) {
   }
 
   const int destination = static_cast<int>(selected);
-  if (destination == g_settings.startup_open_after_load) {
+  if (destination == ctx.pending.startup_open_after_load) {
     return OnPressResult::EarlyReturn;
   }
 
-  g_settings.startup_open_after_load = destination;
+  ctx.pending.startup_open_after_load = destination;
   LOG_INFO("Startup destination: %s",
            destination == onion::kStartupOpenHomeMenu ? "home_menu" : "none");
   return OnPressResult::Handled;
@@ -37,17 +37,15 @@ static OnPressResult id_log_level(OnPressContext &ctx) {
   }
 
   const int level = static_cast<int>(selected);
-  if (level == g_settings.log_level) {
+  if (level == ctx.pending.log_level) {
     return OnPressResult::EarlyReturn;
   }
 
   LOG_INFO("Changing log level from %s to %s",
            onion_log_level_name(
-               static_cast<onion_log_level>(g_settings.log_level)),
+               static_cast<onion_log_level>(ctx.pending.log_level)),
            onion_log_level_name(static_cast<onion_log_level>(level)));
-  g_settings.log_level = level;
-  ctx.reload_main = true;
-  ctx.reload_util = true;
+  ctx.pending.log_level = level;
   return OnPressResult::Handled;
 }
 
@@ -59,74 +57,65 @@ static OnPressResult id_log_max_bytes(OnPressContext &ctx) {
     return OnPressResult::EarlyReturn;
   }
 
-  /* The list only offers sane presets, but the cap is clamped anyway so a
-     hand-edited config cannot arrive here out of range. */
   const int bytes = onion::clamp_log_max_bytes(selected);
-  if (bytes == g_settings.log_max_bytes) {
+  if (bytes == ctx.pending.log_max_bytes) {
     return OnPressResult::EarlyReturn;
   }
 
-  /* Three backups are kept, so the retained history is four times the cap. */
   LOG_INFO("Log file cap: %d bytes (%d KiB per file, %d KiB retained)", bytes,
            bytes / 1024, bytes / 1024 * 4);
-  g_settings.log_max_bytes = bytes;
-  ctx.reload_main = true;
-  ctx.reload_util = true;
+  ctx.pending.log_max_bytes = bytes;
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_boot_thanks(OnPressContext &ctx) {
   const bool enabled = value_as_int(ctx);
-  if (enabled == g_settings.show_boot_thanks) {
+  if (enabled == ctx.pending.show_boot_thanks) {
     return OnPressResult::EarlyReturn;
   }
-  g_settings.show_boot_thanks = enabled;
-  ctx.reload_main = true;
+  ctx.pending.show_boot_thanks = enabled;
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_debug_jb(OnPressContext &ctx) {
-  if (atoi(ctx.value.c_str()) == g_settings.debug_app_jb_msg) {
+  if (atoi(ctx.value.c_str()) == ctx.pending.debug_app_jb_msg) {
     LOG_WARN("Debug JB already %s",
-                g_settings.debug_app_jb_msg ? "Enabled" : "Disabled");
+             ctx.pending.debug_app_jb_msg ? "Enabled" : "Disabled");
     return OnPressResult::EarlyReturn;
   }
-  g_settings.debug_app_jb_msg = !g_settings.debug_app_jb_msg;
-  ctx.reload_main = true;
+  ctx.pending.debug_app_jb_msg = !ctx.pending.debug_app_jb_msg;
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_app_jailbreak_enabled(OnPressContext &ctx) {
   const bool enabled = value_as_int(ctx);
-  if (enabled == g_settings.app_jailbreak_enabled) {
+  if (enabled == ctx.pending.app_jailbreak_enabled) {
     LOG_WARN("App jailbreak listener already %s",
              enabled ? "Enabled" : "Disabled");
     return OnPressResult::EarlyReturn;
   }
-  g_settings.app_jailbreak_enabled = enabled;
-  ctx.reload_main = true;
+  ctx.pending.app_jailbreak_enabled = enabled;
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_custom_game_opts(OnPressContext &ctx) {
-  if (atoi(ctx.value.c_str()) == g_settings.onionhen_game_opts) {
+  if (atoi(ctx.value.c_str()) == ctx.pending.onionhen_game_opts) {
     LOG_WARN("OnionHEN Game Options already %s",
-                g_settings.onionhen_game_opts ? "Enabled" : "Disabled");
+             ctx.pending.onionhen_game_opts ? "Enabled" : "Disabled");
     return OnPressResult::EarlyReturn;
   }
-  g_settings.onionhen_game_opts = !g_settings.onionhen_game_opts;
+  ctx.pending.onionhen_game_opts = !ctx.pending.onionhen_game_opts;
   LOG_DEBUG("OnionHEN Game Options: %s",
-              g_settings.onionhen_game_opts ? "Enabled" : "Disabled");
+            ctx.pending.onionhen_game_opts ? "Enabled" : "Disabled");
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_force_120hz(OnPressContext &ctx) {
   const bool enabled = value_as_int(ctx);
-  if (enabled == g_settings.force_120hz) {
+  if (enabled == ctx.pending.force_120hz) {
     return OnPressResult::EarlyReturn;
   }
-  g_settings.force_120hz = enabled;
-  ctx.reload_main = true;
+  ctx.pending.force_120hz = enabled;
   LOG_INFO("Force 120Hz output: %s", enabled ? "enabled" : "disabled");
   return OnPressResult::Handled;
 }
@@ -135,17 +124,11 @@ static OnPressResult id_ui_lang(OnPressContext &ctx) {
   int v = atoi(ctx.value.c_str());
   if (v < onion::kUiLanguageSystem || v > onion::kUiLanguageMax)
     v = onion::kUiLanguageSystem;
-  if (v == g_settings.ui_lang)
+  if (v == ctx.pending.ui_lang)
     return OnPressResult::EarlyReturn;
-  g_settings.ui_lang = v;
+  ctx.pending.ui_lang = v;
   LOG_DEBUG("UI language: %s", onion::language_name(v));
   toolbox_i18n::apply_system_or_ui_lang(v);
-  /* Language is process-local. This only re-reads config.ini in daemon/util
-     (load_settings); it does not inject or restart SceShellUI. Cheat toasts
-     are sent by util, so it must apply the new language too. */
-  ctx.reload_main = true;
-  ctx.reload_util = true;
-  /* XML is built when the page opens; current tree stays in the old language. */
   notify("notify.lang.saved");
   return OnPressResult::Handled;
 }
@@ -160,38 +143,38 @@ static OnPressResult id_rest_1(OnPressContext &ctx) {
     return OnPressResult::EarlyReturn;
   }
   const uint64_t delay = static_cast<uint64_t>(selected);
-  if (delay == g_settings.rest_mode_delay_seconds) {
+  if (delay == ctx.pending.rest_mode_delay_seconds) {
     return OnPressResult::EarlyReturn;
   }
-  g_settings.rest_mode_delay_seconds = delay;
-  ctx.reload_main = true;
+  ctx.pending.rest_mode_delay_seconds = delay;
   LOG_INFO("Rest Mode toolbox delay: %llu s",
            static_cast<unsigned long long>(delay));
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_enable_fan_speed(OnPressContext &ctx) {
-  if (atol(ctx.value.c_str()) == g_settings.enable_fan_speed) {
+  if (atol(ctx.value.c_str()) == ctx.pending.enable_fan_speed) {
     LOG_WARN("Fan speed control already %s",
-                g_settings.enable_fan_speed ? "Enabled" : "Disabled");
+             ctx.pending.enable_fan_speed ? "Enabled" : "Disabled");
     return OnPressResult::EarlyReturn;
   }
-  g_settings.enable_fan_speed = !g_settings.enable_fan_speed;
-  IPC_Client::get_instance(false).set_fan_threshold(g_settings.fan_threshold,
-                                                   g_settings.enable_fan_speed);
+  ctx.dirty = false;
+  const bool next_enabled = !ctx.pending.enable_fan_speed;
+  IPC_Client::get_instance(false).set_fan_threshold(ctx.pending.fan_threshold,
+                                                    next_enabled);
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_fan_speed(OnPressContext &ctx) {
-  int &fan_speed = g_settings.fan_threshold;
-  fan_speed = atoi(ctx.value.c_str());
-  if (!g_settings.enable_fan_speed) {
+  const int fan_speed = atoi(ctx.value.c_str());
+  if (!ctx.pending.enable_fan_speed) {
     notify("notify.fan.not_enabled");
     return OnPressResult::EarlyReturn;
   }
+  ctx.dirty = false;
   LOG_DEBUG("Setting fan speed to %d%%", fan_speed);
-  IPC_Client::get_instance(false).set_fan_threshold(fan_speed,
-                                                   g_settings.enable_fan_speed);
+  IPC_Client::get_instance(false).set_fan_threshold(
+      fan_speed, ctx.pending.enable_fan_speed);
   return OnPressResult::Handled;
 }
 
@@ -206,55 +189,54 @@ static OnPressResult id_cheats_mirror(OnPressContext &ctx) {
     return OnPressResult::EarlyReturn;
   }
   const int mirror = static_cast<int>(selected);
-  if (mirror == g_settings.cheats_mirror) {
+  if (mirror == ctx.pending.cheats_mirror) {
     return OnPressResult::EarlyReturn;
   }
-  g_settings.cheats_mirror = mirror;
-  ctx.reload_util = true;
+  ctx.pending.cheats_mirror = mirror;
   LOG_INFO("Cheats mirror: %d", mirror);
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_cheats_shortcut(OnPressContext &ctx) {
-  if (atoi(ctx.value.c_str()) == g_settings.cheats_shortcut_opt) {
-    LOG_WARN("Cheats_shortcut already %i", g_settings.cheats_shortcut_opt);
+  if (atoi(ctx.value.c_str()) == ctx.pending.cheats_shortcut_opt) {
+    LOG_WARN("Cheats_shortcut already %i", ctx.pending.cheats_shortcut_opt);
     return OnPressResult::EarlyReturn;
   }
   Cheats_Shortcut opt = (Cheats_Shortcut)atoi(ctx.value.c_str());
   if (opt == CHEATS_SINGLE_SHARE) {
-    if (g_settings.toolbox_shortcut_opt == TOOLBOX_SINGLE_SHARE) {
+    if (ctx.pending.toolbox_shortcut_opt == TOOLBOX_SINGLE_SHARE) {
       notify("notify.shortcut.toolbox_cheats");
       return OnPressResult::EarlyReturn;
     }
   } else if (opt == CHEATS_LONG_SHARE) {
-    if (g_settings.toolbox_shortcut_opt == TOOLBOX_LONG_SHARE) {
+    if (ctx.pending.toolbox_shortcut_opt == TOOLBOX_LONG_SHARE) {
       notify("notify.shortcut.toolbox_cheats_long");
       return OnPressResult::EarlyReturn;
     }
   }
-  g_settings.cheats_shortcut_opt = static_cast<int>(opt);
+  ctx.pending.cheats_shortcut_opt = static_cast<int>(opt);
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_toolbox_shortcut(OnPressContext &ctx) {
-  if (atoi(ctx.value.c_str()) == g_settings.toolbox_shortcut_opt) {
+  if (atoi(ctx.value.c_str()) == ctx.pending.toolbox_shortcut_opt) {
     LOG_WARN("toolbox_shortcut_opt already %i",
-                g_settings.toolbox_shortcut_opt);
+             ctx.pending.toolbox_shortcut_opt);
     return OnPressResult::EarlyReturn;
   }
   Toolbox_Shortcut opt = (Toolbox_Shortcut)atoi(ctx.value.c_str());
   if (opt == TOOLBOX_SINGLE_SHARE) {
-    if (g_settings.cheats_shortcut_opt == CHEATS_SINGLE_SHARE) {
+    if (ctx.pending.cheats_shortcut_opt == CHEATS_SINGLE_SHARE) {
       notify("notify.shortcut.cheats_toolbox");
       return OnPressResult::EarlyReturn;
     }
   } else if (opt == TOOLBOX_LONG_SHARE) {
-    if (g_settings.cheats_shortcut_opt == CHEATS_LONG_SHARE) {
+    if (ctx.pending.cheats_shortcut_opt == CHEATS_LONG_SHARE) {
       notify("notify.shortcut.cheats_toolbox_long");
       return OnPressResult::EarlyReturn;
     }
   }
-  g_settings.toolbox_shortcut_opt = static_cast<int>(opt);
+  ctx.pending.toolbox_shortcut_opt = static_cast<int>(opt);
   return OnPressResult::Handled;
 }
 

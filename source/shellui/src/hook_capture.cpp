@@ -20,12 +20,13 @@
 bool CaptureScreen();
 
 bool CaptureScreen(){
-  if(g_settings.cheats_shortcut_opt == CHEATS_LONG_SHARE){
+  const onion::Settings cfg = shellui_settings();
+  if(cfg.cheats_shortcut_opt == CHEATS_LONG_SHARE){
     //LOG_DEBUG("CaptureScreen: Long Share Shortcut activated");
     GoToURI("OnionHEN?Cheats");
     return true;
   }
-  else if (g_settings.toolbox_shortcut_opt == TOOLBOX_LONG_SHARE){
+  else if (cfg.toolbox_shortcut_opt == TOOLBOX_LONG_SHARE){
     //LOG_DEBUG("CaptureScreen: Long Share Shortcut activated");
     GoToURI(shellui_debug_settings_toolbox_uri());
     return true;
@@ -78,12 +79,13 @@ void OnShareButton(MonoObject * data) {
 
   LOG_DEBUG("OnShareButton: data: %p", static_cast<void *>(data));
 
-  if( g_settings.cheats_shortcut_opt == CHEATS_SINGLE_SHARE) {
+  const onion::Settings cfg = shellui_settings();
+  if( cfg.cheats_shortcut_opt == CHEATS_SINGLE_SHARE) {
     // LOG_DEBUG("Share Shortcut: Redirecting to Cheats");
     GoToURI("OnionHEN?Cheats");
     return;
   }
-  else if (g_settings.toolbox_shortcut_opt == TOOLBOX_SINGLE_SHARE) {
+  else if (cfg.toolbox_shortcut_opt == TOOLBOX_SINGLE_SHARE) {
     // LOG_DEBUG("Share Shortcut: Redirecting to Toolbox");
     GoToURI(shellui_debug_settings_toolbox_uri());
     return;

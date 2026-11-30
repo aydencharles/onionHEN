@@ -118,11 +118,20 @@ enum Cheats_Shortcut{
     OVERLAY_POS_BOTTOM_RIGHT
  };
 
-extern onion::Settings g_settings;
-
 /**
  * Overlay layout: full-width edge strip + left-, center-, or right-packed metrics.
  * bar_x/bar_w are always 0 / screen width; bar_y is 0 or (H - bar_h).
  */
 using OverlayLayout = onion::overlay::Layout;
-extern OverlayLayout g_overlay_layout;
+
+struct ShelluiOverlaySnapshot {
+  onion::Settings settings{};
+  OverlayLayout layout{};
+  uint64_t generation = 0;
+};
+
+/** Lock-free live settings snapshot from /system_tmp/onionhen/settings_snapshot. */
+onion::Settings shellui_settings(uint64_t *generation_out = nullptr);
+
+/** Thread-safe consistent {Settings, OverlayLayout, generation} snapshot. */
+ShelluiOverlaySnapshot shellui_overlay_snapshot();

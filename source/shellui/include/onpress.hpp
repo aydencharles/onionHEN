@@ -22,10 +22,13 @@ struct OnPressContext {
   std::string value;
   std::string title;
 
-  /** Request settings_commit after successful handling. */
-  bool reload_main = false;
-  bool reload_util = false;
-  bool dirty = true; // SaveSettings by default when handled
+  /** Snapshot of authoritative settings before the handler ran. */
+  onion::Settings baseline{};
+  /** Working copy mutated by settings handlers; diff is committed via daemon IPC. */
+  onion::Settings pending{};
+  /** Rebuild overlay bar after daemon commits the updated SHM snapshot. */
+  bool rebuild_overlay = false;
+  bool dirty = true;
 };
 
 /**

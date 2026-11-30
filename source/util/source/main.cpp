@@ -85,10 +85,19 @@ void __stack_chk_fail(void) {
     _exit(134);
 }
 
+namespace {
+std::atomic<uint64_t> g_util_applied_settings_gen{0};
+} // namespace
+
 bool load_settings() {
     onion::Settings s{};
-    if (!onion::settings_load(&s)) {
-        LOG_ERROR("config.ini missing; using defaults (path primary=%s)",
+    uint64_t shm_gen = 0;
+    if (onion::settings_shm_read(&s, &shm_gen)) {
+        g_util_applied_settings_gen.store(shm_gen, std::memory_order_release);
+        LOG_INFO("Loaded live settings snapshot (gen=%llu)",
+                 static_cast<unsigned long long>(shm_gen));
+    } else if (!onion::settings_load(&s)) {
+        LOG_ERROR("config.ini missing; using defaults (path=%s)",
                      onion::kConfigPathPrimary);
     } else {
         LOG_INFO("Loaded settings from %s", onion::settings_last_loaded_path());
@@ -107,6 +116,16 @@ bool load_settings() {
 
     /* Missing file is not an error — defaults were applied. */
     return true;
+}
+
+void sync_settings_from_shm() {
+    onion::Settings s{};
+    uint64_t shm_gen = 0;
+    if (!onion::settings_shm_read(&s, &shm_gen))
+        return;
+    if (shm_gen == g_util_applied_settings_gen.load(std::memory_order_acquire))
+        return;
+    (void)load_settings();
 }
 
 /** Initializes the utility service and publishes readiness after IPC startup. */

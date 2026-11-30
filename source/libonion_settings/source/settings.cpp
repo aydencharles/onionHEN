@@ -15,14 +15,19 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include <onion/settings.hpp>
+#include <onion/system_tmp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <map>
+#include <sched.h>
+#include <sys/mman.h>
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
@@ -513,18 +518,18 @@ bool valid_title_id_prefix(const std::string &value) {
 
 template <std::size_t N>
 bool parse_allowlist_csv(const char *raw, bool (*validator)(const std::string &),
-                         std::array<std::string, N> *values,
+                         std::array<FixedTitleId, N> *values,
                          std::size_t *count) {
   if (!raw || !values || !count) {
     return false;
   }
 
   const std::string input = trim_copy(raw);
-  std::array<std::string, N> parsed{};
+  std::array<FixedTitleId, N> parsed{};
   std::size_t parsed_count = 0;
 
   if (streq_ci(input.c_str(), "none")) {
-    *values = std::move(parsed);
+    *values = parsed;
     *count = 0;
     return true;
   }
@@ -543,7 +548,7 @@ bool parse_allowlist_csv(const char *raw, bool (*validator)(const std::string &)
 
     bool duplicate = false;
     for (std::size_t i = 0; i < parsed_count; ++i) {
-      if (parsed[i] == token) {
+      if (parsed[i] == std::string_view(token)) {
         duplicate = true;
         break;
       }
@@ -552,7 +557,7 @@ bool parse_allowlist_csv(const char *raw, bool (*validator)(const std::string &)
       if (parsed_count >= N) {
         return false;
       }
-      parsed[parsed_count++] = token;
+      parsed[parsed_count++] = FixedTitleId(token);
     }
 
     if (comma == std::string::npos) {
@@ -561,13 +566,13 @@ bool parse_allowlist_csv(const char *raw, bool (*validator)(const std::string &)
     start = comma + 1;
   }
 
-  *values = std::move(parsed);
+  *values = parsed;
   *count = parsed_count;
   return true;
 }
 
 template <std::size_t N>
-std::string serialize_allowlist_csv(const std::array<std::string, N> &values,
+std::string serialize_allowlist_csv(const std::array<FixedTitleId, N> &values,
                                     std::size_t count) {
   if (count == 0) {
     return "none";
@@ -581,7 +586,7 @@ std::string serialize_allowlist_csv(const std::array<std::string, N> &values,
     if (i != 0) {
       out += ',';
     }
-    out += values[i];
+    out.append(values[i].c_str(), values[i].size());
   }
   return out;
 }
@@ -800,13 +805,7 @@ const char *toolbox_shortcut_name(int v) {
 
 std::string bool_text(bool value) { return value ? "true" : "false"; }
 
-bool apply_parser(const IniDoc *parser, Settings *out) {
-  const int version = atoi_def(ini_get(parser, "meta.schema_version"), -1);
-  if (version != kSettingsSchemaVersion) {
-    return false;
-  }
-
-  out->schema_version = version;
+void apply_doc_fields(const IniDoc *parser, Settings *out) {
   out->ui_lang =
       parse_language(ini_get(parser, "toolbox.language"), out->ui_lang);
   out->startup_open_after_load = parse_startup_open_after_load(
@@ -891,20 +890,115 @@ bool apply_parser(const IniDoc *parser, Settings *out) {
   out->toolbox_shortcut_opt =
       parse_toolbox_shortcut(ini_get(parser, "shortcuts.toolbox"),
                              out->toolbox_shortcut_opt);
+}
+
+bool apply_parser(const IniDoc *parser, Settings *out) {
+  const int version = atoi_def(ini_get(parser, "meta.schema_version"), -1);
+  if (version != kSettingsSchemaVersion) {
+    return false;
+  }
+  out->schema_version = version;
+  apply_doc_fields(parser, out);
+  return true;
+}
+
+bool is_known_settings_key(std::string_view k) {
+  static constexpr std::string_view kKeys[] = {
+      "toolbox.language",
+      "startup.open_after_load",
+      "startup.show_thanks",
+      "logging.level",
+      "logging.max_bytes",
+      "home_screen.show_title_ids",
+      "game_menu.show_onionhen_options",
+      "display.force_120hz",
+      "rest_mode.resume_reinject_delay_seconds",
+      "cheats.mirror",
+      "app_jailbreak.enabled",
+      "app_jailbreak.debug_notifications",
+      "app_jailbreak.exact_title_ids",
+      "app_jailbreak.title_id_prefixes",
+      "cooling.fan_control",
+      "cooling.temperature_threshold_celsius",
+      "overlay.enabled",
+      "overlay.background",
+      "overlay.edge",
+      "overlay.align",
+      "overlay.show_cpu",
+      "overlay.cpu_usage_mode",
+      "overlay.show_gpu",
+      "overlay.show_fps",
+      "overlay.show_memory",
+      "overlay.show_ip_address",
+      "overlay.show_fan_duty",
+      "overlay.font_size",
+      "overlay.order",
+      "shortcuts.cheats_menu",
+      "shortcuts.toolbox",
+  };
+  for (std::string_view known : kKeys) {
+    if (k == known)
+      return true;
+  }
+  return false;
+}
+
+void ensure_parent_dir(const char *path) {
+  if (!path)
+    return;
+  const char *slash = std::strrchr(path, '/');
+  if (!slash || slash == path)
+    return;
+  std::string dir(path, static_cast<std::size_t>(slash - path));
+  (void)mkdir(dir.c_str(), 0777);
+}
+
+std::atomic<uint32_t> g_tmp_seq{0};
+
+bool write_all_fd(int fd, const char *data, std::size_t len) {
+  std::size_t off = 0;
+  while (off < len) {
+    const ssize_t n = write(fd, data + off, len - off);
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      return false;
+    }
+    if (n == 0)
+      return false;
+    off += static_cast<std::size_t>(n);
+  }
   return true;
 }
 
 bool write_path(const char *path, const std::string &body) {
-  if (!path || !dir_writable_parent(path)) {
+  if (!path || !*path || !dir_writable_parent(path)) {
     return false;
   }
-  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+  ensure_parent_dir(path);
+
+  const uint32_t seq = g_tmp_seq.fetch_add(1u, std::memory_order_relaxed);
+  std::string tmp_path = std::string(path) + ".tmp." +
+                         std::to_string(static_cast<long>(getpid())) + "." +
+                         std::to_string(seq);
+
+  const int fd = open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (fd < 0) {
     return false;
   }
-  ssize_t n = write(fd, body.data(), body.size());
-  close(fd);
-  return n == static_cast<ssize_t>(body.size());
+  (void)fchmod(fd, 0644);
+  const bool wrote = write_all_fd(fd, body.data(), body.size());
+  const bool synced = wrote && (fsync(fd) == 0);
+  const bool closed = (close(fd) == 0);
+  if (!wrote || !synced || !closed) {
+    (void)unlink(tmp_path.c_str());
+    return false;
+  }
+  if (rename(tmp_path.c_str(), path) != 0) {
+    (void)unlink(tmp_path.c_str());
+    return false;
+  }
+  return true;
 }
 
 bool try_load_path(const char *path, Settings *out) {
@@ -1088,6 +1182,50 @@ std::string settings_serialize(const Settings &in) {
   return b;
 }
 
+namespace {
+
+struct OnionSettingsShm {
+  uint32_t magic;
+  uint32_t seq;
+  uint64_t generation;
+  Settings payload;
+};
+
+static_assert(std::is_trivially_copyable_v<OnionSettingsShm>,
+              "OnionSettingsShm must be trivially copyable");
+static_assert(sizeof(OnionSettingsShm) <= kSettingsShmBytes,
+              "OnionSettingsShm must fit inside kSettingsShmBytes");
+
+std::mutex g_shm_mutex;
+std::string g_custom_shm_path;
+OnionSettingsShm *g_rw_map = nullptr;
+std::atomic<const OnionSettingsShm *> g_ro_map{nullptr};
+SettingsStore g_fallback_store{};
+
+std::string active_shm_path_locked() {
+  return g_custom_shm_path.empty()
+             ? std::string(ONION_SYSTEM_TMP_SETTINGS_SNAPSHOT)
+             : g_custom_shm_path;
+}
+
+template <std::size_t N>
+bool allowlist_span_equal(const std::array<FixedTitleId, N> &a,
+                          std::size_t a_count,
+                          const std::array<FixedTitleId, N> &b,
+                          std::size_t b_count) {
+  const std::size_t ac = a_count < N ? a_count : N;
+  const std::size_t bc = b_count < N ? b_count : N;
+  if (ac != bc)
+    return false;
+  for (std::size_t i = 0; i < ac; ++i) {
+    if (a[i] != b[i])
+      return false;
+  }
+  return true;
+}
+
+} // namespace
+
 bool settings_load_file(const char *path, Settings *out) {
   if (!out || !path) {
     return false;
@@ -1109,31 +1247,15 @@ bool settings_load(Settings *out) {
   }
   *out = Settings{}; // defaults
   g_last_loaded = "";
-
-  // Prefer elevated path, then shellui sandbox view.
-  if (try_load_path(kConfigPathPrimary, out)) {
-    return true;
-  }
-  if (try_load_path(kConfigPathShellui, out)) {
-    return true;
-  }
-  return false;
+  return try_load_path(kConfigPathPrimary, out);
 }
 
 bool settings_save(const Settings &in) {
-  const std::string body = settings_serialize(in);
-  bool ok = false;
-  if (write_path(kConfigPathPrimary, body)) {
-    ok = true;
-  }
-  if (write_path(kConfigPathShellui, body)) {
-    ok = true;
-  }
-  return ok;
+  return settings_save_file(kConfigPathPrimary, in);
 }
 
 bool settings_ensure_default() {
-  if (path_exists(kConfigPathPrimary) || path_exists(kConfigPathShellui)) {
+  if (path_exists(kConfigPathPrimary)) {
     return true;
   }
   Settings def{};
@@ -1142,29 +1264,283 @@ bool settings_ensure_default() {
 
 const char *settings_last_loaded_path() { return g_last_loaded; }
 
-static time_t path_mtime(const char *path) {
-  if (!path) {
-    return 0;
-  }
+SettingsFileStamp settings_stat_stamp(const char *path) {
+  SettingsFileStamp stamp{};
+  if (!path || !*path)
+    return stamp;
   struct stat st {};
-  if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
-    return 0;
+  if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+    return stamp;
+  stamp.ino = static_cast<uint64_t>(st.st_ino);
+  stamp.size = static_cast<uint64_t>(st.st_size);
+#if defined(__APPLE__)
+  stamp.mtime_sec = static_cast<int64_t>(st.st_mtimespec.tv_sec);
+  stamp.mtime_nsec = static_cast<int64_t>(st.st_mtimespec.tv_nsec);
+#else
+  stamp.mtime_sec = static_cast<int64_t>(st.st_mtim.tv_sec);
+  stamp.mtime_nsec = static_cast<int64_t>(st.st_mtim.tv_nsec);
+#endif
+  return stamp;
+}
+
+std::vector<SettingsKeyValue> settings_diff_kv(const Settings &before,
+                                               const Settings &after) {
+  std::vector<SettingsKeyValue> out;
+  auto push = [&out](const char *k, std::string v) {
+    out.push_back(SettingsKeyValue{std::string(k), std::move(v)});
+  };
+
+  if (before.ui_lang != after.ui_lang)
+    push("toolbox.language", language_name(after.ui_lang));
+  if (before.startup_open_after_load != after.startup_open_after_load)
+    push("startup.open_after_load",
+         startup_open_after_load_name(after.startup_open_after_load));
+  if (before.show_boot_thanks != after.show_boot_thanks)
+    push("startup.show_thanks", bool_text(after.show_boot_thanks));
+  if (before.log_level != after.log_level)
+    push("logging.level", log_level_name(after.log_level));
+  if (before.log_max_bytes != after.log_max_bytes)
+    push("logging.max_bytes",
+         std::to_string(clamp_log_max_bytes(after.log_max_bytes)));
+  if (before.display_tids != after.display_tids)
+    push("home_screen.show_title_ids", bool_text(after.display_tids));
+  if (before.onionhen_game_opts != after.onionhen_game_opts)
+    push("game_menu.show_onionhen_options", bool_text(after.onionhen_game_opts));
+  if (before.force_120hz != after.force_120hz)
+    push("display.force_120hz", bool_text(after.force_120hz));
+  if (before.rest_mode_delay_seconds != after.rest_mode_delay_seconds)
+    push("rest_mode.resume_reinject_delay_seconds",
+         std::to_string(
+             static_cast<unsigned long long>(after.rest_mode_delay_seconds)));
+  if (before.cheats_mirror != after.cheats_mirror)
+    push("cheats.mirror", cheats_mirror_name(after.cheats_mirror));
+  if (before.app_jailbreak_enabled != after.app_jailbreak_enabled)
+    push("app_jailbreak.enabled", bool_text(after.app_jailbreak_enabled));
+  if (before.debug_app_jb_msg != after.debug_app_jb_msg)
+    push("app_jailbreak.debug_notifications", bool_text(after.debug_app_jb_msg));
+  if (!allowlist_span_equal(
+          before.app_jailbreak_allowlist.exact_title_ids,
+          before.app_jailbreak_allowlist.exact_title_id_count,
+          after.app_jailbreak_allowlist.exact_title_ids,
+          after.app_jailbreak_allowlist.exact_title_id_count)) {
+    push("app_jailbreak.exact_title_ids",
+         serialize_allowlist_csv(
+             after.app_jailbreak_allowlist.exact_title_ids,
+             after.app_jailbreak_allowlist.exact_title_id_count));
   }
-  return st.st_mtime;
+  if (!allowlist_span_equal(
+          before.app_jailbreak_allowlist.title_id_prefixes,
+          before.app_jailbreak_allowlist.title_id_prefix_count,
+          after.app_jailbreak_allowlist.title_id_prefixes,
+          after.app_jailbreak_allowlist.title_id_prefix_count)) {
+    push("app_jailbreak.title_id_prefixes",
+         serialize_allowlist_csv(
+             after.app_jailbreak_allowlist.title_id_prefixes,
+             after.app_jailbreak_allowlist.title_id_prefix_count));
+  }
+  if (before.enable_fan_speed != after.enable_fan_speed)
+    push("cooling.fan_control", fan_control_name(after.enable_fan_speed));
+  if (before.fan_threshold != after.fan_threshold)
+    push("cooling.temperature_threshold_celsius",
+         std::to_string(clamp_fan_threshold(after.fan_threshold)));
+  if (before.overlay_enabled != after.overlay_enabled)
+    push("overlay.enabled", bool_text(after.overlay_enabled));
+  if (before.overlay_background != after.overlay_background)
+    push("overlay.background", bool_text(after.overlay_background));
+  if (std::strcmp(overlay_edge_name(before.overlay_pos),
+                  overlay_edge_name(after.overlay_pos)) != 0) {
+    push("overlay.edge", overlay_edge_name(after.overlay_pos));
+  }
+  if (before.overlay_align != after.overlay_align)
+    push("overlay.align", overlay_align_name(after.overlay_align));
+  if (before.overlay_cpu != after.overlay_cpu)
+    push("overlay.show_cpu", bool_text(after.overlay_cpu));
+  if (before.all_cpu_usage != after.all_cpu_usage)
+    push("overlay.cpu_usage_mode", cpu_usage_mode_name(after.all_cpu_usage));
+  if (before.overlay_gpu != after.overlay_gpu)
+    push("overlay.show_gpu", bool_text(after.overlay_gpu));
+  if (before.overlay_fps != after.overlay_fps)
+    push("overlay.show_fps", bool_text(after.overlay_fps));
+  if (before.overlay_ram != after.overlay_ram)
+    push("overlay.show_memory", bool_text(after.overlay_ram));
+  if (before.overlay_ip != after.overlay_ip)
+    push("overlay.show_ip_address", bool_text(after.overlay_ip));
+  if (before.overlay_fan != after.overlay_fan)
+    push("overlay.show_fan_duty", bool_text(after.overlay_fan));
+  if (before.overlay_font_size != after.overlay_font_size)
+    push("overlay.font_size", overlay_font_size_name(after.overlay_font_size));
+  if (before.overlay_order != after.overlay_order)
+    push("overlay.order", serialize_overlay_order(after.overlay_order));
+  if (before.cheats_shortcut_opt != after.cheats_shortcut_opt)
+    push("shortcuts.cheats_menu",
+         cheats_shortcut_name(after.cheats_shortcut_opt));
+  if (before.toolbox_shortcut_opt != after.toolbox_shortcut_opt)
+    push("shortcuts.toolbox",
+         toolbox_shortcut_name(after.toolbox_shortcut_opt));
+  return out;
 }
 
-time_t settings_config_newest_mtime() {
-  const time_t a = path_mtime(kConfigPathPrimary);
-  const time_t b = path_mtime(kConfigPathShellui);
-  return a > b ? a : b;
-}
-
-bool settings_config_is_newer_than(time_t since) {
-  const time_t newest = settings_config_newest_mtime();
-  if (newest == 0) {
+bool settings_apply_kv_pairs(Settings *inout,
+                             const std::vector<SettingsKeyValue> &changes) {
+  if (!inout || changes.empty())
     return false;
+  IniDoc doc;
+  for (const auto &kv : changes) {
+    if (!is_known_settings_key(kv.key))
+      return false;
+    doc.pairs[kv.key] = trim_view_copy(kv.value);
   }
-  return newest > since;
+  Settings next = *inout;
+  if (const char *exact = ini_get(&doc, "app_jailbreak.exact_title_ids")) {
+    if (!parse_allowlist_csv(exact, valid_exact_title_id,
+                             &next.app_jailbreak_allowlist.exact_title_ids,
+                             &next.app_jailbreak_allowlist.exact_title_id_count)) {
+      return false;
+    }
+  }
+  if (const char *prefixes = ini_get(&doc, "app_jailbreak.title_id_prefixes")) {
+    if (!parse_allowlist_csv(prefixes, valid_title_id_prefix,
+                             &next.app_jailbreak_allowlist.title_id_prefixes,
+                             &next.app_jailbreak_allowlist.title_id_prefix_count)) {
+      return false;
+    }
+  }
+  apply_doc_fields(&doc, &next);
+  next.schema_version = kSettingsSchemaVersion;
+  *inout = next;
+  return true;
+}
+
+bool settings_shm_publish(const Settings &in, uint64_t *generation_out) {
+  std::lock_guard<std::mutex> lock(g_shm_mutex);
+  if (g_rw_map == nullptr) {
+    const std::string path = active_shm_path_locked();
+    ensure_parent_dir(path.c_str());
+    (void)chmod(ONION_SYSTEM_TMP_ROOT, 0777);
+    const int fd = open(path.c_str(), O_RDWR | O_CREAT, 0644);
+    if (fd < 0)
+      return false;
+    (void)fchmod(fd, 0644);
+    if (ftruncate(fd, static_cast<off_t>(kSettingsShmBytes)) != 0) {
+      close(fd);
+      return false;
+    }
+    void *p = mmap(nullptr, kSettingsShmBytes, PROT_READ | PROT_WRITE,
+                   MAP_SHARED, fd, 0);
+    close(fd);
+    if (p == MAP_FAILED)
+      return false;
+    g_rw_map = static_cast<OnionSettingsShm *>(p);
+  }
+
+  const bool had_valid =
+      (__atomic_load_n(&g_rw_map->magic, __ATOMIC_RELAXED) == kSettingsShmMagic);
+  const uint32_t base_seq =
+      had_valid ? (__atomic_load_n(&g_rw_map->seq, __ATOMIC_RELAXED) & ~1u) : 0u;
+  const uint64_t prev_gen =
+      had_valid ? __atomic_load_n(&g_rw_map->generation, __ATOMIC_RELAXED)
+                : 0ull;
+  const uint32_t odd_seq = base_seq + 1u;
+  const uint32_t even_seq = base_seq + 2u;
+  const uint64_t next_gen = prev_gen + 1ull;
+
+  __atomic_store_n(&g_rw_map->seq, odd_seq, __ATOMIC_RELEASE);
+  __atomic_thread_fence(__ATOMIC_ACQ_REL);
+
+  Settings clean = in;
+  clean.schema_version = kSettingsSchemaVersion;
+  __atomic_store_n(&g_rw_map->magic, kSettingsShmMagic, __ATOMIC_RELAXED);
+  __atomic_store_n(&g_rw_map->generation, next_gen, __ATOMIC_RELAXED);
+  std::memcpy(&g_rw_map->payload, &clean, sizeof(Settings));
+
+  __atomic_thread_fence(__ATOMIC_RELEASE);
+  __atomic_store_n(&g_rw_map->seq, even_seq, __ATOMIC_RELEASE);
+
+  g_fallback_store.store(clean);
+  if (generation_out)
+    *generation_out = next_gen;
+  return true;
+}
+
+bool settings_shm_read(Settings *out, uint64_t *generation_out) {
+  if (!out)
+    return false;
+  const OnionSettingsShm *ro = g_ro_map.load(std::memory_order_acquire);
+  if (ro == nullptr) {
+    std::lock_guard<std::mutex> lock(g_shm_mutex);
+    ro = g_ro_map.load(std::memory_order_relaxed);
+    if (ro == nullptr) {
+      const std::string path = active_shm_path_locked();
+      const int fd = open(path.c_str(), O_RDONLY);
+      if (fd < 0)
+        return false;
+      struct stat st {};
+      if (fstat(fd, &st) != 0 ||
+          static_cast<std::size_t>(st.st_size) < sizeof(OnionSettingsShm)) {
+        close(fd);
+        return false;
+      }
+      void *p =
+          mmap(nullptr, kSettingsShmBytes, PROT_READ, MAP_SHARED, fd, 0);
+      close(fd);
+      if (p == MAP_FAILED)
+        return false;
+      ro = static_cast<const OnionSettingsShm *>(p);
+      g_ro_map.store(ro, std::memory_order_release);
+    }
+  }
+
+  for (int attempt = 0; attempt < 65536; ++attempt) {
+    const uint32_t s1 = __atomic_load_n(&ro->seq, __ATOMIC_ACQUIRE);
+    if (s1 == 0u)
+      return false;
+    if ((s1 & 1u) != 0u) {
+      if (attempt >= 64)
+        (void)sched_yield();
+      continue;
+    }
+    const uint32_t magic = __atomic_load_n(&ro->magic, __ATOMIC_RELAXED);
+    const uint64_t gen = __atomic_load_n(&ro->generation, __ATOMIC_RELAXED);
+    Settings local{};
+    std::memcpy(&local, &ro->payload, sizeof(Settings));
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    const uint32_t s2 = __atomic_load_n(&ro->seq, __ATOMIC_RELAXED);
+    if (s1 == s2 && magic == kSettingsShmMagic &&
+        local.schema_version == kSettingsSchemaVersion) {
+      *out = local;
+      if (generation_out)
+        *generation_out = gen;
+      return true;
+    }
+    if (attempt >= 64)
+      (void)sched_yield();
+  }
+  return false;
+}
+
+Settings settings_current(uint64_t *generation_out) {
+  Settings s{};
+  if (settings_shm_read(&s, generation_out))
+    return s;
+  if (generation_out)
+    *generation_out = 0;
+  return g_fallback_store.snapshot();
+}
+
+void settings_set_fallback(const Settings &in) { g_fallback_store.store(in); }
+
+void settings_shm_set_path_for_test(const char *path) {
+  std::lock_guard<std::mutex> lock(g_shm_mutex);
+  const OnionSettingsShm *ro = g_ro_map.exchange(nullptr, std::memory_order_acq_rel);
+  if (ro != nullptr) {
+    (void)munmap(const_cast<OnionSettingsShm *>(ro), kSettingsShmBytes);
+  }
+  if (g_rw_map != nullptr) {
+    (void)munmap(g_rw_map, kSettingsShmBytes);
+    g_rw_map = nullptr;
+  }
+  g_custom_shm_path = (path && *path) ? std::string(path) : std::string{};
+  g_fallback_store.store(Settings{});
 }
 
 } // namespace onion

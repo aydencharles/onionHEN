@@ -23,6 +23,7 @@ along with this program; see the file COPYING. If not, see
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // ---------------------------------------------------------------------------
@@ -136,6 +137,8 @@ public:
   bool cheat_sync_status(std::string &out);
   bool cancel_cheat_sync(uint32_t task_id, std::string &out);
   void reload_daemon_settings();
+  bool update_settings(
+      const std::vector<std::pair<std::string, std::string>> &changes);
   bool launch_elfldr();
   bool set_fan_threshold(int temp, bool enabled);
   /** Crit: inject ShellUI toolbox (BREW_ENABLE_TOOLBOX). */

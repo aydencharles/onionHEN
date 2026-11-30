@@ -782,7 +782,7 @@ bool run_deferred_shellui_init(const char* thread_tag) {
   LOG_DEBUG("Performed Magic");
   setup_proc_hooks();
 
-  toolbox_i18n::apply_system_or_ui_lang(g_settings.ui_lang);
+  toolbox_i18n::apply_system_or_ui_lang(shellui_settings().ui_lang);
 
   shellui_hooks_publish_ready();
   /*

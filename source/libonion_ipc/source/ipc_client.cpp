@@ -668,6 +668,28 @@ void IPC_Client::reload_daemon_settings() {
   }
 }
 
+bool IPC_Client::update_settings(
+    const std::vector<std::pair<std::string, std::string>> &changes) {
+  if (!require_crit("update_settings")) {
+    return false;
+  }
+  if (changes.empty()) {
+    return true;
+  }
+  cJSON *root = cJSON_CreateObject();
+  cJSON *ch = cJSON_AddObjectToObject(root, "changes");
+  for (const auto &kv : changes) {
+    cJSON_AddStringToObject(ch, kv.first.c_str(), kv.second.c_str());
+  }
+  std::string json = json_object_str(root);
+  std::string ipc_msg;
+  if (!ipc_send_command(BREW_UPDATE_SETTINGS, ipc_msg, json)) {
+    LOG_ERROR("Failed to commit settings update via daemon");
+    return false;
+  }
+  return true;
+}
+
 bool IPC_Client::launch_elfldr() {
   LOG_WARN("launch_elfldr: unsupported "
               "(embedded 9020 is bootstrapper-managed)");

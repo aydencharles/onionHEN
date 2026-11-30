@@ -3,9 +3,11 @@
 
 #include <onion/settings.hpp>
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <unistd.h>
 
 static std::string temp_ini_path() {
@@ -451,17 +453,136 @@ static int test_settings_store_snapshot_update(void) {
   return 0;
 }
 
-static int test_config_mtime_helpers(void) {
-  /* No twin paths on host test machine → newest is 0, not newer. */
-  TEST_ASSERT_TRUE(onion::settings_config_newest_mtime() == 0 ||
-                   onion::settings_config_newest_mtime() >= 0);
-  const time_t n = onion::settings_config_newest_mtime();
-  if (n == 0) {
-    TEST_ASSERT_TRUE(!onion::settings_config_is_newer_than(0));
-  } else {
-    TEST_ASSERT_TRUE(onion::settings_config_is_newer_than(n - 1));
-    TEST_ASSERT_TRUE(!onion::settings_config_is_newer_than(n));
+static int test_config_stamp_and_atomic_replace(void) {
+  const std::string missing = "/tmp/onion-settings-stamp-missing-xyz.ini";
+  unlink(missing.c_str());
+  TEST_ASSERT_TRUE(!onion::settings_stat_stamp(missing.c_str()).exists());
+
+  const std::string path = temp_ini_path();
+  TEST_ASSERT_TRUE(!path.empty());
+
+  onion::Settings s1{};
+  s1.fan_threshold = 60;
+  TEST_ASSERT_TRUE(onion::settings_save_file(path.c_str(), s1));
+  const onion::SettingsFileStamp stamp1 = onion::settings_stat_stamp(path.c_str());
+  TEST_ASSERT_TRUE(stamp1.exists());
+
+  /* Atomic tmp+rename within the same second must still change inode/mtime_nsec! */
+  onion::Settings s2 = s1;
+  s2.fan_threshold = 65;
+  TEST_ASSERT_TRUE(onion::settings_save_file(path.c_str(), s2));
+  const onion::SettingsFileStamp stamp2 = onion::settings_stat_stamp(path.c_str());
+  TEST_ASSERT_TRUE(stamp2.exists());
+  TEST_ASSERT_TRUE(!(stamp1 == stamp2));
+
+  unlink(path.c_str());
+  return 0;
+}
+
+static int test_diff_and_patch_preserves_external_edits(void) {
+  /* ShellUI holds an older baseline without the user's FTP allowlist edit. */
+  onion::Settings ui_before{};
+  onion::Settings ui_after = ui_before;
+  ui_after.force_120hz = true;
+  onion::overlay_move_metric(ui_after.overlay_order, onion::kOverlayMetricFan, 1);
+
+  const auto diff = onion::settings_diff_kv(ui_before, ui_after);
+  TEST_ASSERT_EQ_U64(2, diff.size());
+
+  /* Meanwhile on disk, the user edited exact_title_ids via FTP. */
+  onion::Settings disk_state{};
+  disk_state.app_jailbreak_allowlist.exact_title_ids[0] = "CUSA77777";
+  disk_state.app_jailbreak_allowlist.exact_title_id_count = 1;
+  disk_state.fan_threshold = 63;
+
+  TEST_ASSERT_TRUE(onion::settings_apply_kv_pairs(&disk_state, diff));
+  TEST_ASSERT_TRUE(disk_state.force_120hz);
+  TEST_ASSERT_EQ_INT(onion::kOverlayMetricFan, disk_state.overlay_order[0]);
+  TEST_ASSERT_EQ_U64(1, disk_state.app_jailbreak_allowlist.exact_title_id_count);
+  TEST_ASSERT_STREQ("CUSA77777",
+                    disk_state.app_jailbreak_allowlist.exact_title_ids[0].c_str());
+  TEST_ASSERT_EQ_INT(63, disk_state.fan_threshold);
+
+  /* Unknown keys must be rejected cleanly without mutating target. */
+  const std::vector<onion::SettingsKeyValue> bad = {{"bogus.key", "1"}};
+  TEST_ASSERT_TRUE(!onion::settings_apply_kv_pairs(&disk_state, bad));
+  return 0;
+}
+
+static int test_seqlock_shm_concurrent_publish_and_read(void) {
+  char tmpl[] = "/tmp/onion-settings-shm-XXXXXX";
+  const int fd = mkstemp(tmpl);
+  TEST_ASSERT_TRUE(fd >= 0);
+  close(fd);
+  unlink(tmpl);
+
+  onion::settings_shm_set_path_for_test(tmpl);
+
+  onion::Settings initial{};
+  initial.fan_threshold = 50;
+  initial.app_jailbreak_allowlist.exact_title_ids[0] = "CUSA00050";
+  initial.app_jailbreak_allowlist.exact_title_id_count = 1;
+  uint64_t gen0 = 0;
+  TEST_ASSERT_TRUE(onion::settings_shm_publish(initial, &gen0));
+  TEST_ASSERT_EQ_U64(1, gen0);
+
+  std::atomic<bool> done{false};
+  std::atomic<int> tear_errors{0};
+
+  auto reader_fn = [&]() {
+    uint64_t last_seen = 0;
+    while (!done.load(std::memory_order_acquire)) {
+      onion::Settings snap{};
+      uint64_t gen = 0;
+      if (!onion::settings_shm_read(&snap, &gen)) {
+        tear_errors.fetch_add(1, std::memory_order_relaxed);
+        break;
+      }
+      if (gen < last_seen) {
+        tear_errors.fetch_add(1, std::memory_order_relaxed);
+        break;
+      }
+      last_seen = gen;
+      char expected_tid[16]{};
+      std::snprintf(expected_tid, sizeof(expected_tid), "CUSA%05d",
+                    snap.fan_threshold);
+      if (snap.app_jailbreak_allowlist.exact_title_ids[0] !=
+          std::string_view(expected_tid)) {
+        tear_errors.fetch_add(1, std::memory_order_relaxed);
+        break;
+      }
+    }
+  };
+
+  std::thread r1(reader_fn);
+  std::thread r2(reader_fn);
+
+  for (int i = 1; i <= 300; ++i) {
+    onion::Settings next{};
+    next.fan_threshold = 10 + (i % 80);
+    char tid[16]{};
+    std::snprintf(tid, sizeof(tid), "CUSA%05d", next.fan_threshold);
+    next.app_jailbreak_allowlist.exact_title_ids[0] = tid;
+    next.app_jailbreak_allowlist.exact_title_id_count = 1;
+    uint64_t out_gen = 0;
+    if (!onion::settings_shm_publish(next, &out_gen)) {
+      tear_errors.fetch_add(1, std::memory_order_relaxed);
+      break;
+    }
   }
+
+  done.store(true, std::memory_order_release);
+  r1.join();
+  r2.join();
+
+  uint64_t final_gen = 0;
+  const onion::Settings final_snap = onion::settings_current(&final_gen);
+  onion::settings_shm_set_path_for_test(nullptr);
+  unlink(tmpl);
+
+  TEST_ASSERT_EQ_INT(0, tear_errors.load());
+  TEST_ASSERT_EQ_U64(301, final_gen);
+  TEST_ASSERT_EQ_INT(10 + (300 % 80), final_snap.fan_threshold);
   return 0;
 }
 
@@ -806,7 +927,12 @@ extern "C" int test_settings_suite(void) {
                              test_app_jailbreak_allowlist_parse_policy);
   failures += onion_test_run("settings_store_snapshot_update",
                              test_settings_store_snapshot_update);
-  failures += onion_test_run("settings_config_mtime_helpers", test_config_mtime_helpers);
+  failures += onion_test_run("settings_config_stamp_atomic_replace",
+                             test_config_stamp_and_atomic_replace);
+  failures += onion_test_run("settings_diff_and_patch_merge",
+                             test_diff_and_patch_preserves_external_edits);
+  failures += onion_test_run("settings_seqlock_shm_concurrency",
+                             test_seqlock_shm_concurrent_publish_and_read);
   failures += onion_test_run("settings_log_level_invalid",
                              test_log_level_invalid_falls_back);
   failures += onion_test_run("settings_log_max_bytes_policy",

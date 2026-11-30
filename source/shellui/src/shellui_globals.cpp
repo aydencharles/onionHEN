@@ -15,9 +15,6 @@ onion::debug_settings_route::DebugSettingsRoutePolicy g_debug_settings_route;
 
 } // namespace
 
-onion::Settings g_settings;
-OverlayLayout g_overlay_layout;
-
 ToolboxUiState g_ui;
 
 void shellui_configure_debug_settings_route(uint32_t system_version) {

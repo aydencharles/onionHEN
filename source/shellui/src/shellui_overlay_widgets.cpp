@@ -18,9 +18,7 @@
 extern MonoObject *Game;
 extern MonoObject *rootWidget;
 extern MonoObject *font;
-extern OverlayLayout g_overlay_layout;
 #include "shellui_state.hpp"
-extern onion::Settings g_settings;
 
 MonoObject *CreateLabel(const char *name, float x, float y, const char *text,
                         MonoObject *fontObj, int horzAlign, int vertAlign,
@@ -34,11 +32,11 @@ bool resolve_root_dimensions(MonoObject *root, float *screen_w,
   if (!root || !screen_w || !screen_h)
     return false;
 
-  if (std::isfinite(g_overlay_layout.screen_w) &&
-      std::isfinite(g_overlay_layout.screen_h) &&
-      g_overlay_layout.screen_w > 1.0f && g_overlay_layout.screen_h > 1.0f) {
-    *screen_w = g_overlay_layout.screen_w;
-    *screen_h = g_overlay_layout.screen_h;
+  const OverlayLayout cached = shellui_overlay_snapshot().layout;
+  if (std::isfinite(cached.screen_w) && std::isfinite(cached.screen_h) &&
+      cached.screen_w > 1.0f && cached.screen_h > 1.0f) {
+    *screen_w = cached.screen_w;
+    *screen_h = cached.screen_h;
     return true;
   }
 
@@ -112,52 +110,52 @@ void append_sep(std::vector<WidgetConfig> &out, const char *id, float x,
   push_label(out, id, x, y, "|", kSepR, kSepG, kSepB);
 }
 
-void append_fps(std::vector<WidgetConfig> &out) {
-  const float x = g_overlay_layout.overlay_fps_x;
-  const float y = g_overlay_layout.overlay_fps_y;
+void append_fps(std::vector<WidgetConfig> &out, const OverlayLayout &layout) {
+  const float x = layout.overlay_fps_x;
+  const float y = layout.overlay_fps_y;
   push_label(out, "id_fps_label", x + kLbl, y, "FPS", kFpsR, kFpsG, kFpsB);
   push_label(out, "id_fps_value", x + kVal0, y, "--", kValR, kValG, kValB);
   append_sep(out, "id_fps_sep", x + kVal0 + 56.0f, y);
 }
 
-void append_cpu(std::vector<WidgetConfig> &out) {
-  const float x = g_overlay_layout.overlay_cpu_x;
-  const float y = g_overlay_layout.overlay_cpu_y;
+void append_cpu(std::vector<WidgetConfig> &out, const OverlayLayout &layout) {
+  const float x = layout.overlay_cpu_x;
+  const float y = layout.overlay_cpu_y;
   push_label(out, "id_cpu_label", x + kLbl, y, "CPU", kCpuR, kCpuG, kCpuB);
   push_label(out, "id_cpu_temp_value", x + kVal0, y, "--C", kValR, kValG, kValB);
   push_label(out, "id_cpu_usage_value", x + kVal1, y, "--%", kValR, kValG, kValB);
   append_sep(out, "id_cpu_sep", x + kVal1 + 56.0f, y);
 }
 
-void append_gpu(std::vector<WidgetConfig> &out) {
-  const float x = g_overlay_layout.overlay_gpu_x;
-  const float y = g_overlay_layout.overlay_gpu_y;
+void append_gpu(std::vector<WidgetConfig> &out, const OverlayLayout &layout) {
+  const float x = layout.overlay_gpu_x;
+  const float y = layout.overlay_gpu_y;
   push_label(out, "id_gpu_label", x + kLbl, y, "GPU", kGpuR, kGpuG, kGpuB);
   push_label(out, "id_gpu_temp_value", x + kVal0, y, "--C", kValR, kValG, kValB);
   push_label(out, "id_gpu_usage_value", x + kVal1, y, "--%", kValR, kValG, kValB);
   append_sep(out, "id_gpu_sep", x + kVal1 + 56.0f, y);
 }
 
-void append_ram(std::vector<WidgetConfig> &out) {
-  const float x = g_overlay_layout.overlay_ram_x;
-  const float y = g_overlay_layout.overlay_ram_y;
+void append_ram(std::vector<WidgetConfig> &out, const OverlayLayout &layout) {
+  const float x = layout.overlay_ram_x;
+  const float y = layout.overlay_ram_y;
   push_label(out, "id_ram_label", x + kLbl, y, "RAM", kMemR, kMemG, kMemB);
   push_label(out, "id_ram_value", x + kVal0, y, "---- MB", kValR, kValG, kValB);
   append_sep(out, "id_ram_sep", x + kVal0 + 80.0f, y);
 }
 
-void append_ip(std::vector<WidgetConfig> &out) {
-  const float x = g_overlay_layout.overlay_ip_x;
-  const float y = g_overlay_layout.overlay_ip_y;
+void append_ip(std::vector<WidgetConfig> &out, const OverlayLayout &layout) {
+  const float x = layout.overlay_ip_x;
+  const float y = layout.overlay_ip_y;
   push_label(out, "id_ip_label", x + kLbl, y, "IP", kNetR, kNetG, kNetB);
   push_label(out, "id_ip_value", x + kIpVal, y, "---.---.---.---", kValR, kValG,
              kValB);
   append_sep(out, "id_ip_sep", x + kIpVal + 160.0f, y);
 }
 
-void append_fan(std::vector<WidgetConfig> &out) {
-  const float x = g_overlay_layout.overlay_fan_x;
-  const float y = g_overlay_layout.overlay_fan_y;
+void append_fan(std::vector<WidgetConfig> &out, const OverlayLayout &layout) {
+  const float x = layout.overlay_fan_x;
+  const float y = layout.overlay_fan_y;
   push_label(out, "id_fan_label", x + kLbl, y, "FAN", kFanR, kFanG, kFanB);
   push_label(out, "id_fan_value", x + kVal0, y, "--%", kValR, kValG, kValB);
   append_sep(out, "id_fan_sep", x + kVal0 + 56.0f, y);
@@ -206,7 +204,7 @@ void remove_metric_cell(MonoObject *root, const char *label_name) {
 }
 
 MonoObject *create_metric_cell(MonoObject *root, const char *label_name,
-                               float x) {
+                               float x, const OverlayLayout &layout) {
   MonoClass *panelClass =
       mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Panel");
   if (!panelClass)
@@ -222,9 +220,9 @@ MonoObject *create_metric_cell(MonoObject *root, const char *label_name,
   Set_Property(panelClass, cell, "Name",
                mono_string_new(Root_Domain, cell_name));
   Set_Property(panelClass, cell, "X", x);
-  Set_Property(panelClass, cell, "Y", g_overlay_layout.bar_y);
+  Set_Property(panelClass, cell, "Y", layout.bar_y);
   Set_Property(panelClass, cell, "Width", kInitialLabelWidth);
-  Set_Property(panelClass, cell, "Height", g_overlay_layout.bar_h);
+  Set_Property(panelClass, cell, "Height", layout.bar_h);
   Set_Property(panelClass, cell, "BackgroundVisibility", false);
   Widget_Append_Child(root, cell);
   return cell;
@@ -235,17 +233,17 @@ MonoObject *create_metric_cell(MonoObject *root, const char *label_name,
  *   X=0, Y=0 (or bottom), Width=RootWidget width,
  *   Height=font+6, bg_color=000000B4.
  */
-void ensure_bg_panel(MonoObject *root) {
+void ensure_bg_panel(MonoObject *root, const ShelluiOverlaySnapshot &snap) {
   if (!root)
     return;
 
+  const onion::Settings &cfg = snap.settings;
+  const OverlayLayout &layout = snap.layout;
   /* Hide strip when nothing is enabled (bar_h still set; content empty). */
   const bool any =
-      g_settings.overlay_enabled && g_settings.overlay_background &&
-      (g_settings.overlay_cpu || g_settings.all_cpu_usage ||
-       g_settings.overlay_gpu || g_settings.overlay_ram ||
-       g_settings.overlay_ip || g_settings.overlay_fps ||
-       g_settings.overlay_fan);
+      cfg.overlay_enabled && cfg.overlay_background &&
+      (cfg.overlay_cpu || cfg.all_cpu_usage || cfg.overlay_gpu ||
+       cfg.overlay_ram || cfg.overlay_ip || cfg.overlay_fps || cfg.overlay_fan);
   if (!any)
     return;
 
@@ -275,9 +273,9 @@ void ensure_bg_panel(MonoObject *root) {
                mono_string_new(Root_Domain, kBgPanelName));
   /* X=0, Y=edge, Width=fullscreen root width. */
   Set_Property(panelClass, panel, "X", 0.0f);
-  Set_Property(panelClass, panel, "Y", g_overlay_layout.bar_y);
-  Set_Property(panelClass, panel, "Width", g_overlay_layout.bar_w);
-  Set_Property(panelClass, panel, "Height", g_overlay_layout.bar_h);
+  Set_Property(panelClass, panel, "Y", layout.bar_y);
+  Set_Property(panelClass, panel, "Width", layout.bar_w);
+  Set_Property(panelClass, panel, "Height", layout.bar_h);
 
   MonoObject *bg = CreateUIColor(kBgR, kBgG, kBgB, kBgA);
   if (bg)
@@ -331,7 +329,7 @@ void RemoveGameWidget(RemoveWidget widget) {
 }
 
 bool CreateGameWidget(CreateWidget widget) {
-  if (!g_settings.overlay_enabled)
+  if (!shellui_settings().overlay_enabled)
     return true;
 
   MonoObject *root = find_root_widget();
@@ -341,41 +339,45 @@ bool CreateGameWidget(CreateWidget widget) {
     return false;
 
   apply_overlay_layout(screen_w, screen_h);
+  const ShelluiOverlaySnapshot snap = shellui_overlay_snapshot();
+  if (!snap.settings.overlay_enabled)
+    return true;
+
   MonoObject *bar_font = CreateUIFont(
-      onion::overlay_font_pt(g_settings.overlay_font_size), kFontStyle,
+      onion::overlay_font_pt(snap.settings.overlay_font_size), kFontStyle,
       kFontWeight);
   if (!bar_font)
     return false;
 
-  ensure_bg_panel(root);
+  ensure_bg_panel(root, snap);
 
   std::vector<WidgetConfig> configs;
   switch (widget) {
   case CREATE_GPU_OVERLAY:
-    append_gpu(configs);
+    append_gpu(configs, snap.layout);
     break;
   case CREATE_CPU_OVERLAY:
-    append_cpu(configs);
+    append_cpu(configs, snap.layout);
     break;
   case CREATE_RAM_OVERLAY:
-    append_ram(configs);
+    append_ram(configs, snap.layout);
     break;
   case CREATE_IP_OVERLAY:
-    append_ip(configs);
+    append_ip(configs, snap.layout);
     break;
   case CREATE_FAN_OVERLAY:
-    append_fan(configs);
+    append_fan(configs, snap.layout);
     break;
   case CREATE_FPS_OVERLAY:
-    append_fps(configs);
+    append_fps(configs, snap.layout);
     break;
   case CREATE_ALL_OVERLAYS:
-    append_fps(configs);
-    append_cpu(configs);
-    append_gpu(configs);
-    append_ram(configs);
-    append_ip(configs);
-    append_fan(configs);
+    append_fps(configs, snap.layout);
+    append_cpu(configs, snap.layout);
+    append_gpu(configs, snap.layout);
+    append_ram(configs, snap.layout);
+    append_ip(configs, snap.layout);
+    append_fan(configs, snap.layout);
     break;
   }
 
@@ -386,9 +388,9 @@ bool CreateGameWidget(CreateWidget widget) {
 
   bool created_all = true;
   for (const auto &config : configs) {
-    MonoObject *cell = create_metric_cell(root, config.id, config.x);
+    MonoObject *cell = create_metric_cell(root, config.id, config.x, snap.layout);
     MonoObject *label = CreateLabel(
-        config.id, 0.0f, g_overlay_layout.label_margin_top, config.text,
+        config.id, 0.0f, snap.layout.label_margin_top, config.text,
         bar_font, config.bold, kAlignTop, config.r, config.g, config.b,
         config.a);
     if (!label) {
@@ -398,7 +400,7 @@ bool CreateGameWidget(CreateWidget widget) {
     Set_Property(labelClass, label, "PositionType", 1);
     Set_Property(labelClass, label, "MarginLeft", 0.0f);
     Set_Property(labelClass, label, "MarginTop",
-                 g_overlay_layout.label_margin_top);
+                 snap.layout.label_margin_top);
     Set_Property(labelClass, label, "Width", kInitialLabelWidth);
     Set_Property(labelClass, label, "HorizontalAlignment", kAlignLeft);
     Set_Property(labelClass, label, "VerticalAlignment", kAlignTop);

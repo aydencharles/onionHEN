@@ -434,29 +434,14 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
     if (!enabled) {
       onion_notify(true, "notify.fan.disabled");
       restore_automatic_fan();
-      const onion::Settings saved = g_settings.update([](onion::Settings &s) {
-        s.enable_fan_speed = false;
-      });
-      if (onion::settings_save(saved)) {
-        settings_note_disk_written();
-      } else {
-        LOG_ERROR("Fan disable: failed to persist settings");
-      }
+      (void)commit_fan_settings(false, speed);
       reply(sender_app, false);
       break;
     }
 
     if (set_fan_threshold(speed)) {
       onion_notify(true, "notify.fan.adjusted", speed);
-      const onion::Settings saved = g_settings.update([speed](onion::Settings &s) {
-        s.enable_fan_speed = true;
-        s.fan_threshold = speed;
-      });
-      if (onion::settings_save(saved)) {
-        settings_note_disk_written();
-      } else {
-        LOG_ERROR("Fan enable: memory updated but disk twin save failed");
-      }
+      (void)commit_fan_settings(true, speed);
       reply(sender_app, false);
     } else {
       onion_notify(true, "notify.fan.adjust_failed");
@@ -496,9 +481,36 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
     break;
   }
   case BREW_RELOAD_SETTINGS: {
-    load_settings(/*force=*/true);
+    const bool ok = load_settings(/*force=*/true);
     onion_notify(true, "notify.settings.reloaded");
-    reply(sender_app, false);
+    reply(sender_app, !ok);
+    break;
+  }
+  case BREW_UPDATE_SETTINGS: {
+    const cJSON *ch =
+        cJSON_GetObjectItemCaseSensitive(my_json.get(), "changes");
+    if (!cJSON_IsObject(ch)) {
+      LOG_ERROR("BREW_UPDATE_SETTINGS: missing changes object");
+      reply(sender_app, true);
+      break;
+    }
+    std::vector<onion::SettingsKeyValue> changes;
+    const cJSON *item = nullptr;
+    cJSON_ArrayForEach(item, ch) {
+      if (!cJSON_IsString(item) || !item->string || !item->valuestring) {
+        changes.clear();
+        break;
+      }
+      changes.push_back(
+          onion::SettingsKeyValue{item->string, item->valuestring});
+    }
+    if (changes.empty()) {
+      LOG_ERROR("BREW_UPDATE_SETTINGS: invalid or empty changes payload");
+      reply(sender_app, true);
+      break;
+    }
+    const bool ok = update_settings_kv(changes);
+    reply(sender_app, !ok);
     break;
   }
   case BREW_CHMOD_DIR: {

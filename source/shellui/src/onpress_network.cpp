@@ -7,13 +7,13 @@
 #include <fstream>
 
 static OnPressResult id_disp_titleids(OnPressContext &ctx) {
-  bool &dis_tids = g_settings.display_tids;
+  bool &dis_tids = ctx.pending.display_tids;
   if (atol(ctx.value.c_str()) == dis_tids) {
     LOG_WARN("Display TIDs already %s", dis_tids ? "Enabled" : "Disabled");
     return OnPressResult::EarlyReturn;
   }
   dis_tids = !dis_tids;
-  ReloadRNPSApp("NPXS40002");
+  shellui_request_home_reload();
   return OnPressResult::Handled;
 }
 

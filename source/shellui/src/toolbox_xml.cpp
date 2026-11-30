@@ -361,9 +361,10 @@ void generate_overlay_metric_xml(std::string& xml_buffer,
     return;
   }
 
+  const onion::Settings cfg = shellui_settings();
   ps5ui::Page page("id_overlay_metric", toolbox_i18n::tr(row->title_key));
   page.toggle(row->enable_id, toolbox_i18n::tr(row->title_key),
-              onion::overlay::metric_toggle_on(g_settings, row->metric),
+              onion::overlay::metric_toggle_on(cfg, row->metric),
               toolbox_i18n::tr(row->desc_key))
       .list(
           row->order_id, toolbox_i18n::tr("overlay.item.order"),
@@ -376,11 +377,11 @@ void generate_overlay_metric_xml(std::string& xml_buffer,
                 .item("id_overlay_order_6", "6", "6");
           },
           toolbox_i18n::tr("overlay.item.order.sub"),
-          std::to_string(onion::overlay_metric_position(
-              g_settings.overlay_order, row->metric)));
+          std::to_string(
+              onion::overlay_metric_position(cfg.overlay_order, row->metric)));
   if (row->metric == onion::kOverlayMetricCpu) {
     page.toggle("id_all_cpu_usage", toolbox_i18n::tr("overlay.cpu_all"),
-                g_settings.all_cpu_usage,
+                cfg.all_cpu_usage,
                 toolbox_i18n::tr("overlay.cpu_all.desc"));
   }
   xml_buffer = page.build();
@@ -389,16 +390,16 @@ void generate_overlay_metric_xml(std::string& xml_buffer,
 static bool overlay_metrics_model(ps5ui::Node &model) {
   constexpr const char *kIcon =
       "/user/data/OnionHEN/assets/icon_xml_overlay.png";
+  const onion::Settings cfg = shellui_settings();
   ps5ui::Page page("id_overlay_metrics", toolbox_i18n::tr("overlay.items"));
-  auto order = g_settings.overlay_order;
+  auto order = cfg.overlay_order;
   onion::overlay_normalize_order(order);
   for (int metric : order) {
     const auto *row = onion::overlay::metric_ui_by_metric(metric);
     if (!row)
       continue;
-    const int pos =
-        onion::overlay_metric_position(g_settings.overlay_order, metric);
-    const bool on = onion::overlay::metric_toggle_on(g_settings, metric);
+    const int pos = onion::overlay_metric_position(cfg.overlay_order, metric);
+    const bool on = onion::overlay::metric_toggle_on(cfg, metric);
     page.link(std::string("id_overlay_item_") + row->name,
               toolbox_i18n::tr(row->title_key),
               toolbox::overlay_metric_xml(row->name),

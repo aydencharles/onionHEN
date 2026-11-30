@@ -66,7 +66,7 @@ int sceRegMgrGetInt_hook(long regid, int* out_val){
     return original_ret;
   }
 
-  bool dis_tids = g_settings.display_tids;
+  const bool dis_tids = shellui_settings().display_tids;
 
   if(dis_tids && regid == SCE_REGMGR_ENT_KEY_DEVENV_TOOL_SHELLUI_disp_titleid){
     if (out_val) {
@@ -118,7 +118,7 @@ void createJson_hook(MonoObject* inst, MonoObject* array, MonoString* id, MonoSt
                Mono_to_String(actionId).c_str(), 
                Mono_to_String(messageId).c_str());
 
-    if(!g_settings.onionhen_game_opts) {
+    if(!shellui_settings().onionhen_game_opts) {
         createJson(inst, array, id, label, actionUrl, actionId, messageId, subMenu, enable);
         return;
     }

@@ -19,13 +19,12 @@ along with this program; see the file COPYING. If not, see
 // ---------------------------------------------------------------------------
 // Single product config schema for daemon / util / shellui.
 //
-// Paths:
-//   primary  /data/OnionHEN/config.ini          (elevated daemons)
-//   shellui  /user/data/OnionHEN/config.ini     (SceShellUI sandbox view)
-// Load tries both; save writes all writable targets so the files stay twins.
+// Persistence (cold):
+//   /data/OnionHEN/config.ini — owned exclusively by daemon (atomic tmp+rename).
 //
-// Process-local store: use SettingsStore for multi-threaded daemons (snapshot
-// under mutex). Multi-process copies of Settings are expected and OK.
+// Runtime distribution (hot):
+//   /system_tmp/onionhen/settings_snapshot — MAP_SHARED seqlock page published
+//   by daemon and mapped read-only by shellui / util with zero sandbox path hacks.
 //
 // Force C++ linkage even when a parent includes us under extern "C"
 // (e.g. util common_utils.h inside extern "C" blocks).
@@ -40,13 +39,18 @@ extern "C++" {
 #include <ctime>
 #include <mutex>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace onion {
 
-// Canonical filesystem paths.
+// Single authoritative filesystem path (daemon-owned).
 inline constexpr const char *kConfigPathPrimary = "/data/OnionHEN/config.ini";
-inline constexpr const char *kConfigPathShellui = "/user/data/OnionHEN/config.ini";
+
+inline constexpr uint32_t kSettingsShmMagic = 0x4F534554u; // 'OSET'
+inline constexpr std::size_t kSettingsShmBytes = 4096;
 
 // Semantic config schema. This schema starts at version 1.
 inline constexpr int kSettingsSchemaVersion = 1;
@@ -267,13 +271,86 @@ inline constexpr int clamp_fan_threshold(int celsius) {
 inline constexpr std::size_t kMaxAppJailbreakExactTitleIds = 20;
 inline constexpr std::size_t kMaxAppJailbreakTitleIdPrefixes = 20;
 
+/** Inline fixed-capacity ASCII token so Settings stays trivially copyable. */
+struct FixedTitleId {
+  static constexpr std::size_t kCapacity = 16;
+  char data[kCapacity] = {};
+
+  constexpr FixedTitleId() noexcept = default;
+  constexpr FixedTitleId(const char *s) noexcept {
+    assign(s ? std::string_view(s) : std::string_view{});
+  }
+  constexpr FixedTitleId(std::string_view sv) noexcept { assign(sv); }
+
+  constexpr void clear() noexcept {
+    for (char &c : data)
+      c = '\0';
+  }
+
+  constexpr void assign(std::string_view sv) noexcept {
+    clear();
+    const std::size_t n =
+        sv.size() < (kCapacity - 1) ? sv.size() : (kCapacity - 1);
+    for (std::size_t i = 0; i < n; ++i)
+      data[i] = sv[i];
+    data[n] = '\0';
+  }
+
+  FixedTitleId &operator=(const char *s) noexcept {
+    assign(s ? std::string_view(s) : std::string_view{});
+    return *this;
+  }
+  FixedTitleId &operator=(std::string_view sv) noexcept {
+    assign(sv);
+    return *this;
+  }
+
+  constexpr const char *c_str() const noexcept { return data; }
+  constexpr std::size_t size() const noexcept {
+    std::size_t n = 0;
+    while (n < kCapacity - 1 && data[n] != '\0')
+      ++n;
+    return n;
+  }
+  constexpr bool empty() const noexcept { return data[0] == '\0'; }
+  constexpr std::string_view view() const noexcept {
+    return std::string_view(data, size());
+  }
+  constexpr operator std::string_view() const noexcept { return view(); }
+
+  friend constexpr bool operator==(const FixedTitleId &a,
+                                   const FixedTitleId &b) noexcept {
+    return a.view() == b.view();
+  }
+  friend constexpr bool operator!=(const FixedTitleId &a,
+                                   const FixedTitleId &b) noexcept {
+    return !(a == b);
+  }
+  friend constexpr bool operator==(std::string_view a,
+                                   const FixedTitleId &b) noexcept {
+    return a == b.view();
+  }
+  friend constexpr bool operator==(const FixedTitleId &a,
+                                   std::string_view b) noexcept {
+    return a.view() == b;
+  }
+  friend constexpr bool operator!=(std::string_view a,
+                                   const FixedTitleId &b) noexcept {
+    return a != b.view();
+  }
+  friend constexpr bool operator!=(const FixedTitleId &a,
+                                   std::string_view b) noexcept {
+    return a.view() != b;
+  }
+};
+
 struct AppJailbreakAllowlist {
-  std::array<std::string, kMaxAppJailbreakExactTitleIds> exact_title_ids = {
+  std::array<FixedTitleId, kMaxAppJailbreakExactTitleIds> exact_title_ids = {
       "ITEM00001", "NPXS39041", "PKGI13337", "PKGI12345", "TOOL00001"};
   std::size_t exact_title_id_count = 5;
 
-  std::array<std::string, kMaxAppJailbreakTitleIdPrefixes>
-      title_id_prefixes = {"LAPY"};
+  std::array<FixedTitleId, kMaxAppJailbreakTitleIdPrefixes> title_id_prefixes =
+      {"LAPY"};
   std::size_t title_id_prefix_count = 1;
 };
 
@@ -350,6 +427,29 @@ struct Settings {
   int schema_version = kSettingsSchemaVersion;
 };
 
+static_assert(std::is_trivially_copyable_v<FixedTitleId>,
+              "FixedTitleId must be trivially copyable");
+static_assert(std::is_trivially_copyable_v<Settings>,
+              "Settings must be trivially copyable for seqlock shared memory");
+
+struct SettingsFileStamp {
+  uint64_t ino = 0;
+  uint64_t size = 0;
+  int64_t mtime_sec = 0;
+  int64_t mtime_nsec = 0;
+
+  bool exists() const noexcept {
+    return ino != 0 || mtime_sec != 0 || mtime_nsec != 0;
+  }
+  friend bool operator==(const SettingsFileStamp &a,
+                         const SettingsFileStamp &b) noexcept = default;
+};
+
+struct SettingsKeyValue {
+  std::string key;
+  std::string value;
+};
+
 // Thread-safe process-local settings (daemon / util IPC + worker threads).
 // ShellUI may keep a plain Settings if UI work is single-threaded; prefer this
 // store when readers and writers can race.
@@ -381,11 +481,11 @@ private:
   Settings s_{};
 };
 
-// Fill `out` with defaults then overlay values from the first readable config path.
-// Returns true if a file was loaded; false means defaults only (file missing).
+// Fill `out` with defaults then overlay values from /data/OnionHEN/config.ini.
+// Returns true if the file was loaded; false means defaults only (file missing).
 bool settings_load(Settings *out);
 
-// Load/save a single explicit path (host tests and tooling).
+// Load/save a single explicit path atomically (tmp + fsync + rename).
 bool settings_load_file(const char *path, Settings *out);
 bool settings_save_file(const char *path, const Settings &in);
 
@@ -395,28 +495,44 @@ const char *language_name(int ui_lang);
 // Serialize full schema to annotated INI text (no I/O).
 std::string settings_serialize(const Settings &in);
 
-// Serialize full schema. Writes every path that can be opened for write.
-// Returns true if at least one write succeeded.
+// Atomically persist full schema to /data/OnionHEN/config.ini (daemon-only).
 bool settings_save(const Settings &in);
 
-// Create default full-schema INI if no config exists on any path.
-// Returns true if a file was created (or already existed after load attempt).
+// Create default full-schema INI at /data/OnionHEN/config.ini if absent.
 bool settings_ensure_default();
 
 // Path that was last successfully loaded (empty if defaults only).
 const char *settings_last_loaded_path();
 
-/**
- * Max st_mtime across both twin config paths (0 if neither exists).
- * Use for daemon reload gating so either path's write invalidates the cache.
- */
-time_t settings_config_newest_mtime();
+// High-precision nanosecond + inode/size file fingerprint for external edit detection.
+SettingsFileStamp settings_stat_stamp(const char *path = kConfigPathPrimary);
 
-/**
- * True if any twin path has mtime strictly greater than `since`.
- * When no config file exists, returns false (nothing newer on disk).
- */
-bool settings_config_is_newer_than(time_t since);
+// Compute minimal canonical (section.key, value) diff between two Settings snapshots.
+std::vector<SettingsKeyValue> settings_diff_kv(const Settings &before,
+                                               const Settings &after);
+
+// Validate and merge incremental (section.key, value) pairs onto `inout`.
+bool settings_apply_kv_pairs(Settings *inout,
+                             const std::vector<SettingsKeyValue> &changes);
+
+// Publish authoritative Settings into /system_tmp/onionhen/settings_snapshot
+// via seqlock and bump the monotonic generation counter (daemon-only).
+bool settings_shm_publish(const Settings &in,
+                          uint64_t *generation_out = nullptr);
+
+// Lock-free seqlock read from /system_tmp/onionhen/settings_snapshot.
+// Returns false if the shared snapshot has not been published yet.
+bool settings_shm_read(Settings *out, uint64_t *generation_out = nullptr);
+
+// Read live Settings from shared memory (or process-local fallback if SHM absent).
+Settings settings_current(uint64_t *generation_out = nullptr);
+
+// Seed process-local fallback used when shared memory is absent (standalone/tests).
+void settings_set_fallback(const Settings &in);
+
+// Override shared-memory snapshot file path for isolated host unit tests
+// (pass nullptr or "" to restore ONION_SYSTEM_TMP_SETTINGS_SNAPSHOT and unmap).
+void settings_shm_set_path_for_test(const char *path);
 
 } // namespace onion
 

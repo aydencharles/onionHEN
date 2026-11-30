@@ -7,22 +7,23 @@ void RemoveGameWidget(RemoveWidget widget);
 bool CreateGameWidget(CreateWidget widget);
 
 /** Tear down all segments, recompute horizontal packing, rebuild enabled ones. */
-static void rebuild_overlay_bar() {
+void rebuild_overlay_bar() {
   RemoveGameWidget(REMOVE_ALL_OVERLAYS);
   apply_overlay_layout();
-  if (!g_settings.overlay_enabled)
+  const onion::Settings cfg = shellui_settings();
+  if (!cfg.overlay_enabled)
     return;
-  if (g_settings.overlay_fps)
+  if (cfg.overlay_fps)
     CreateGameWidget(CREATE_FPS_OVERLAY);
-  if (g_settings.overlay_cpu || g_settings.all_cpu_usage)
+  if (cfg.overlay_cpu || cfg.all_cpu_usage)
     CreateGameWidget(CREATE_CPU_OVERLAY);
-  if (g_settings.overlay_gpu)
+  if (cfg.overlay_gpu)
     CreateGameWidget(CREATE_GPU_OVERLAY);
-  if (g_settings.overlay_ram)
+  if (cfg.overlay_ram)
     CreateGameWidget(CREATE_RAM_OVERLAY);
-  if (g_settings.overlay_ip)
+  if (cfg.overlay_ip)
     CreateGameWidget(CREATE_IP_OVERLAY);
-  if (g_settings.overlay_fan)
+  if (cfg.overlay_fan)
     CreateGameWidget(CREATE_FAN_OVERLAY);
 }
 
@@ -31,117 +32,109 @@ static OnPressResult toggle_overlay_flag(OnPressContext &ctx, bool &flag) {
     return OnPressResult::EarlyReturn;
   }
   flag = !flag;
-  rebuild_overlay_bar();
-  ctx.reload_main = true;
+  ctx.rebuild_overlay = true;
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_overlay_enabled(OnPressContext &ctx) {
-  return toggle_overlay_flag(ctx, g_settings.overlay_enabled);
+  return toggle_overlay_flag(ctx, ctx.pending.overlay_enabled);
 }
 
 static OnPressResult id_overlay_background(OnPressContext &ctx) {
-  return toggle_overlay_flag(ctx, g_settings.overlay_background);
+  return toggle_overlay_flag(ctx, ctx.pending.overlay_background);
 }
 
 static OnPressResult id_overlay_gpu(OnPressContext &ctx) {
-  return toggle_overlay_flag(ctx, g_settings.overlay_gpu);
+  return toggle_overlay_flag(ctx, ctx.pending.overlay_gpu);
 }
 
 static OnPressResult id_overlay_cpu(OnPressContext &ctx) {
-  if (atoi(ctx.value.c_str()) == g_settings.overlay_cpu) {
+  if (atoi(ctx.value.c_str()) == ctx.pending.overlay_cpu) {
     return OnPressResult::EarlyReturn;
   }
-  if (!atoi(ctx.value.c_str()) && g_settings.all_cpu_usage) {
+  if (!atoi(ctx.value.c_str()) && ctx.pending.all_cpu_usage) {
     notify("notify.overlay.disable_cpu_first");
     return OnPressResult::EarlyReturn;
   }
-  g_settings.overlay_cpu = !g_settings.overlay_cpu;
-  rebuild_overlay_bar();
-  ctx.reload_main = true;
+  ctx.pending.overlay_cpu = !ctx.pending.overlay_cpu;
+  ctx.rebuild_overlay = true;
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_overlay_fps(OnPressContext &ctx) {
-  return toggle_overlay_flag(ctx, g_settings.overlay_fps);
+  return toggle_overlay_flag(ctx, ctx.pending.overlay_fps);
 }
 
 static OnPressResult id_overlay_ram(OnPressContext &ctx) {
-  return toggle_overlay_flag(ctx, g_settings.overlay_ram);
+  return toggle_overlay_flag(ctx, ctx.pending.overlay_ram);
 }
 
 static OnPressResult id_overlay_ip(OnPressContext &ctx) {
-  return toggle_overlay_flag(ctx, g_settings.overlay_ip);
+  return toggle_overlay_flag(ctx, ctx.pending.overlay_ip);
 }
 
 static OnPressResult id_overlay_fan(OnPressContext &ctx) {
-  return toggle_overlay_flag(ctx, g_settings.overlay_fan);
+  return toggle_overlay_flag(ctx, ctx.pending.overlay_fan);
 }
 
 static OnPressResult id_all_cpu_usage(OnPressContext &ctx) {
-  if (g_settings.all_cpu_usage == atoi(ctx.value.c_str())) {
+  if (ctx.pending.all_cpu_usage == atoi(ctx.value.c_str())) {
     return OnPressResult::EarlyReturn;
   }
-  if (!g_settings.overlay_cpu) {
+  if (!ctx.pending.overlay_cpu) {
     notify("notify.overlay.enable_cpu_first");
     return OnPressResult::EarlyReturn;
   }
-  /* Persisted via settings_commit as overlay.cpu_usage_mode in config.ini. */
-  g_settings.all_cpu_usage = !g_settings.all_cpu_usage;
-  rebuild_overlay_bar();
-  ctx.reload_main = true;
+  ctx.pending.all_cpu_usage = !ctx.pending.all_cpu_usage;
+  ctx.rebuild_overlay = true;
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_overlay_change_pos(OnPressContext &ctx) {
-  if ((overlay_positions)atoi(ctx.value.c_str()) == g_settings.overlay_pos) {
+  if ((overlay_positions)atoi(ctx.value.c_str()) == ctx.pending.overlay_pos) {
     return OnPressResult::EarlyReturn;
   }
-  g_settings.overlay_pos = atoi(ctx.value.c_str());
-  rebuild_overlay_bar();
-  ctx.reload_main = true;
+  ctx.pending.overlay_pos = atoi(ctx.value.c_str());
+  ctx.rebuild_overlay = true;
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_overlay_align(OnPressContext &ctx) {
   const int align = atoi(ctx.value.c_str());
-  if (align == g_settings.overlay_align) {
+  if (align == ctx.pending.overlay_align) {
     return OnPressResult::EarlyReturn;
   }
-  g_settings.overlay_align = align;
-  rebuild_overlay_bar();
-  ctx.reload_main = true;
+  ctx.pending.overlay_align = align;
+  ctx.rebuild_overlay = true;
   return OnPressResult::Handled;
 }
 
 static OnPressResult id_overlay_font_size(OnPressContext &ctx) {
   const int size = atoi(ctx.value.c_str());
-  if (size == g_settings.overlay_font_size) {
+  if (size == ctx.pending.overlay_font_size) {
     return OnPressResult::EarlyReturn;
   }
   if (size != onion::kOverlayFontSmall && size != onion::kOverlayFontMedium &&
       size != onion::kOverlayFontLarge) {
     return OnPressResult::EarlyReturn;
   }
-  g_settings.overlay_font_size = size;
-  rebuild_overlay_bar();
-  ctx.reload_main = true;
+  ctx.pending.overlay_font_size = size;
+  ctx.rebuild_overlay = true;
   return OnPressResult::Handled;
 }
 
 static OnPressResult overlay_set_order(OnPressContext &ctx, int metric) {
   const int position = atoi(ctx.value.c_str());
   const int current =
-      onion::overlay_metric_position(g_settings.overlay_order, metric);
+      onion::overlay_metric_position(ctx.pending.overlay_order, metric);
   if (position == current) {
     return OnPressResult::EarlyReturn;
   }
   if (position < 1 || position > onion::kOverlayMetricCount) {
     return OnPressResult::EarlyReturn;
   }
-  onion::overlay_move_metric(g_settings.overlay_order, metric, position);
-  rebuild_overlay_bar();
-  ctx.reload_main = true;
+  onion::overlay_move_metric(ctx.pending.overlay_order, metric, position);
+  ctx.rebuild_overlay = true;
   return OnPressResult::Handled;
 }
 

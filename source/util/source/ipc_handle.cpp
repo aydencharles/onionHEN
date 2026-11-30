@@ -138,6 +138,7 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
   char temp[0x255];
   std::string out_var = "Nothing"; // default send var
 
+  sync_settings_from_shm();
   LOG_DEBUG("Received IPC command 0x%X", command);
 
   onion_cjson::Root my_json(inputStr);

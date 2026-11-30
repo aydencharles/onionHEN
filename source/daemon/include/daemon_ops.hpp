@@ -11,7 +11,9 @@
 #include <sys/types.h>
 #include <msg.hpp>
 #include <onion/ipc_server.hpp>
+#include <onion/settings.hpp>
 #include <onion/target_coordinator.hpp>
+#include <vector>
 
 // clientArgs alias
 using clientArgs = onion::IpcClientArgs;
@@ -27,15 +29,19 @@ extern std::atomic_bool is_handler_enabled;
 extern std::atomic_bool g_stack_shutting_down;
 
 /**
- * Refresh g_settings from twin config paths when either is newer. Set force
- * for an explicit IPC reload so same-second writes bypass the mtime cache.
- * Returns true if store is usable (including defaults / skip-if-current).
- * Missing config is not an error.
+ * Refresh g_settings from /data/OnionHEN/config.ini when file stamp changed
+ * and publish the live seqlock snapshot under /system_tmp/onionhen.
  */
 bool load_settings(bool force = false);
 
-/** After settings_save from this process, refresh mtime gate so we don't thrash. */
-void settings_note_disk_written();
+/**
+ * Transactionally merge external disk edits + incremental key-value changes,
+ * atomically persist /data/OnionHEN/config.ini, publish SHM, and apply effects.
+ */
+bool update_settings_kv(const std::vector<onion::SettingsKeyValue> &changes);
+
+/** Persist validated fan control state atomically and publish SHM. */
+bool commit_fan_settings(bool enabled, int speed);
 
 void reply(int sender_socket, bool error, std::string out_var = "Nothing");
 /** Last reply error for BREW_LAST_RET (0 = success, -1 = error). */

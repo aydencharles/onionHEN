@@ -123,6 +123,8 @@ int OnPress_Hook(MonoObject *Instance, MonoObject *element, MonoObject *e) {
   ctx.id = GetPropertyValue(element, "Id");
   ctx.value = GetPropertyValue(element, "Value");
   ctx.title = GetPropertyValue(element, "Title");
+  ctx.baseline = shellui_settings();
+  ctx.pending = ctx.baseline;
 
   if (domain == toolbox::OnPressDomain::DynamicPlugin) {
     const auto dynamic_result = onion::shellui::dynamic_ui::dispatch_control(
@@ -142,13 +144,17 @@ int OnPress_Hook(MonoObject *Instance, MonoObject *element, MonoObject *e) {
 
   if (result == OnPressResult::Consumed) {
     // Fully owned by OnionHEN (dynamic XML). Skip stock SettingPage.OnPressed.
-    if (ctx.dirty) {
-      settings_commit(ctx.reload_main, ctx.reload_util);
+    if (!ctx.dirty || settings_commit(ctx.baseline, ctx.pending)) {
+      if (ctx.rebuild_overlay)
+        rebuild_overlay_bar();
     }
     return 0;
   }
-  if (result == OnPressResult::Handled && ctx.dirty) {
-    settings_commit(ctx.reload_main, ctx.reload_util);
+  if (result == OnPressResult::Handled) {
+    if (!ctx.dirty || settings_commit(ctx.baseline, ctx.pending)) {
+      if (ctx.rebuild_overlay)
+        rebuild_overlay_bar();
+    }
   }
 
   // Handled augments stock value/navigation behavior. EarlyReturn and NotMine

@@ -34,109 +34,109 @@ const ExactValueEntry kExactValues[] = {
     {"id_lm_test", +[]() -> std::string { return "0"; }},
     {"id_start_opt",
      +[]() -> std::string {
-       return int_str(g_settings.startup_open_after_load);
+       return int_str(shellui_settings().startup_open_after_load);
      }},
     {"id_overlay_enabled",
-     +[]() -> std::string { return bool_str(g_settings.overlay_enabled); }},
+     +[]() -> std::string { return bool_str(shellui_settings().overlay_enabled); }},
     {"id_overlay_background",
-     +[]() -> std::string { return bool_str(g_settings.overlay_background); }},
+     +[]() -> std::string { return bool_str(shellui_settings().overlay_background); }},
     {"id_overlay_gpu",
-     +[]() -> std::string { return bool_str(g_settings.overlay_gpu); }},
+     +[]() -> std::string { return bool_str(shellui_settings().overlay_gpu); }},
     {"id_overlay_fps",
-     +[]() -> std::string { return bool_str(g_settings.overlay_fps); }},
+     +[]() -> std::string { return bool_str(shellui_settings().overlay_fps); }},
     {"id_overlay_ip",
-     +[]() -> std::string { return bool_str(g_settings.overlay_ip); }},
+     +[]() -> std::string { return bool_str(shellui_settings().overlay_ip); }},
     {"id_overlay_fan",
-     +[]() -> std::string { return bool_str(g_settings.overlay_fan); }},
+     +[]() -> std::string { return bool_str(shellui_settings().overlay_fan); }},
     {"id_all_cpu_usage",
-     +[]() -> std::string { return bool_str(g_settings.all_cpu_usage); }},
+     +[]() -> std::string { return bool_str(shellui_settings().all_cpu_usage); }},
     {"id_overlay_cpu",
-     +[]() -> std::string { return bool_str(g_settings.overlay_cpu); }},
+     +[]() -> std::string { return bool_str(shellui_settings().overlay_cpu); }},
     {"id_overlay_ram",
-     +[]() -> std::string { return bool_str(g_settings.overlay_ram); }},
+     +[]() -> std::string { return bool_str(shellui_settings().overlay_ram); }},
     {"id_disp_titleids",
-     +[]() -> std::string { return bool_str(g_settings.display_tids); }},
+     +[]() -> std::string { return bool_str(shellui_settings().display_tids); }},
     {"id_enable_fan_speed",
-     +[]() -> std::string { return bool_str(g_settings.enable_fan_speed); }},
+     +[]() -> std::string { return bool_str(shellui_settings().enable_fan_speed); }},
     {"id_rest_1",
      +[]() -> std::string {
-       return int_str(static_cast<int>(g_settings.rest_mode_delay_seconds));
+       return int_str(static_cast<int>(shellui_settings().rest_mode_delay_seconds));
      }},
     {"id_fan_speed",
-     +[]() -> std::string { return int_str(g_settings.fan_threshold); }},
+     +[]() -> std::string { return int_str(shellui_settings().fan_threshold); }},
     {"id_cheats_shortcut",
-     +[]() -> std::string { return int_str(g_settings.cheats_shortcut_opt); }},
+     +[]() -> std::string { return int_str(shellui_settings().cheats_shortcut_opt); }},
     {"id_cheats_mirror",
-     +[]() -> std::string { return int_str(g_settings.cheats_mirror); }},
-    {"id_ui_lang", +[]() -> std::string { return int_str(g_settings.ui_lang); }},
+     +[]() -> std::string { return int_str(shellui_settings().cheats_mirror); }},
+    {"id_ui_lang", +[]() -> std::string { return int_str(shellui_settings().ui_lang); }},
     {"id_log_level",
      +[]() -> std::string {
        const int effective =
-           g_settings.log_level > ONION_LOG_COMPILE_LEVEL
+           shellui_settings().log_level > ONION_LOG_COMPILE_LEVEL
                ? static_cast<int>(ONION_LOG_COMPILE_LEVEL)
-               : g_settings.log_level;
+               : shellui_settings().log_level;
        return int_str(effective);
      }},
     {"id_boot_thanks",
-     +[]() -> std::string { return bool_str(g_settings.show_boot_thanks); }},
+     +[]() -> std::string { return bool_str(shellui_settings().show_boot_thanks); }},
     {"id_log_max_bytes",
      +[]() -> std::string {
-       return int_str(onion::clamp_log_max_bytes(g_settings.log_max_bytes));
+       return int_str(onion::clamp_log_max_bytes(shellui_settings().log_max_bytes));
      }},
     {"id_debug_jb",
-     +[]() -> std::string { return bool_str(g_settings.debug_app_jb_msg); }},
+     +[]() -> std::string { return bool_str(shellui_settings().debug_app_jb_msg); }},
     {"id_app_jailbreak_enabled",
      +[]() -> std::string {
-       return bool_str(g_settings.app_jailbreak_enabled);
+       return bool_str(shellui_settings().app_jailbreak_enabled);
      }},
     {"id_custom_game_opts",
-     +[]() -> std::string { return bool_str(g_settings.onionhen_game_opts); }},
+     +[]() -> std::string { return bool_str(shellui_settings().onionhen_game_opts); }},
     {"id_force_120hz",
-     +[]() -> std::string { return bool_str(g_settings.force_120hz); }},
+     +[]() -> std::string { return bool_str(shellui_settings().force_120hz); }},
     {"id_overlay_change_pos",
-     +[]() -> std::string { return int_str(g_settings.overlay_pos); }},
+     +[]() -> std::string { return int_str(shellui_settings().overlay_pos); }},
     {"id_overlay_align",
-     +[]() -> std::string { return int_str(g_settings.overlay_align); }},
+     +[]() -> std::string { return int_str(shellui_settings().overlay_align); }},
     {"id_overlay_font_size",
-     +[]() -> std::string { return int_str(g_settings.overlay_font_size); }},
+     +[]() -> std::string { return int_str(shellui_settings().overlay_font_size); }},
     {"id_overlay_fps_order",
      +[]() -> std::string {
        return int_str(
-           onion::overlay_metric_position(g_settings.overlay_order,
+           onion::overlay_metric_position(shellui_settings().overlay_order,
                                           onion::kOverlayMetricFps));
      }},
     {"id_overlay_cpu_order",
      +[]() -> std::string {
        return int_str(
-           onion::overlay_metric_position(g_settings.overlay_order,
+           onion::overlay_metric_position(shellui_settings().overlay_order,
                                           onion::kOverlayMetricCpu));
      }},
     {"id_overlay_gpu_order",
      +[]() -> std::string {
        return int_str(
-           onion::overlay_metric_position(g_settings.overlay_order,
+           onion::overlay_metric_position(shellui_settings().overlay_order,
                                           onion::kOverlayMetricGpu));
      }},
     {"id_overlay_ram_order",
      +[]() -> std::string {
        return int_str(onion::overlay_metric_position(
-           g_settings.overlay_order, onion::kOverlayMetricMemory));
+           shellui_settings().overlay_order, onion::kOverlayMetricMemory));
      }},
     {"id_overlay_ip_order",
      +[]() -> std::string {
        return int_str(
-           onion::overlay_metric_position(g_settings.overlay_order,
+           onion::overlay_metric_position(shellui_settings().overlay_order,
                                           onion::kOverlayMetricIp));
      }},
     {"id_overlay_fan_order",
      +[]() -> std::string {
        return int_str(
-           onion::overlay_metric_position(g_settings.overlay_order,
+           onion::overlay_metric_position(shellui_settings().overlay_order,
                                           onion::kOverlayMetricFan));
      }},
     /* Exact list id only — not id_toolbox_shortcut_N list_items. */
     {"id_toolbox_shortcut",
-     +[]() -> std::string { return int_str(g_settings.toolbox_shortcut_opt); }},
+     +[]() -> std::string { return int_str(shellui_settings().toolbox_shortcut_opt); }},
 };
 
 bool try_exact_value(const std::string &id, std::string &out) {

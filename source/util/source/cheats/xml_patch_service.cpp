@@ -114,23 +114,11 @@ std::string build_patch_key(const onion_cheat_entry_t &entry,
   return base + "#" + std::to_string(seen);
 }
 
-void fill_game_context(const GameKey &game, const ProcessIdentity &process,
-                     game_context_t &out) {
-  std::memset(&out, 0, sizeof(out));
-  out.pid = process.pid;
-  out.appid = process.appid;
-  std::snprintf(out.title_id, sizeof(out.title_id), "%s", game.title_id.c_str());
-  std::snprintf(out.version, sizeof(out.version), "%s", game.version.c_str());
-  std::snprintf(out.process_name, sizeof(out.process_name), "%s",
-                process.process_name.c_str());
-  const std::string tid = upper_ascii(game.title_id);
-  const char *platform = "unknown";
-  if (tid.rfind("PPSA", 0) == 0) {
-    platform = "ps5";
-  } else if (tid.rfind("CUSA", 0) == 0) {
-    platform = "ps4";
+void apply_enabled_vec(onion_cheat_file_t &file,
+                       const std::vector<bool> &enabled) {
+  for (size_t i = 0; i < file.cheat_count; ++i) {
+    file.cheats[i].enabled = (i < enabled.size()) ? enabled[i] : false;
   }
-  std::snprintf(out.platform, sizeof(out.platform), "%s", platform);
 }
 
 } // namespace
@@ -371,7 +359,14 @@ XmlPatchService::XmlPatchService(std::string xml_dir, std::string state_dir,
       runtime_backend_(runtime),
       pid_alive_(std::move(pid_alive)),
       module_wait_timeout_ms_(module_wait_timeout_ms),
-      module_wait_poll_ms_(module_wait_poll_ms > 0 ? module_wait_poll_ms : 10) {}
+      module_wait_poll_ms_(module_wait_poll_ms > 0 ? module_wait_poll_ms : 10) {
+  if (runtime != nullptr) {
+    patch_client_ = make_local_engine_patch_client(
+        runtime, [this](pid_t p) { return is_pid_alive(p); });
+  } else {
+    patch_client_ = make_daemon_ipc_patch_client();
+  }
+}
 
 XmlPatchService::~XmlPatchService() = default;
 
@@ -450,14 +445,12 @@ bool XmlPatchService::ensure_runtime_locked(const GameKey &game,
     /* Refresh context if process name or generation became available. */
     if (!process.process_name.empty()) {
       runtime_->process.process_name = process.process_name;
-      std::snprintf(runtime_->context.process_name,
-                    sizeof(runtime_->context.process_name), "%s",
-                    process.process_name.c_str());
     }
     if (runtime_->process.session_generation == 0 &&
         process.session_generation != 0) {
       runtime_->process.session_generation = process.session_generation;
     }
+    (void)sync_runtime_files_locked(*runtime_);
     return true;
   }
 
@@ -465,19 +458,35 @@ bool XmlPatchService::ensure_runtime_locked(const GameKey &game,
   if (load_matching_xml_locked({tid, game.version}, files) < 0) {
     return false;
   }
-  auto session = std::make_unique<RuntimeSession>(runtime_backend_);
+  auto session = std::make_unique<RuntimeSession>();
   session->game = {tid, game.version};
   session->process = process;
-  fill_game_context(session->game, session->process, session->context);
   session->files = std::move(files);
+  (void)sync_runtime_files_locked(*session);
   runtime_ = std::move(session);
   return true;
 }
 
-void XmlPatchService::sync_runtime_enabled_from_state_locked(
-    const PatchStateMap &state) {
-  (void)state;
-  /* Live applied status stays in runtime_->files[*]->file.cheats[*].enabled. */
+bool XmlPatchService::sync_runtime_files_locked(RuntimeSession &session) {
+  if (!patch_client_)
+    return false;
+  const auto target = to_target_desc(session.game, session.process);
+  std::vector<PatchSyncSource> specs;
+  specs.reserve(session.files.size());
+  for (const auto &loaded : session.files) {
+    specs.push_back(
+        {loaded->path, to_patch_signature(loaded->signature), &loaded->file});
+  }
+  std::map<std::string, std::vector<bool>> enabled_by_key;
+  if (!patch_client_->sync_sources(target, specs, enabled_by_key))
+    return false;
+  for (auto &loaded : session.files) {
+    const auto it = enabled_by_key.find(loaded->path);
+    if (it != enabled_by_key.end()) {
+      apply_enabled_vec(loaded->file, it->second);
+    }
+  }
+  return true;
 }
 
 bool XmlPatchService::wait_for_module(pid_t pid, int32_t appid,
@@ -486,13 +495,8 @@ bool XmlPatchService::wait_for_module(pid_t pid, int32_t appid,
     return true;
   }
   const ICheatRuntime *rt = runtime_backend_;
-#ifndef ONION_HOST_TEST
   if (!rt) {
-    rt = &default_cheat_runtime();
-  }
-#endif
-  if (!rt) {
-    return false;
+    return true;
   }
 
   util_module_info_t mod{};
@@ -693,9 +697,16 @@ int XmlPatchService::set_patch_enabled(
         }
         auto &entry = loaded->file.cheats[i];
         if (entry.enabled != enabled) {
-          const int rc = runtime_->applier.toggle(
-              runtime_->context, loaded->file, static_cast<int>(i), status,
-              loaded->path);
+          std::vector<bool> enabled_vec;
+          const int rc = patch_client_->toggle_entry(
+              to_target_desc(runtime_->game, runtime_->process), loaded->path,
+              to_patch_signature(loaded->signature), loaded->file,
+              static_cast<int>(i), enabled, status, &enabled_vec);
+          if (!enabled_vec.empty()) {
+            apply_enabled_vec(loaded->file, enabled_vec);
+          } else if (rc == 0) {
+            entry.enabled = enabled;
+          }
           if (rc < 0) {
             /*
              * If the target sub-ELF isn't loaded yet (e.g. multi-ELF collection),
@@ -757,6 +768,90 @@ int XmlPatchService::set_patch_enabled(
   return -1;
 }
 
+int XmlPatchService::compile_launch_patches(const GameKey &game,
+                                            const std::string &process_name,
+                                            std::string &out_json) const {
+  out_json.clear();
+  const std::string tid = upper_ascii(game.title_id);
+  if (!valid_title_id(tid) || game.version.empty()) {
+    return -1;
+  }
+
+  PatchStateStore store(state_dir_);
+  PatchStateMap persisted;
+  if (!store.load(tid, persisted) || persisted.enabled.empty()) {
+    out_json = "{\"sources\":[]}";
+    return 0;
+  }
+
+  std::lock_guard<std::mutex> lock(mu_);
+  std::vector<std::unique_ptr<LoadedXmlFile>> files;
+  if (load_matching_xml_locked({tid, game.version}, files) < 0 ||
+      files.empty()) {
+    out_json = "{\"sources\":[]}";
+    return 0;
+  }
+
+  const std::string proc_filter =
+      process_name.empty() ? std::string("eboot.bin") : process_name;
+  cJSON *root = cJSON_CreateObject();
+  cJSON *sources = nullptr;
+  if (!root ||
+      !cJSON_AddStringToObject(root, "version", game.version.c_str()) ||
+      !cJSON_AddStringToObject(root, "name", files.front()->file.name) ||
+      !(sources = cJSON_AddArrayToObject(root, "sources"))) {
+    cJSON_Delete(root);
+    return -1;
+  }
+
+  for (const auto &loaded : files) {
+    std::vector<int> enabled_indices;
+    for (size_t i = 0; i < loaded->file.cheat_count; ++i) {
+      const std::string &key = loaded->patch_keys[i];
+      if (persisted.enabled.find(key) == persisted.enabled.end() ||
+          !persisted.enabled.at(key)) {
+        continue;
+      }
+      if (!process_matches_module(proc_filter,
+                                  loaded->file.cheats[i].module_name)) {
+        continue;
+      }
+      enabled_indices.push_back(static_cast<int>(i));
+    }
+    if (enabled_indices.empty())
+      continue;
+
+    const std::string hex = onion::patch::encode_cheat_file_hex(loaded->file);
+    if (hex.empty())
+      continue;
+
+    const auto patch_sig = to_patch_signature(loaded->signature);
+    cJSON *src = cJSON_CreateObject();
+    cJSON *idx_arr = nullptr;
+    if (!src || !cJSON_AddStringToObject(src, "key", loaded->path.c_str()) ||
+        !cJSON_AddStringToObject(
+            src, "mtime_sec",
+            std::to_string(patch_sig.mtime_sec).c_str()) ||
+        !cJSON_AddStringToObject(
+            src, "mtime_nsec",
+            std::to_string(patch_sig.mtime_nsec).c_str()) ||
+        !cJSON_AddStringToObject(
+            src, "size", std::to_string(patch_sig.size).c_str()) ||
+        !cJSON_AddStringToObject(src, "hex", hex.c_str()) ||
+        !(idx_arr = cJSON_AddArrayToObject(src, "indices"))) {
+      cJSON_Delete(src);
+      continue;
+    }
+    for (int idx : enabled_indices) {
+      cJSON_AddItemToArray(idx_arr, cJSON_CreateNumber(idx));
+    }
+    cJSON_AddItemToArray(sources, src);
+  }
+
+  out_json = onion_cjson::print_owned(root);
+  return out_json.empty() ? -1 : 0;
+}
+
 int XmlPatchService::apply_on_launch(const GameKey &game,
                                    const ProcessIdentity &process,
                                    XmlPatchApplySummary &summary) {
@@ -805,9 +900,16 @@ int XmlPatchService::apply_on_launch(const GameKey &game,
         continue;
       }
       std::string status;
-      if (runtime_->applier.toggle(runtime_->context, loaded->file,
-                                   static_cast<int>(i), status,
-                                   loaded->path) == 0) {
+      std::vector<bool> enabled_vec;
+      if (patch_client_->toggle_entry(
+              to_target_desc(runtime_->game, runtime_->process), loaded->path,
+              to_patch_signature(loaded->signature), loaded->file,
+              static_cast<int>(i), true, status, &enabled_vec) == 0) {
+        if (!enabled_vec.empty()) {
+          apply_enabled_vec(loaded->file, enabled_vec);
+        } else {
+          entry.enabled = true;
+        }
         ++summary.applied;
         LOG_INFO("[patches] auto-applied '%s' to %s (pid=%d)", entry.name,
                  tid.c_str(), static_cast<int>(process.pid));
@@ -824,6 +926,9 @@ int XmlPatchService::apply_on_launch(const GameKey &game,
 
 void XmlPatchService::on_app_exited(pid_t pid, const std::string &title_id) {
   std::lock_guard<std::mutex> lock(mu_);
+  if (runtime_backend_ != nullptr && patch_client_) {
+    patch_client_->clear_target(pid, title_id);
+  }
   if (!runtime_) {
     return;
   }
@@ -834,7 +939,6 @@ void XmlPatchService::on_app_exited(pid_t pid, const std::string &title_id) {
     LOG_DEBUG("[patches] cleared runtime session tid=%s pid=%d",
               runtime_->game.title_id.c_str(),
               static_cast<int>(runtime_->process.pid));
-    runtime_->applier.clear_ownership();
     runtime_.reset();
   }
 }

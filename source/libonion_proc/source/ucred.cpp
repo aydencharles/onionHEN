@@ -1,11 +1,48 @@
 extern "C" {
 #include <onion/ucred.h>
 }
+#include <mutex>
+
 #define UCRED_SIZE 0x200
+
+namespace {
+std::mutex g_ptrace_auth_mutex;
+uint32_t g_ptrace_auth_depth = 0;
+uintptr_t g_saved_authid = 0;
+} // namespace
 
 extern "C" uintptr_t set_ucred_to_ptrace(void)
 {
     return set_proc_authid(getpid(), PTRACE_AUTHID);
+}
+
+extern "C" bool onion_ptrace_auth_acquire(void)
+{
+    std::lock_guard<std::mutex> lock(g_ptrace_auth_mutex);
+    if (g_ptrace_auth_depth == 0) {
+        const uintptr_t prev = set_ucred_to_ptrace();
+        if (prev == 0) {
+            return false;
+        }
+        g_saved_authid = prev;
+        g_ptrace_auth_depth = 1;
+        return true;
+    }
+    ++g_ptrace_auth_depth;
+    return true;
+}
+
+extern "C" void onion_ptrace_auth_release(void)
+{
+    std::lock_guard<std::mutex> lock(g_ptrace_auth_mutex);
+    if (g_ptrace_auth_depth == 0) {
+        return;
+    }
+    --g_ptrace_auth_depth;
+    if (g_ptrace_auth_depth == 0 && g_saved_authid != 0) {
+        (void)set_proc_authid(getpid(), g_saved_authid);
+        g_saved_authid = 0;
+    }
 }
 
 //

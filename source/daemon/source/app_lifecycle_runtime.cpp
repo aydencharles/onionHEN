@@ -4,10 +4,11 @@
 #include "daemon_ops.hpp"
 #include "force_120hz.hpp"
 #include "sprx_plugin_manager_runtime.hpp"
+#include "target_patch_runtime.hpp"
 
 #include <onion/app_lifecycle.hpp>
-#include <onion/ipc_client.hpp>
 #include <onion/log.h>
+#include <onion/proc_query.h>
 
 extern "C" {
 int sceKernelGetProcessName(int pid, char *name);
@@ -16,113 +17,97 @@ int sceKernelGetProcessName(int pid, char *name);
 namespace onion::daemon::app_lifecycle {
 namespace {
 
-class AppJailbreakLifecycleSubscriber final
-    : public onion::lifecycle::ISubscriber {
+onion::target::BigAppPipelineCallbacks make_pipeline_callbacks() {
+  onion::target::BigAppPipelineCallbacks cb{};
+  cb.on_session_begin = [](const onion::target::TargetIdentity &id) {
+    if (!app_jailbreak_on_big_app_started(id.pid, id.app_id,
+                                          id.title_id.c_str())) {
+      LOG_WARN("[lifecycle] AppJailbreak did not acknowledge BigAppStarted "
+               "pid=%d tid=%s; continuing session pipeline",
+               static_cast<int>(id.pid), id.title_id.c_str());
+    }
+  };
+  cb.prepare_launch_patches = target_runtime::prepare_launch_patches;
+  cb.want_force_120hz = [](const onion::target::TargetIdentity &id) {
+    return force_120hz::want_game_hooks(id.title_id);
+  };
+  cb.is_videoout_mapped = force_120hz::is_videoout_mapped;
+  cb.apply_force_120hz_locked = [](const onion::target::TargetIdentity &id) {
+    return force_120hz::apply_game_hooks_locked(id.pid, id.title_id);
+  };
+  cb.step_launch_patches = target_runtime::step_launch_patches;
+  cb.finalize_launch_patches = target_runtime::finalize_launch_patches;
+  cb.expects_app_jailbreak = [](const onion::target::TargetIdentity &id) {
+    return app_jailbreak_expects_target(id.title_id);
+  };
+  cb.has_auto_start_sprx = [](const onion::target::TargetIdentity &id) {
+    return sprx_plugins::has_auto_start_for(id.pid, id.title_id);
+  };
+  cb.are_sprx_nids_ready = sprx_plugins::are_nids_ready;
+  cb.reconcile_auto_start_sprx =
+      [](const onion::target::TargetIdentity &id,
+         const onion::target::SessionCancelToken &token) {
+        sprx_plugins::reconcile_for_session(id.pid, id.title_id, token);
+      };
+  cb.on_session_exited = [](pid_t pid, uint32_t app_id,
+                            std::string_view title_id) {
+    force_120hz::on_big_app_exited(pid);
+    target_runtime::handle_patch_clear(pid, title_id);
+    sprx_plugins::on_big_app_exited(pid, app_id, title_id);
+    const std::string tid(title_id);
+    if (!app_jailbreak_on_big_app_exited(pid, app_id, tid.c_str())) {
+      LOG_WARN("[lifecycle] AppJailbreak did not acknowledge BigAppExited "
+               "pid=%d tid=%s",
+               static_cast<int>(pid), tid.c_str());
+    }
+  };
+  return cb;
+}
+
+class BigAppCoordinatorSubscriber final : public onion::lifecycle::ISubscriber {
 public:
+  BigAppCoordinatorSubscriber()
+      : coordinator_(target_runtime::cred_manager(),
+                     make_pipeline_callbacks()) {}
+
   int priority() const noexcept override { return 10; }
-
-  bool on_event(const onion::lifecycle::Event &event) noexcept override {
-    const char *title_id = event.app.title_id.c_str();
-    bool completed = false;
-    switch (event.type) {
-    case onion::lifecycle::EventType::BigAppStarted:
-      completed = app_jailbreak_on_big_app_started(
-          event.app.pid, event.app.app_id, title_id);
-      break;
-    case onion::lifecycle::EventType::BigAppExited:
-      completed = app_jailbreak_on_big_app_exited(
-          event.app.pid, event.app.app_id, title_id);
-      break;
-    }
-    if (!completed) {
-      LOG_WARN("[lifecycle] AppJailbreak did not acknowledge event type=%u "
-               "pid=%d tid=%s; continuing downstream subscribers",
-               static_cast<unsigned>(event.type), static_cast<int>(event.app.pid),
-               title_id);
-    }
-    /* Never veto Force120Hz, XmlPatch, or Sprx cleanup/startup when the
-     * AppJailbreak kqueue is disabled or times out. */
-    return true;
-  }
-};
-
-class Force120HzLifecycleSubscriber final
-    : public onion::lifecycle::ISubscriber {
-public:
-  int priority() const noexcept override { return 20; }
-
-  bool on_event(const onion::lifecycle::Event &event) noexcept override {
-    switch (event.type) {
-    case onion::lifecycle::EventType::BigAppStarted:
-      onion::daemon::force_120hz::on_big_app_started(event.app.pid,
-                                                       event.app.title_id);
-      break;
-    case onion::lifecycle::EventType::BigAppExited:
-      onion::daemon::force_120hz::on_big_app_exited(event.app.pid);
-      break;
-    }
-    return true;
-  }
-};
-
-class XmlPatchLifecycleSubscriber final
-    : public onion::lifecycle::ISubscriber {
-public:
-  int priority() const noexcept override { return 50; }
 
   bool on_event(const onion::lifecycle::Event &event) noexcept override {
     switch (event.type) {
     case onion::lifecycle::EventType::BigAppStarted: {
+      onion::target::TargetIdentity id{};
+      id.pid = event.app.pid;
+      id.app_id = event.app.app_id;
+      id.generation = onion_proc_generation(event.app.pid);
+      id.title_id = event.app.title_id;
       char proc_name[64] = {};
-      if (event.app.pid > 0) {
-        (void)sceKernelGetProcessName(event.app.pid, proc_name);
+      if (event.app.pid > 0 &&
+          sceKernelGetProcessName(event.app.pid, proc_name) == 0) {
+        id.process_name = proc_name;
       }
-      std::string status;
-      (void)IPC_Client::get_instance(true).apply_game_patches(
-          event.app.pid, event.app.app_id, event.app.title_id, proc_name,
-          status);
+      coordinator_.on_big_app_started(std::move(id));
       break;
     }
     case onion::lifecycle::EventType::BigAppExited:
-      (void)IPC_Client::get_instance(true).clear_game_patches(event.app.pid,
-                                                              event.app.title_id);
+      coordinator_.on_big_app_exited(event.app.pid, event.app.app_id,
+                                     event.app.title_id);
       break;
     }
     return true;
   }
-};
 
-class SprxLifecycleSubscriber final : public onion::lifecycle::ISubscriber {
-public:
-  int priority() const noexcept override { return 100; }
+  void stop() { coordinator_.stop(); }
 
-  bool on_event(const onion::lifecycle::Event &event) noexcept override {
-    switch (event.type) {
-    case onion::lifecycle::EventType::BigAppStarted:
-      sprx_plugins::on_big_app_started(event.app.pid, event.app.app_id,
-                                       event.app.title_id);
-      break;
-    case onion::lifecycle::EventType::BigAppExited:
-      sprx_plugins::on_big_app_exited(event.app.pid, event.app.app_id,
-                                      event.app.title_id);
-      break;
-    }
-    return true;
-  }
+private:
+  onion::target::BigAppSessionCoordinator coordinator_;
 };
 
 struct Runtime {
-  AppJailbreakLifecycleSubscriber app_jailbreak;
-  Force120HzLifecycleSubscriber force_120hz;
-  XmlPatchLifecycleSubscriber xml_patch;
-  SprxLifecycleSubscriber sprx;
+  BigAppCoordinatorSubscriber coordinator_subscriber;
   onion::lifecycle::Dispatcher dispatcher;
 
   Runtime() : dispatcher(32) {
-    (void)dispatcher.subscribe(app_jailbreak);
-    (void)dispatcher.subscribe(force_120hz);
-    (void)dispatcher.subscribe(xml_patch);
-    (void)dispatcher.subscribe(sprx);
+    (void)dispatcher.subscribe(coordinator_subscriber);
   }
 };
 
@@ -156,7 +141,10 @@ bool start() {
   return started;
 }
 
-void stop() { runtime().dispatcher.stop(); }
+void stop() {
+  runtime().dispatcher.stop();
+  runtime().coordinator_subscriber.stop();
+}
 
 bool publish_big_app_started(pid_t pid, uint32_t app_id,
                              std::string_view title_id) {

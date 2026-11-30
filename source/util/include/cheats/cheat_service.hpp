@@ -4,12 +4,13 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
-#include "cheats/cheat_applier.hpp"
 #include "cheats/cheat_repository.hpp"
 #include "cheats/cheat_types.hpp"
+#include "cheats/target_patch_client.hpp"
 
 namespace onion::cheats {
 
@@ -49,27 +50,27 @@ public:
 
 private:
   struct RuntimeState {
-    explicit RuntimeState(const ICheatRuntime *rt = nullptr) : applier(rt) {}
-
     GameKey game;
     ProcessIdentity process;
     std::string session_id;
-    game_context_t context{};
     std::vector<std::unique_ptr<LoadedCheatFile>> files;
-    CheatApplier applier;
   };
 
   bool is_pid_alive(pid_t pid) const;
+  bool sync_runtime_files_locked(RuntimeState &state);
   int format_list_json(
       const CheatListMetadata &metadata,
       const std::vector<std::unique_ptr<LoadedCheatFile>> &files,
       std::string &out_json) const;
   int ensure_runtime_locked(const CheatRequest &request);
-  bool disable_runtime_locked(const char *reason);
+  bool disable_files_locked(
+      const GameKey &game, const ProcessIdentity &process,
+      std::vector<std::unique_ptr<LoadedCheatFile>> &files,
+      const std::set<std::string> *keep_paths, const char *reason);
   void clear_runtime_locked(bool restore_memory);
 
-  const ICheatRuntime *runtime_backend_ = nullptr;
   PidAliveFn pid_alive_;
+  std::unique_ptr<ITargetPatchClient> patch_client_;
   mutable std::mutex mu_;
   std::unique_ptr<RuntimeState> runtime_;
   uint64_t next_session_id_ = 1;

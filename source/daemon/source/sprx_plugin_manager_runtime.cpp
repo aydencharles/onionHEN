@@ -1,6 +1,7 @@
 #include "sprx_plugin_manager_runtime.hpp"
 
 #include "daemon_ops.hpp"
+#include "target_patch_runtime.hpp"
 
 #include <onion/log.h>
 #include <onion/proc_query.h>
@@ -39,29 +40,12 @@ public:
   }
 };
 
-constexpr uint64_t kJbAuthId = 0x4801000000000013ull;
 constexpr char kLoadStartModuleNid[] = "wzvqT4UqKX8";
 constexpr char kPthreadCreateNid[] = "OxhIB8LB-PQ";
-constexpr uint32_t kBigAppReadyTimeoutMs = 5000;
 constexpr uint32_t kBigAppReadyPollMs = 100;
-constexpr uint32_t kBigAppSettleMs = 3000;
 constexpr uint32_t kBigAppRegisterWaitMs = 2000;
 constexpr const char *kSandboxRoot = "/mnt/sandbox";
 constexpr const char *kStageSubdir = ".onion_sprx";
-
-struct TargetCredSnapshot {
-  pid_t pid = -1;
-  bool active = false;
-  bool modified = false;
-  uid_t uid = 0;
-  uid_t ruid = 0;
-  uid_t svuid = 0;
-  gid_t rgid = 0;
-  gid_t svgid = 0;
-  uint64_t authid = 0;
-  uint8_t caps[16] = {};
-  uint8_t attrs[32] = {};
-};
 
 bool is_directory(const std::string &path) noexcept {
   struct stat st {};
@@ -182,46 +166,64 @@ bool copy_file_for_sandbox(const std::string &src_path,
   return true;
 }
 
-bool restore_snapshot(const TargetCredSnapshot &snap) noexcept {
+bool read_ucred_snapshot(pid_t pid,
+                         onion::target::TargetCredSnapshot &snap) noexcept {
+  if (pid <= 1 || kernel_get_proc(pid) == 0)
+    return false;
+  snap = {};
+  snap.uid = kernel_get_ucred_uid(pid);
+  snap.ruid = kernel_get_ucred_ruid(pid);
+  snap.svuid = kernel_get_ucred_svuid(pid);
+  snap.rgid = kernel_get_ucred_rgid(pid);
+  snap.svgid = kernel_get_ucred_svgid(pid);
+  snap.authid = kernel_get_ucred_authid(pid);
+  return snap.authid != 0 && kernel_get_ucred_caps(pid, snap.caps) == 0 &&
+         kernel_get_ucred_attrs(pid, snap.attrs) == 0;
+}
+
+bool write_ucred_snapshot(
+    pid_t pid, const onion::target::TargetCredSnapshot &snap) noexcept {
+  if (pid <= 1 || kernel_get_proc(pid) == 0)
+    return false;
   bool ok = true;
-  if (kernel_set_ucred_attrs(snap.pid, snap.attrs) != 0) {
+  if (kernel_set_ucred_attrs(pid, snap.attrs) != 0) {
     LOG_ERROR("[sprx-manager] restore attrs failed pid=%d",
-              static_cast<int>(snap.pid));
+              static_cast<int>(pid));
     ok = false;
   }
-  if (kernel_set_ucred_caps(snap.pid, snap.caps) != 0) {
+  if (kernel_set_ucred_caps(pid, snap.caps) != 0) {
     LOG_ERROR("[sprx-manager] restore caps failed pid=%d",
-              static_cast<int>(snap.pid));
+              static_cast<int>(pid));
     ok = false;
   }
-  if (kernel_set_ucred_authid(snap.pid, snap.authid) != 0) {
+  if (kernel_set_ucred_authid(pid, snap.authid) != 0) {
     LOG_ERROR("[sprx-manager] restore authid failed pid=%d",
-              static_cast<int>(snap.pid));
+              static_cast<int>(pid));
     ok = false;
   }
-  if (kernel_set_ucred_svgid(snap.pid, snap.svgid) != 0) {
+  if (kernel_set_ucred_svgid(pid, snap.svgid) != 0) {
     LOG_ERROR("[sprx-manager] restore svgid failed pid=%d",
-              static_cast<int>(snap.pid));
+              static_cast<int>(pid));
     ok = false;
   }
-  if (kernel_set_ucred_rgid(snap.pid, snap.rgid) != 0) {
+  if (kernel_set_ucred_rgid(pid, snap.rgid) != 0) {
     LOG_ERROR("[sprx-manager] restore rgid failed pid=%d",
-              static_cast<int>(snap.pid));
+              static_cast<int>(pid));
     ok = false;
   }
-  if (kernel_set_ucred_svuid(snap.pid, snap.svuid) != 0) {
+  if (kernel_set_ucred_svuid(pid, snap.svuid) != 0) {
     LOG_ERROR("[sprx-manager] restore svuid failed pid=%d",
-              static_cast<int>(snap.pid));
+              static_cast<int>(pid));
     ok = false;
   }
-  if (kernel_set_ucred_ruid(snap.pid, snap.ruid) != 0) {
+  if (kernel_set_ucred_ruid(pid, snap.ruid) != 0) {
     LOG_ERROR("[sprx-manager] restore ruid failed pid=%d",
-              static_cast<int>(snap.pid));
+              static_cast<int>(pid));
     ok = false;
   }
-  if (kernel_set_ucred_uid(snap.pid, snap.uid) != 0) {
+  if (kernel_set_ucred_uid(pid, snap.uid) != 0) {
     LOG_ERROR("[sprx-manager] restore uid failed pid=%d",
-              static_cast<int>(snap.pid));
+              static_cast<int>(pid));
     ok = false;
   }
   return ok;
@@ -237,18 +239,17 @@ public:
   onion::sprx::AccessResult
   prepare_for_module(pid_t pid, std::string_view title_id,
                      std::string_view host_path) noexcept override {
-    static constexpr uint8_t kFullCaps[16] = {
-        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    };
-
-    if (pid <= 1 || !onion_proc_is_alive(pid) || kernel_get_proc(pid) == 0)
-      return {onion::sprx::AccessStatus::PrepareFailed, {}};
-    if (snapshot_.active) {
-      LOG_ERROR("[sprx-manager] active credential snapshot still pending pid=%d",
-                static_cast<int>(snapshot_.pid));
+    if (guard_ || active_pid_ != -1) {
+      LOG_ERROR("[sprx-manager] active target lease still pending pid=%d",
+                static_cast<int>(active_pid_));
       return {onion::sprx::AccessStatus::PrepareFailed, {}};
     }
+
+    auto guard =
+        onion::daemon::target_runtime::cred_manager().acquire_exclusive_target(
+            pid);
+    if (!guard)
+      return {onion::sprx::AccessStatus::PrepareFailed, {}};
 
     const intptr_t root_vnode = kernel_get_root_vnode();
     if (root_vnode == 0) {
@@ -257,7 +258,6 @@ public:
       return {onion::sprx::AccessStatus::PrepareFailed, {}};
     }
 
-    const uid_t uid = kernel_get_ucred_uid(pid);
     const intptr_t rootdir = kernel_get_proc_rootdir(pid);
     if (rootdir == 0) {
       LOG_ERROR("[sprx-manager] kernel_get_proc_rootdir()=0 pid=%d",
@@ -320,97 +320,43 @@ public:
       }
     }
 
-    if (uid == 0) {
-      snapshot_ = {};
-      snapshot_.pid = pid;
-      snapshot_.active = true;
-      snapshot_.modified = false;
-      return {onion::sprx::AccessStatus::Allowed, std::move(target_path)};
-    }
-
-    TargetCredSnapshot snap{};
-    snap.pid = pid;
-    snap.uid = uid;
-    snap.ruid = kernel_get_ucred_ruid(pid);
-    snap.svuid = kernel_get_ucred_svuid(pid);
-    snap.rgid = kernel_get_ucred_rgid(pid);
-    snap.svgid = kernel_get_ucred_svgid(pid);
-    snap.authid = kernel_get_ucred_authid(pid);
-    if (snap.authid == 0 ||
-        kernel_get_ucred_caps(pid, snap.caps) != 0 ||
-        kernel_get_ucred_attrs(pid, snap.attrs) != 0) {
-      LOG_ERROR("[sprx-manager] failed to snapshot ucred pid=%d tid=%.*s",
+    if (!onion::daemon::target_runtime::cred_manager()
+             .acquire_transient_elevation_locked(pid)) {
+      LOG_ERROR("[sprx-manager] failed to acquire target elevation lease pid=%d tid=%.*s",
                 static_cast<int>(pid), static_cast<int>(title_id.size()),
                 title_id.data());
       return {onion::sprx::AccessStatus::PrepareFailed, {}};
     }
 
-    uint8_t elevated_attrs[32] = {};
-    std::memcpy(elevated_attrs, snap.attrs, sizeof(elevated_attrs));
-    elevated_attrs[3] = 0x80;
-
-    bool ok = true;
-    ok = ok && kernel_set_ucred_uid(pid, 0) == 0;
-    ok = ok && kernel_set_ucred_ruid(pid, 0) == 0;
-    ok = ok && kernel_set_ucred_svuid(pid, 0) == 0;
-    ok = ok && kernel_set_ucred_rgid(pid, 0) == 0;
-    ok = ok && kernel_set_ucred_svgid(pid, 0) == 0;
-    ok = ok && kernel_set_ucred_authid(pid, kJbAuthId) == 0;
-    ok = ok && kernel_set_ucred_caps(pid, kFullCaps) == 0;
-    ok = ok && kernel_set_ucred_attrs(pid, elevated_attrs) == 0;
-    if (!ok) {
-      LOG_ERROR("[sprx-manager] failed to elevate target pid=%d tid=%.*s; rolling back",
-                static_cast<int>(pid), static_cast<int>(title_id.size()),
-                title_id.data());
-      if (onion_proc_is_alive(pid) && kernel_get_proc(pid) != 0)
-        (void)restore_snapshot(snap);
-      return {onion::sprx::AccessStatus::PrepareFailed, {}};
-    }
-
-    snap.active = true;
-    snap.modified = true;
-    snapshot_ = snap;
-    LOG_DEBUG("[sprx-manager] temporarily elevated ucred pid=%d tid=%.*s saved_uid=%u",
-              static_cast<int>(pid), static_cast<int>(title_id.size()),
-              title_id.data(), static_cast<unsigned int>(snap.uid));
+    guard_ = std::move(guard);
+    active_pid_ = pid;
     return {onion::sprx::AccessStatus::Allowed, std::move(target_path)};
   }
 
   onion::sprx::AccessResult restore(pid_t pid,
                                      std::string_view title_id) noexcept override {
-    if (!snapshot_.active || snapshot_.pid != pid) {
-      LOG_WARN("[sprx-manager] restore called without matching snapshot pid=%d",
+    if (!guard_ || active_pid_ != pid) {
+      LOG_WARN("[sprx-manager] restore called without matching target lease pid=%d",
                static_cast<int>(pid));
       return {onion::sprx::AccessStatus::RestoreFailed, {}};
     }
 
-    const TargetCredSnapshot snap = snapshot_;
-    snapshot_ = {};
-    if (!snap.modified)
-      return {onion::sprx::AccessStatus::Allowed, {}};
-
-    if (!onion_proc_is_alive(pid) || kernel_get_proc(pid) == 0) {
-      LOG_DEBUG("[sprx-manager] target exited before credential restore pid=%d tid=%.*s",
-                static_cast<int>(pid), static_cast<int>(title_id.size()),
-                title_id.data());
-      return {onion::sprx::AccessStatus::Allowed, {}};
-    }
-
-    if (!restore_snapshot(snap)) {
-      LOG_ERROR("[sprx-manager] credential restore failed pid=%d tid=%.*s",
+    auto guard = std::move(guard_);
+    active_pid_ = -1;
+    if (!onion::daemon::target_runtime::cred_manager()
+             .release_transient_elevation_locked(pid)) {
+      LOG_ERROR("[sprx-manager] target lease restore failed pid=%d tid=%.*s",
                 static_cast<int>(pid), static_cast<int>(title_id.size()),
                 title_id.data());
       return {onion::sprx::AccessStatus::RestoreFailed, {}};
     }
-
-    LOG_DEBUG("[sprx-manager] restored ucred pid=%d tid=%.*s uid=%u",
-              static_cast<int>(pid), static_cast<int>(title_id.size()),
-              title_id.data(), static_cast<unsigned int>(snap.uid));
+    (void)guard;
     return {onion::sprx::AccessStatus::Allowed, {}};
   }
 
 private:
-  TargetCredSnapshot snapshot_{};
+  onion::target::TargetCredManager::ExclusiveTargetGuard guard_{};
+  pid_t active_pid_ = -1;
 };
 
 struct Runtime {
@@ -541,62 +487,39 @@ onion::sprx::SprxOperationResult remove(std::string_view id) {
   return current.manager.remove(id);
 }
 
-bool wait_for_target_ready(const onion::sprx::SprxLifecycleContext &ctx) {
-  const pid_t pid = ctx.pid();
-  const std::string &title_id = ctx.title_id();
-  const auto deadline = std::chrono::steady_clock::now() +
-                        std::chrono::milliseconds(kBigAppReadyTimeoutMs);
-  bool resolved = false;
-  while (std::chrono::steady_clock::now() < deadline) {
-    if (ctx.cancelled() ||
-        g_stack_shutting_down.load(std::memory_order_acquire) ||
-        !onion_proc_is_alive(pid))
-      return false;
-    if (pt_resolve(pid, kLoadStartModuleNid) != 0 &&
-        pt_resolve(pid, kPthreadCreateNid) != 0) {
-      resolved = true;
-      break;
-    }
-    if (!ctx.sleep_ms(kBigAppReadyPollMs))
-      return false;
+bool has_auto_start_for(pid_t pid, std::string_view title_id) {
+  Runtime &current = runtime();
+  std::lock_guard<std::mutex> lock(current.mutex);
+  onion::sprx::SprxTarget observed;
+  const auto pre_check =
+      check_lifecycle_target(current, pid, title_id, &observed);
+  if (pre_check == onion::sprx::LifecycleTargetCheck::Dead ||
+      pre_check == onion::sprx::LifecycleTargetCheck::Superseded) {
+    return false;
   }
-  if (!resolved) {
-    LOG_WARN("[sprx-manager] timed out waiting for libkernel NIDs pid=%d tid=%s",
-             static_cast<int>(pid), title_id.c_str());
-    return !ctx.cancelled() &&
-           !g_stack_shutting_down.load(std::memory_order_acquire) &&
-           onion_proc_is_alive(pid);
-  }
-
-  for (uint32_t elapsed = 0; elapsed < kBigAppSettleMs;
-       elapsed += kBigAppReadyPollMs) {
-    if (ctx.cancelled() ||
-        g_stack_shutting_down.load(std::memory_order_acquire) ||
-        !onion_proc_is_alive(pid))
-      return false;
-    if (!ctx.sleep_ms(kBigAppReadyPollMs))
-      return false;
-  }
-  return !ctx.cancelled() &&
-         !g_stack_shutting_down.load(std::memory_order_acquire) &&
-         onion_proc_is_alive(pid);
+  (void)current.manager.reload_catalog();
+  const auto catalog = current.manager.catalog();
+  return !catalog.startup_order(title_id).empty();
 }
 
-void execute_big_app_started(const onion::sprx::SprxLifecycleContext &ctx) {
-  const pid_t pid = ctx.pid();
-  const std::string &title_id = ctx.title_id();
-  if (!wait_for_target_ready(ctx))
-    return;
+bool are_nids_ready(pid_t pid) {
+  if (pid <= 1 || !onion_proc_is_alive(pid))
+    return false;
+  return pt_resolve(pid, kLoadStartModuleNid) != 0 &&
+         pt_resolve(pid, kPthreadCreateNid) != 0;
+}
 
+void reconcile_for_session(pid_t pid, std::string_view title_id,
+                           const onion::target::SessionCancelToken &token) {
   Runtime &current = runtime();
   for (uint32_t waited = 0; waited <= kBigAppRegisterWaitMs;
        waited += kBigAppReadyPollMs) {
-    if (ctx.cancelled() ||
+    if (token.cancelled() ||
         g_stack_shutting_down.load(std::memory_order_acquire))
       return;
     {
       std::lock_guard<std::mutex> lock(current.mutex);
-      if (ctx.cancelled())
+      if (token.cancelled())
         return;
       onion::sprx::SprxTarget observed;
       const auto check =
@@ -607,80 +530,32 @@ void execute_big_app_started(const onion::sprx::SprxLifecycleContext &ctx) {
       }
       if (check == onion::sprx::LifecycleTargetCheck::Dead ||
           check == onion::sprx::LifecycleTargetCheck::Superseded) {
-        LOG_DEBUG("[sprx-manager] skipping SPRX reconcile pid=%d tid=%s "
+        LOG_DEBUG("[sprx-manager] skipping SPRX reconcile pid=%d tid=%.*s "
                   "current_pid=%d current_tid=%s",
-                  static_cast<int>(pid), title_id.c_str(),
-                  static_cast<int>(observed.pid), observed.title_id.c_str());
+                  static_cast<int>(pid), static_cast<int>(title_id.size()),
+                  title_id.data(), static_cast<int>(observed.pid),
+                  observed.title_id.c_str());
         return;
       }
     }
-    if (waited < kBigAppRegisterWaitMs && !ctx.sleep_ms(kBigAppReadyPollMs))
-      return;
-  }
-  LOG_DEBUG("[sprx-manager] lifecycle target stayed unavailable pid=%d tid=%s",
-            static_cast<int>(pid), title_id.c_str());
-}
-
-onion::sprx::SprxLifecycleWorker &lifecycle_worker() {
-  static onion::sprx::SprxLifecycleWorker worker(execute_big_app_started);
-  return worker;
-}
-
-void on_big_app_started(pid_t pid, uint32_t app_id,
-                        std::string_view title_id) {
-  (void)app_id;
-  Runtime &current = runtime();
-  bool has_auto_start = false;
-  {
-    std::lock_guard<std::mutex> lock(current.mutex);
-    onion::sprx::SprxTarget observed;
-    const auto pre_check =
-        check_lifecycle_target(current, pid, title_id, &observed);
-    if (pre_check == onion::sprx::LifecycleTargetCheck::Dead) {
-      LOG_DEBUG("[sprx-manager] Big App exited before SPRX start pid=%d tid=%.*s",
-                static_cast<int>(pid), static_cast<int>(title_id.size()),
-                title_id.data());
+    if (waited < kBigAppRegisterWaitMs &&
+        !token.sleep_ms(kBigAppReadyPollMs)) {
       return;
     }
-    if (pre_check == onion::sprx::LifecycleTargetCheck::Superseded) {
-      LOG_DEBUG("[sprx-manager] stale Big App start pid=%d tid=%.*s current_pid=%d current_tid=%s",
-                static_cast<int>(pid), static_cast<int>(title_id.size()),
-                title_id.data(), static_cast<int>(observed.pid),
-                observed.title_id.c_str());
-      return;
-    }
-    if (pre_check == onion::sprx::LifecycleTargetCheck::PendingRegistration) {
-      LOG_DEBUG("[sprx-manager] Big App pid=%d tid=%.*s not yet registered by "
-                "ResArbitrator; scheduling async SPRX settle/reconcile",
-                static_cast<int>(pid), static_cast<int>(title_id.size()),
-                title_id.data());
-    }
-    (void)current.manager.reload_catalog();
-    const auto catalog = current.manager.catalog();
-    has_auto_start = !catalog.startup_order(title_id).empty();
   }
-  if (!has_auto_start) {
-    lifecycle_worker().cancel_all();
-    return;
-  }
-  if (!lifecycle_worker().schedule_start(pid, title_id)) {
-    LOG_ERROR("[sprx-manager] failed to schedule async SPRX start pid=%d tid=%.*s",
-              static_cast<int>(pid), static_cast<int>(title_id.size()),
-              title_id.data());
-  }
+  LOG_DEBUG("[sprx-manager] lifecycle target stayed unavailable pid=%d tid=%.*s",
+            static_cast<int>(pid), static_cast<int>(title_id.size()),
+            title_id.data());
 }
 
 void on_big_app_exited(pid_t pid, uint32_t app_id,
                        std::string_view title_id) {
-  lifecycle_worker().cancel_target(pid);
-  LOG_INFO("[sprx-manager] target exited pid=%d appid=%u tid=%.*s; cancelled pending SPRX start if active",
+  LOG_INFO("[sprx-manager] target exited pid=%d appid=%u tid=%.*s",
            static_cast<int>(pid), app_id, static_cast<int>(title_id.size()),
            title_id.data());
 }
 
 void stop() {
-  /* Join async lifecycle worker before acquiring Runtime::mutex to avoid lock inversion. */
-  lifecycle_worker().stop();
   Runtime &current = runtime();
   std::lock_guard<std::mutex> lock(current.mutex);
   current.manager.stop();
@@ -688,3 +563,13 @@ void stop() {
 }
 
 } // namespace onion::daemon::sprx_plugins
+
+bool target_kernel_read_ucred(
+    pid_t pid, onion::target::TargetCredSnapshot &out) noexcept {
+  return onion::daemon::sprx_plugins::read_ucred_snapshot(pid, out);
+}
+
+bool target_kernel_write_ucred(
+    pid_t pid, const onion::target::TargetCredSnapshot &in) noexcept {
+  return onion::daemon::sprx_plugins::write_ucred_snapshot(pid, in);
+}

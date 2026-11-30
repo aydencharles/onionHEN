@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#include "util_platform.h"
+#include <onion/target_module_info.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,7 +28,7 @@ extern "C" {
 #define ONION_MAX_PATTERN_BYTES 255
 #endif
 
-/* Section bounds (matches util_module_info_t / NineS util_module_info_t) */
+/* Section bounds (matches util_module_info_t) */
 #ifndef MODULE_INFO_MAX_SECTIONS
 #define MODULE_INFO_MAX_SECTIONS UTIL_MODULE_INFO_MAX_SECTIONS
 #endif
@@ -83,13 +83,13 @@ typedef struct {
   onion_cheat_entry_t *cheats;
 } onion_cheat_file_t;
 
+size_t onion_cheat_copy_utf8(char *out, size_t out_size, const char *value);
+void onion_cheat_secure_zero(void *ptr, size_t len);
 void onion_cheat_file_clear(onion_cheat_file_t *f);
 /** Append unique non-empty author; returns 0 on success/duplicate, -1 if full/invalid. */
 int onion_cheat_file_add_author(onion_cheat_file_t *f, const char *author);
 int onion_cheat_file_ensure_cheat(onion_cheat_file_t *f);
 int onion_cheat_entry_ensure_patch(onion_cheat_entry_t *e);
-
-/* Load path: onion::cheats::CheatParserFactory / CheatRepository (C++ only). */
 
 #ifdef __cplusplus
 }

@@ -101,8 +101,6 @@ public:
   // High-level commands
   int get_daemon_pid();
   IPC_Ret toggle_setting(DaemonCommands cmd, bool turn_on);
-  /** Push a fresh console system language to util for live re-apply. */
-  bool set_system_language(int language);
   void kill_daemon();
   /** Crit Unix IPC: util → restart ShellUI → daemon exit (BREW_SHUTDOWN_STACK). */
   void shutdown_stack();
@@ -125,9 +123,14 @@ public:
                       bool enabled, std::string &patch_status, int pid = 0,
                       int appid = 0, const std::string &process = {},
                       uint64_t generation = 0);
-  bool apply_game_patches(int pid, uint32_t appid, const std::string &tid,
-                          const std::string &process, std::string &status);
-  bool clear_game_patches(int pid, const std::string &tid);
+  bool compile_launch_patches(const std::string &tid,
+                              const std::string &process,
+                              std::string &out_json);
+  bool sync_target_patches(const std::string &request_json,
+                           std::string &out_json);
+  bool toggle_target_patch(const std::string &request_json,
+                           std::string &out_json);
+  bool clear_target_patches(int pid, const std::string &tid);
   bool download_cheats(const char *catalog, const char *mirror,
                        std::string &out);
   bool cheat_sync_status(std::string &out);

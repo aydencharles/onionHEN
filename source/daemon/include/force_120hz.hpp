@@ -8,13 +8,19 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <sys/types.h>
+
+#include <onion/target_coordinator.hpp>
 
 namespace onion::daemon::force_120hz {
 
 void init(uint32_t fw_major, bool enabled);
 void sync_settings(bool enabled);
-void on_big_app_started(pid_t pid, const std::string &title_id);
+bool want_game_hooks(std::string_view title_id);
+bool is_videoout_mapped(pid_t pid);
+onion::target::Force120HzStageResult
+apply_game_hooks_locked(pid_t pid, const std::string &title_id);
 void on_big_app_exited(pid_t pid);
 
 } // namespace onion::daemon::force_120hz

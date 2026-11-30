@@ -13,24 +13,10 @@ void* remote_pthread_join = NULL;
 SCEFunctions sce_functions = {0};
 
 /*
- * Scoped PTRACE_AUTHID for the inject_elf() window (not DEBUG_AUTHID).
- * Elevate once via set_ucred_to_ptrace(); restore on every exit. No per-call
- * flip inside sys_ptrace (see libonion_elfldr pt.c).
+ * Scoped reference-counted PTRACE_AUTHID for the inject_elf() window via
+ * onion_ptrace_auth_acquire/release so concurrent ptrace users inside daemon
+ * never clobber each other's saved authid.
  */
-static int read_self_authid(uint64_t *authid_out)
-{
-    if (!authid_out) {
-        return -1;
-    }
-
-    *authid_out = kernel_get_ucred_authid(getpid());
-    return (*authid_out != 0) ? 0 : -1;
-}
-
-static int write_self_authid(uint64_t authid)
-{
-    return kernel_set_ucred_authid(getpid(), authid);
-}
 
 
 int __attribute__((section(".stager_shellcode$1")))  stager(SCEFunctions* functions)
@@ -98,8 +84,7 @@ void init_remote_function_pointers(pid_t pid)
 int inject_elf(struct proc* proc, void* elf)
 {
     int status = true;
-    uint64_t original_authid = 0;
-    int ptrace_authid_changed = 0;
+    int ptrace_auth_acquired = 0;
     uint64_t sce_ptr_mem;
     uint64_t shellcode_size = get_shellcode_size();
 
@@ -113,18 +98,13 @@ int inject_elf(struct proc* proc, void* elf)
         goto exit;
     }
 
-    /* Scoped PTRACE_AUTHID for attach/load only (not DEBUG_AUTHID). */
-    if (read_self_authid(&original_authid) == 0)
+    if (!onion_ptrace_auth_acquire())
     {
-        ptrace_authid_changed = 1;
-        LOG_DEBUG("[+] inject: backup authid=0x%lx",
-                    (unsigned long)original_authid);
+        LOG_ERROR("[-] inject: onion_ptrace_auth_acquire failed");
+        status = false;
+        goto exit;
     }
-    else
-    {
-        LOG_ERROR("[-] inject: authid backup failed (continuing)");
-    }
-    set_ucred_to_ptrace();
+    ptrace_auth_acquired = 1;
 
     if (pt_attach(proc->pid) < 0)
     {
@@ -236,18 +216,10 @@ detach:
     LOG_DEBUG("[+] ELF injection finished! [+]");
     LOG_DEBUG("[+] Detached [+]");
 exit:
-    if (ptrace_authid_changed)
+    if (ptrace_auth_acquired)
     {
-        if (write_self_authid(original_authid) == 0)
-        {
-            LOG_DEBUG("[+] inject: restored authid=0x%lx",
-                        (unsigned long)original_authid);
-        }
-        else
-        {
-            LOG_ERROR("[-] inject: authid restore failed authid=0x%lx",
-                        (unsigned long)original_authid);
-        }
+        onion_ptrace_auth_release();
+        LOG_DEBUG("[+] inject: released ptrace authid [+]");
     }
     return status;
 }

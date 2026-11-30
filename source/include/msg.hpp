@@ -72,16 +72,16 @@ enum DaemonCommands : unsigned int {
   BREW_UTIL_UNUSED_SHADOWMOUNT_TOGGLE = 0x8000016u,
   BREW_UTIL_UNUSED_SHADOWMOUNT_STATUS = 0x8000017u,
   BREW_UTIL_UNUSED_DPI_STATUS = 0x8000018u,
-  // Daemon pushes a live console system language so util re-applies it without
-  // needing a SystemService query (util is under PTRACE_AUTHID after launch).
-  BREW_UTIL_SET_SYSTEM_LANG = 0x8000019u,
+  // Former language push ordinal; util now keeps normal credentials and queries
+  // SceSystemService directly without PTRACE_AUTHID.
+  BREW_UTIL_UNUSED_SET_SYSTEM_LANG = 0x8000019u,
 
-  // Standalone XML Game Patch management (distinct lifecycle from runtime cheats).
+  // Standalone XML Game Patch management (userland catalog/compiler in util).
   BREW_UTIL_LIST_PATCH_GAMES = 0x800001Au,
   BREW_UTIL_GET_GAME_PATCHES = 0x800001Bu,
   BREW_UTIL_SET_GAME_PATCH = 0x800001Cu,
-  BREW_UTIL_APPLY_GAME_PATCHES = 0x800001Du,
-  BREW_UTIL_CLEAR_GAME_PATCHES = 0x800001Eu,
+  BREW_UTIL_COMPILE_LAUNCH_PATCHES = 0x800001Du,
+  BREW_UTIL_UNUSED_CLEAR_GAME_PATCHES = 0x800001Eu,
 
   // Crit daemon plugin management. Payloads contain only validated plugin IDs;
   // filesystem paths never cross the IPC boundary.
@@ -101,6 +101,11 @@ enum DaemonCommands : unsigned int {
   BREW_SPRX_RELOAD = 0x9000114u,
   BREW_SPRX_BIND_TARGET = 0x9000115u,
   BREW_SPRX_SET_AUTO_START = 0x9000116u,
+
+  // Crit daemon TargetPatchEngine RPCs (sole process executing target memory patches).
+  BREW_TARGET_PATCH_SYNC = 0x9000120u,
+  BREW_TARGET_PATCH_TOGGLE = 0x9000121u,
+  BREW_TARGET_PATCH_CLEAR = 0x9000122u,
 
   // Legacy: manual elfldr launch removed (embedded 9020 is bootstrapper-managed)
   BREW_UTIL_LAUNCH_ELFLDR = 0xE1F1D8u,

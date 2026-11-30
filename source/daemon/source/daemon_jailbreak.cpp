@@ -26,6 +26,7 @@
 #include "daemon_ops.hpp"
 #include "app_lifecycle_runtime.hpp"
 #include "globalconf.hpp"
+#include "target_patch_runtime.hpp"
 
 #include <onion/app_jailbreak_policy.hpp>
 #include <onion/app_lifecycle.hpp>
@@ -193,7 +194,7 @@ uint64_t jb_read_authid(pid_t pid) {
  * Uses ps5-payload-sdk kernel helpers so it tracks the FW symbols the HEN
  * already resolved into KERNEL_ADDRESS_*.
  */
-bool jb_apply_privileges(pid_t pid, bool escape_sandbox) {
+bool jb_apply_elevated_ucred(pid_t pid, bool clear_ngroups) {
   static const uint8_t kFullCaps[16] = {
       0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
       0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -216,12 +217,15 @@ bool jb_apply_privileges(pid_t pid, bool escape_sandbox) {
   (void)kernel_set_ucred_ruid(pid, 0);
   (void)kernel_set_ucred_svuid(pid, 0);
   (void)kernel_set_ucred_rgid(pid, 0);
+  (void)kernel_set_ucred_svgid(pid, 0);
 
-  /* cr_ngroups is not exposed by SDK helpers; its ucred offset is 0x10. */
-  const intptr_t ucred = kernel_get_proc_ucred(pid);
-  if (ucred) {
-    const uint32_t ngroups = 0;
-    (void)kernel_copyin(&ngroups, ucred + 0x10, sizeof(ngroups));
+  if (clear_ngroups) {
+    /* cr_ngroups is not exposed by SDK helpers; its ucred offset is 0x10. */
+    const intptr_t ucred = kernel_get_proc_ucred(pid);
+    if (ucred) {
+      const uint32_t ngroups = 0;
+      (void)kernel_copyin(&ngroups, ucred + 0x10, sizeof(ngroups));
+    }
   }
 
   if (kernel_set_ucred_authid(pid, kJbAuthId) != 0) {
@@ -249,25 +253,26 @@ bool jb_apply_privileges(pid_t pid, bool escape_sandbox) {
     return false;
   }
 
-  if (escape_sandbox) {
-    const intptr_t root = kernel_get_root_vnode();
-    if (root == 0) {
-      LOG_ERROR("[JB] kernel_get_root_vnode()=0 - cannot escape sandbox");
-      return false;
-    }
-    if (kernel_set_proc_rootdir(pid, root) != 0) {
-      LOG_ERROR("[JB] kernel_set_proc_rootdir failed pid=%d",
-                static_cast<int>(pid));
-      return false;
-    }
-    if (kernel_set_proc_jaildir(pid, root) != 0) {
-      LOG_ERROR("[JB] kernel_set_proc_jaildir failed pid=%d",
-                static_cast<int>(pid));
-      return false;
-    }
-  }
-
   return kernel_get_ucred_uid(pid) == 0;
+}
+
+bool jb_escape_proc_root(pid_t pid) {
+  const intptr_t root = kernel_get_root_vnode();
+  if (root == 0) {
+    LOG_ERROR("[JB] kernel_get_root_vnode()=0 - cannot escape sandbox");
+    return false;
+  }
+  if (kernel_set_proc_rootdir(pid, root) != 0) {
+    LOG_ERROR("[JB] kernel_set_proc_rootdir failed pid=%d",
+              static_cast<int>(pid));
+    return false;
+  }
+  if (kernel_set_proc_jaildir(pid, root) != 0) {
+    LOG_ERROR("[JB] kernel_set_proc_jaildir failed pid=%d",
+              static_cast<int>(pid));
+    return false;
+  }
+  return true;
 }
 
 bool path_is_directory(const std::string &path) {
@@ -1352,7 +1357,8 @@ private:
                   path.c_str());
         return false;
       }
-      ok = jb_apply_privileges(target_pid, /*escape_sandbox=*/true);
+      ok = onion::daemon::target_runtime::cred_manager()
+               .apply_permanent_jailbreak(target_pid, /*escape_sandbox=*/true);
       break;
     }
 
@@ -1528,6 +1534,29 @@ void app_jailbreak_set_enabled(bool enabled) {
     LOG_INFO("[JB] app jailbreak listener %s",
              enabled ? "enabled" : "disabled");
   }
+}
+
+bool target_kernel_is_alive(pid_t pid) noexcept {
+  return pid > 1 && onion_proc_is_alive(pid) && kernel_get_proc(pid) != 0;
+}
+
+bool target_kernel_apply_elevated(pid_t pid, bool clear_ngroups) noexcept {
+  return jb_apply_elevated_ucred(pid, clear_ngroups);
+}
+
+bool target_kernel_escape_root(pid_t pid) noexcept {
+  return jb_escape_proc_root(pid);
+}
+
+bool app_jailbreak_expects_target(std::string_view title_id) noexcept {
+  if (!jb_listener_enabled.load(std::memory_order_acquire) || title_id.empty())
+    return false;
+  (void)load_settings();
+  const onion::Settings current = g_settings.snapshot();
+  if (!current.app_jailbreak_enabled)
+    return false;
+  return onion::app_jailbreak::is_whitelisted(
+      std::string(title_id), current.app_jailbreak_allowlist);
 }
 
 bool app_jailbreak_on_big_app_started(pid_t pid, uint32_t app_id,

@@ -15,7 +15,7 @@
 #include "cheats/cheat_code_cave.hpp"
 #include "cheats/cheat_master.hpp"
 #include "cheats/i_memory_backend.hpp"
-#include "util_platform.h"
+#include <onion/target_module_info.h>
 
 extern "C" {
 }
@@ -544,8 +544,11 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
   }
 
   auto &entry = file.cheats[index];
-  const ICheatRuntime &runtime =
-      runtime_ != nullptr ? *runtime_ : default_cheat_runtime();
+  if (runtime_ == nullptr) {
+    status = status_tr("notify.cheats.backend_unavailable", entry.name);
+    return -1;
+  }
+  const ICheatRuntime &runtime = *runtime_;
   const std::string owner = owner_for(file, index, source_key);
   const uint32_t fw = runtime.firmware_major();
   if (fw == 0) {
@@ -1108,5 +1111,17 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
   return 0;
 }
 void CheatApplier::clear_ownership() { active_ranges_.clear(); }
+
+void CheatApplier::clear_source_ownership(const std::string &source_key) {
+  if (source_key.empty()) {
+    return;
+  }
+  active_ranges_.erase(
+      std::remove_if(active_ranges_.begin(), active_ranges_.end(),
+                     [&](const ActiveRange &range) {
+                       return range.source_key == source_key;
+                     }),
+      active_ranges_.end());
+}
 
 } // namespace onion::cheats

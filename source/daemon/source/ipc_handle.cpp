@@ -11,6 +11,7 @@
 #include "globalconf.hpp"
 #include "plugin_manager_runtime.hpp"
 #include "sprx_plugin_manager_runtime.hpp"
+#include "target_patch_runtime.hpp"
 #include <msg.hpp>
 #include <atomic>
 #include <string>
@@ -174,6 +175,28 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
         onion::daemon::sprx_plugins::reload_catalog();
     reply(sender_app, !result.success,
           result.success ? std::string("ok") : result.error);
+    break;
+  }
+  case BREW_TARGET_PATCH_SYNC: {
+    bool err = true;
+    const std::string resp =
+        onion::daemon::target_runtime::handle_patch_sync_rpc(my_json.get(), err);
+    reply(sender_app, err, resp);
+    break;
+  }
+  case BREW_TARGET_PATCH_TOGGLE: {
+    bool err = true;
+    const std::string resp =
+        onion::daemon::target_runtime::handle_patch_toggle_rpc(my_json.get(),
+                                                               err);
+    reply(sender_app, err, resp);
+    break;
+  }
+  case BREW_TARGET_PATCH_CLEAR: {
+    const int pid = onion_cjson::int_item(my_json.get(), "pid", -1);
+    const char *tid = onion_cjson::string_item(my_json.get(), "tid", "");
+    onion::daemon::target_runtime::handle_patch_clear(pid, tid ? tid : "");
+    reply(sender_app, false, "ok");
     break;
   }
   case BREW_SPRX_SET_ENABLED:

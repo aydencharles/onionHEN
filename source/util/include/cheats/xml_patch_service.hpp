@@ -21,11 +21,11 @@
 #include <string>
 #include <vector>
 
-#include "cheats/cheat_applier.hpp"
 #include "cheats/cheat_engine.h"
 #include "cheats/cheat_repository.hpp"
 #include "cheats/cheat_types.hpp"
 #include "cheats/i_cheat_runtime.hpp"
+#include "cheats/target_patch_client.hpp"
 
 namespace onion::cheats {
 
@@ -127,6 +127,15 @@ public:
                       std::string &status);
 
   /**
+   * Compile all persistently enabled XML patches for @p game + @p process_name
+   * into a compact JSON+hex payload consumed by daemon's BigAppSessionCoordinator.
+   * Pure userland disk/XML parse — never touches target memory or kernel state.
+   */
+  int compile_launch_patches(const GameKey &game,
+                             const std::string &process_name,
+                             std::string &out_json) const;
+
+  /**
    * Auto-apply all persistently enabled XML patches when a Big App starts.
    * Returns 0 on fast no-op or completion, negative only on invalid arguments.
    */
@@ -152,24 +161,21 @@ private:
   struct RuntimeSession {
     GameKey game;
     ProcessIdentity process;
-    game_context_t context{};
     std::vector<std::unique_ptr<LoadedXmlFile>> files;
-    CheatApplier applier;
-
-    explicit RuntimeSession(const ICheatRuntime *rt) : applier(rt) {}
   };
 
   bool is_pid_alive(pid_t pid) const;
   int load_matching_xml_locked(const GameKey &game,
                             std::vector<std::unique_ptr<LoadedXmlFile>> &out) const;
   bool ensure_runtime_locked(const GameKey &game, const ProcessIdentity &process);
-  void sync_runtime_enabled_from_state_locked(const PatchStateMap &state);
+  bool sync_runtime_files_locked(RuntimeSession &session);
   bool wait_for_module(pid_t pid, int32_t appid, const char *module_name) const;
 
   std::string xml_dir_;
   std::string state_dir_;
   const ICheatRuntime *runtime_backend_ = nullptr;
   PidAliveFn pid_alive_;
+  std::unique_ptr<ITargetPatchClient> patch_client_;
   int module_wait_timeout_ms_ = 2500;
   int module_wait_poll_ms_ = 50;
 

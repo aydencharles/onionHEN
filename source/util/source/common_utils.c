@@ -19,7 +19,6 @@ along with this program; see the file COPYING. If not, see
 #include <unistd.h>
 #include <sys/signal.h>
 #include <sys/stat.h>
-#include <freebsd-helper.h>
 #include <libgen.h>
 #include <ps5/klog.h>
 #include <onion/platform.h>
@@ -38,15 +37,8 @@ int launch_app(const char *titleId);
 int sceSystemServiceGetAppId(const char *title_id);
 void free(void *ptr);
 void *malloc(size_t size);
-int elfldr_set_procname(pid_t pid, const char* name);
-
 int sceKernelGetProcessName(int pid, char *name);
 int sceKernelGetAppInfo(int pid, app_info_t *title);
-
-/* OnionHEN: user payloads launch exclusively via private elfldr :9020.
- * ptrace attach/mmap: libonion_elfldr (pt_attach / pt_mmap). Authid is raised
- * once in util main via set_ucred_to_ptrace(), not flipped per ptrace call.
- */
 
 /*
  * Thin wrapper over the shared helper; returns 0 when the console has a

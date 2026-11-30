@@ -19,7 +19,7 @@ public:
 
 class MemoryBackendFactory {
 public:
-  /** Pick backend from Prospero FW major (util_system_fw_major). */
+  /** Pick backend from Prospero FW major. */
   static std::unique_ptr<IMemoryBackend> create(uint32_t fw_major);
 };
 

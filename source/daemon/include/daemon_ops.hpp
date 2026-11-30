@@ -7,9 +7,11 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <sys/types.h>
 #include <msg.hpp>
 #include <onion/ipc_server.hpp>
+#include <onion/target_coordinator.hpp>
 
 // clientArgs alias
 using clientArgs = onion::IpcClientArgs;
@@ -53,8 +55,16 @@ void *fan_maintenance_thread(void *args) noexcept;
 void *fps_sampler_thread(void *args) noexcept;
 /** V-sync FPS sampler: feeds the FPS sampler when render counters are invalid. */
 void *vsync_fps_sampler_thread(void *args) noexcept;
-/** Live console-language poll: pushes language changes to util over IPC. */
-void *system_language_poll_thread(void *args) noexcept;
+
+/* Target kernel adapters backing TargetCredManager. */
+bool target_kernel_is_alive(pid_t pid) noexcept;
+bool target_kernel_read_ucred(pid_t pid,
+                              onion::target::TargetCredSnapshot &out) noexcept;
+bool target_kernel_write_ucred(
+    pid_t pid, const onion::target::TargetCredSnapshot &in) noexcept;
+bool target_kernel_apply_elevated(pid_t pid, bool clear_ngroups) noexcept;
+bool target_kernel_escape_root(pid_t pid) noexcept;
+bool app_jailbreak_expects_target(std::string_view title_id) noexcept;
 
 /**
  * Tear down OnionHEN userland (does not return). Caller should reply to IPC first.

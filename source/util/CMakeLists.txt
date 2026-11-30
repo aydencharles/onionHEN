@@ -49,13 +49,12 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   # miniz / sha256 / mc4 headers live beside their vendored .c files.
   "${ONIONHEN_THIRD_PARTY_DIR}/cheat_support"
   "${ONIONHEN_THIRD_PARTY_DIR}/keystone/include"
-  "${PROJECT_ROOT}/libhijacker/include"
+  "${PROJECT_ROOT}/libonion_patch/include"
   "${PROJECT_ROOT}/libonion_settings/include"
   "${PROJECT_ROOT}/libonion_ipc/include"
   "${PROJECT_ROOT}/libonion_proc/include"
   "${PROJECT_ROOT}/libonion_platform/include"
   "${PROJECT_ROOT}/libonion_payload/include"
-  "${PROJECT_ROOT}/libonion_elfldr/include"
   "${PROJECT_ROOT}/include"
 )
 # CBC for MC4 / ShnExt AES
@@ -88,18 +87,17 @@ target_link_directories(${PROJECT_NAME} PUBLIC
   "${PS5_PAYLOAD_SDK}/target/lib"
 )
 target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--gc-sections" "-Wl,--icf=safe")
-add_dependencies(${PROJECT_NAME} hijacker onion_settings onion_ipc onion_proc onion_platform onion_payload onion_ready onion_elfldr)
+add_dependencies(${PROJECT_NAME} onion_patch onion_settings onion_ipc onion_proc onion_platform onion_payload onion_ready)
 # keystone: ShnExt ASM only
 target_link_libraries(${PROJECT_NAME} PUBLIC
+    onion_patch
     onion_ipc
     onion_settings
     onion_proc
     onion_platform
     onion_payload
     onion_ready
-    onion_elfldr
     keystone
-    hijacker
     SceSystemService
     SceUserService
     SceNotification

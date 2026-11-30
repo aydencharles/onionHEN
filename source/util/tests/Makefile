@@ -25,6 +25,7 @@ COMMON_FLAGS := -Wall -Wextra -g -O0 $(DEPFLAGS) -DONION_HOST_TEST=1 -DCBC=1 \
 	-I$(UTIL_ROOT)/include \
 	-I$(UTIL_ROOT)/tests \
 	-I$(REPO_ROOT)/source/include \
+	-I$(REPO_ROOT)/source/libonion_patch/include \
 	-I$(REPO_ROOT)/source/libonion_settings/include \
 	-I$(REPO_ROOT)/source/libonion_platform/include \
 	-I$(REPO_ROOT)/source/libonion_payload/include \
@@ -79,6 +80,7 @@ PROD_C_SRCS := \
 	$(REPO_ROOT)/source/libonion_payload/source/payload.c \
 	$(REPO_ROOT)/source/libonion_payload/source/payload_config.c \
 	$(REPO_ROOT)/source/libonion_conflict/source/conflict.c \
+	$(REPO_ROOT)/source/libonion_patch/source/cheat_file_model.c \
 	$(REPO_ROOT)/source/unpacker/source/bootstrap_cache.c
 
 PROD_CXX_SRCS := \
@@ -89,7 +91,7 @@ PROD_CXX_SRCS := \
 	$(UTIL_ROOT)/source/cheats/shn_ext_cheat_parser.cpp \
 	$(UTIL_ROOT)/source/cheats/cheat_parser_factory.cpp \
 	$(UTIL_ROOT)/source/cheats/cheat_repository.cpp \
-	$(UTIL_ROOT)/source/cheats/cheat_applier.cpp \
+	$(UTIL_ROOT)/source/cheats/target_patch_client.cpp \
 	$(UTIL_ROOT)/source/cheats/cheat_service.cpp \
 	$(UTIL_ROOT)/source/cheats/xml_patch_service.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/catalog_hen_collection.cpp \
@@ -180,6 +182,7 @@ TEST_CXX_SRCS := \
 	test_hook_lifecycle.cpp \
 	test_startup_guard.cpp \
 	test_xml_patch_service.cpp \
+	test_target_coordinator.cpp \
 	test_hotpatch.cpp \
 	test_x64_relocator.cpp \
 	test_main.cpp
@@ -197,6 +200,7 @@ PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_ready/ready.o
 PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_payload/payload.o
 PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_payload/payload_config.o
 PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_conflict/conflict.o
+PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_patch/cheat_file_model.o
 PROD_C_OBJS += $(BUILD_DIR)/prod/unpacker/bootstrap_cache.o
 PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_detour/hde64.o
 
@@ -205,6 +209,9 @@ CHEAT_SUPPORT_OBJS := $(patsubst $(THIRD_PARTY_ROOT)/cheat_support/%.c,$(BUILD_D
 
 PROD_CXX_OBJS := $(patsubst $(UTIL_ROOT)/%.cpp,$(BUILD_DIR)/prod/%.o,$(filter $(UTIL_ROOT)/%,$(PROD_CXX_SRCS)))
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/third_party/cjson.o
+PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_patch/cheat_applier.o
+PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_patch/patch_engine.o
+PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_patch/target_coordinator.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_settings/settings.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_ipc/ipc_client.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_ipc/ipc_server.o
@@ -473,6 +480,14 @@ $(BUILD_DIR)/prod/libonion_payload/%.o: $(REPO_ROOT)/source/libonion_payload/sou
 $(BUILD_DIR)/prod/libonion_conflict/conflict.o: $(REPO_ROOT)/source/libonion_conflict/source/conflict.c | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/prod/libonion_patch/cheat_file_model.o: $(REPO_ROOT)/source/libonion_patch/source/cheat_file_model.c | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/prod/libonion_patch/%.o: $(REPO_ROOT)/source/libonion_patch/source/%.cpp | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/prod/unpacker/%.o: $(REPO_ROOT)/source/unpacker/source/%.c | $(BUILD_DIR)
 	@mkdir -p $(dir $@)

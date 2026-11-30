@@ -347,21 +347,6 @@ IPC_Ret IPC_Client::toggle_setting(DaemonCommands cmd, bool turn_on) {
   return IPC_Ret::NO_ERROR;
 }
 
-bool IPC_Client::set_system_language(int language) {
-  if (!require_util("set_system_language")) {
-    return false;
-  }
-  cJSON *j = cJSON_CreateObject();
-  cJSON_AddNumberToObject(j, "lang", language);
-  const std::string json = json_object_str(j);
-  std::string ipc_msg;
-  if (!ipc_send_command(BREW_UTIL_SET_SYSTEM_LANG, ipc_msg, json)) {
-    LOG_ERROR("Failed to push system language %d", language);
-    return false;
-  }
-  return true;
-}
-
 void IPC_Client::kill_daemon() {
   std::string ipc_msg;
   ipc_send_command(BREW_KILL_DAEMON, ipc_msg);
@@ -576,32 +561,49 @@ bool IPC_Client::set_game_patch(const std::string &tid,
   return true;
 }
 
-bool IPC_Client::apply_game_patches(int pid, uint32_t appid,
-                                    const std::string &tid,
-                                    const std::string &process,
-                                    std::string &status) {
-  if (!require_util("apply_game_patches")) {
+bool IPC_Client::compile_launch_patches(const std::string &tid,
+                                        const std::string &process,
+                                        std::string &out_json) {
+  if (!require_util("compile_launch_patches")) {
     return false;
   }
   cJSON *j = cJSON_CreateObject();
-  cJSON_AddNumberToObject(j, "pid", pid);
-  cJSON_AddNumberToObject(j, "appid", static_cast<double>(appid));
   cJSON_AddStringToObject(j, "tid", tid.c_str());
   if (!process.empty()) {
     cJSON_AddStringToObject(j, "process", process.c_str());
   }
   std::string json = json_object_str(j);
-  constexpr int kApplyTimeoutMs = 6000;
-  if (!ipc_send_command(BREW_UTIL_APPLY_GAME_PATCHES, status, json,
-                        kApplyTimeoutMs)) {
-    LOG_WARN("apply_game_patches IPC failed for %s pid=%d", tid.c_str(), pid);
+  constexpr int kCompileTimeoutMs = 2000;
+  if (!ipc_send_command(BREW_UTIL_COMPILE_LAUNCH_PATCHES, out_json, json,
+                        kCompileTimeoutMs)) {
+    LOG_WARN("compile_launch_patches IPC failed for %s", tid.c_str());
     return false;
   }
   return true;
 }
 
-bool IPC_Client::clear_game_patches(int pid, const std::string &tid) {
-  if (!require_util("clear_game_patches")) {
+bool IPC_Client::sync_target_patches(const std::string &request_json,
+                                     std::string &out_json) {
+  if (!require_crit("sync_target_patches")) {
+    return false;
+  }
+  constexpr int kSyncTimeoutMs = 5000;
+  return ipc_send_command(BREW_TARGET_PATCH_SYNC, out_json, request_json,
+                          kSyncTimeoutMs);
+}
+
+bool IPC_Client::toggle_target_patch(const std::string &request_json,
+                                     std::string &out_json) {
+  if (!require_crit("toggle_target_patch")) {
+    return false;
+  }
+  constexpr int kToggleTimeoutMs = 6000;
+  return ipc_send_command(BREW_TARGET_PATCH_TOGGLE, out_json, request_json,
+                          kToggleTimeoutMs);
+}
+
+bool IPC_Client::clear_target_patches(int pid, const std::string &tid) {
+  if (!require_crit("clear_target_patches")) {
     return false;
   }
   cJSON *j = cJSON_CreateObject();
@@ -610,8 +612,7 @@ bool IPC_Client::clear_game_patches(int pid, const std::string &tid) {
   std::string json = json_object_str(j);
   std::string out;
   constexpr int kClearTimeoutMs = 2000;
-  return ipc_send_command(BREW_UTIL_CLEAR_GAME_PATCHES, out, json,
-                          kClearTimeoutMs);
+  return ipc_send_command(BREW_TARGET_PATCH_CLEAR, out, json, kClearTimeoutMs);
 }
 
 bool IPC_Client::download_cheats(const char *catalog, const char *mirror,

@@ -79,7 +79,11 @@ static int test_util_command_base(void) {
   TEST_ASSERT_EQ_U64(0x8000018u,
                      static_cast<unsigned>(BREW_UTIL_UNUSED_DPI_STATUS));
   TEST_ASSERT_EQ_U64(0x8000019u,
-                     static_cast<unsigned>(BREW_UTIL_SET_SYSTEM_LANG));
+                     static_cast<unsigned>(BREW_UTIL_UNUSED_SET_SYSTEM_LANG));
+  TEST_ASSERT_EQ_U64(0x800001Du,
+                     static_cast<unsigned>(BREW_UTIL_COMPILE_LAUNCH_PATCHES));
+  TEST_ASSERT_EQ_U64(0x800001Eu,
+                     static_cast<unsigned>(BREW_UTIL_UNUSED_CLEAR_GAME_PATCHES));
   return 0;
 }
 
@@ -112,6 +116,12 @@ static int test_plugin_commands_stable(void) {
   TEST_ASSERT_EQ_U64(0x9000115u, static_cast<unsigned>(BREW_SPRX_BIND_TARGET));
   TEST_ASSERT_EQ_U64(0x9000116u,
                      static_cast<unsigned>(BREW_SPRX_SET_AUTO_START));
+  TEST_ASSERT_EQ_U64(0x9000120u,
+                     static_cast<unsigned>(BREW_TARGET_PATCH_SYNC));
+  TEST_ASSERT_EQ_U64(0x9000121u,
+                     static_cast<unsigned>(BREW_TARGET_PATCH_TOGGLE));
+  TEST_ASSERT_EQ_U64(0x9000122u,
+                     static_cast<unsigned>(BREW_TARGET_PATCH_CLEAR));
   return 0;
 }
 

@@ -62,20 +62,11 @@ bool parse_key(const std::string &serialized, CheatKey &out) {
   return !out.source_path.empty();
 }
 
-void fill_context(const CheatRequest &request, game_context_t &out) {
-  std::memset(&out, 0, sizeof(out));
-  out.pid = request.process ? request.process->pid : 0;
-  out.appid = request.process ? request.process->appid : 0;
-  std::snprintf(out.title_id, sizeof(out.title_id), "%s",
-                request.game.title_id.c_str());
-  std::snprintf(out.version, sizeof(out.version), "%s",
-                request.game.version.c_str());
-  if (request.process) {
-    std::snprintf(out.process_name, sizeof(out.process_name), "%s",
-                  request.process->process_name.c_str());
+void apply_enabled_vector(onion_cheat_file_t &file,
+                          const std::vector<bool> &enabled) {
+  for (size_t i = 0; i < file.cheat_count; ++i) {
+    file.cheats[i].enabled = (i < enabled.size()) ? enabled[i] : false;
   }
-  util_game_platform_from_title_id(request.game.title_id.c_str(), out.platform,
-                                   sizeof(out.platform));
 }
 
 int load_sources(const std::vector<CheatSourceDescriptor> &sources,
@@ -110,7 +101,14 @@ CheatService &CheatService::instance() {
 }
 
 CheatService::CheatService(const ICheatRuntime *runtime, PidAliveFn pid_alive)
-    : runtime_backend_(runtime), pid_alive_(std::move(pid_alive)) {}
+    : pid_alive_(std::move(pid_alive)) {
+  if (runtime != nullptr) {
+    patch_client_ = make_local_engine_patch_client(
+        runtime, [this](pid_t p) { return is_pid_alive(p); });
+  } else {
+    patch_client_ = make_daemon_ipc_patch_client();
+  }
+}
 
 CheatService::~CheatService() {
   std::lock_guard<std::mutex> lock(mu_);
@@ -130,19 +128,76 @@ bool CheatService::is_pid_alive(pid_t pid) const {
   return onion_proc_is_alive(pid);
 }
 
+bool CheatService::sync_runtime_files_locked(RuntimeState &state) {
+  if (!patch_client_)
+    return false;
+  const auto target = to_target_desc(state.game, state.process);
+  std::vector<PatchSyncSource> specs;
+  specs.reserve(state.files.size());
+  for (const auto &loaded : state.files) {
+    specs.push_back(
+        {loaded->path, to_patch_signature(loaded->signature), &loaded->file});
+  }
+  std::map<std::string, std::vector<bool>> enabled_by_key;
+  if (!patch_client_->sync_sources(target, specs, enabled_by_key))
+    return false;
+  for (auto &loaded : state.files) {
+    const auto it = enabled_by_key.find(loaded->path);
+    if (it != enabled_by_key.end()) {
+      apply_enabled_vector(loaded->file, it->second);
+    }
+  }
+  return true;
+}
+
+bool CheatService::disable_files_locked(
+    const GameKey &game, const ProcessIdentity &process,
+    std::vector<std::unique_ptr<LoadedCheatFile>> &files,
+    const std::set<std::string> *keep_paths, const char *reason) {
+  if (!patch_client_)
+    return true;
+  bool ok = true;
+  const auto target = to_target_desc(game, process);
+  for (auto &loaded : files) {
+    if (keep_paths && keep_paths->count(loaded->path) > 0)
+      continue;
+    for (size_t index = 0; index < loaded->file.cheat_count; ++index) {
+      if (!loaded->file.cheats[index].enabled)
+        continue;
+      std::string status;
+      std::vector<bool> enabled;
+      if (patch_client_->toggle_entry(
+              target, loaded->path, to_patch_signature(loaded->signature),
+              loaded->file, static_cast<int>(index), false, status,
+              &enabled) < 0) {
+        ok = false;
+        LOG_WARN("[service] failed to disable %s index=%zu reason=%s: %s",
+                 loaded->path.c_str(), index, reason ? reason : "unknown",
+                 status.c_str());
+      } else {
+        apply_enabled_vector(loaded->file, enabled);
+      }
+    }
+  }
+  return ok;
+}
+
 void CheatService::clear_runtime_locked(bool restore_memory) {
   if (!runtime_) {
     return;
   }
   if (restore_memory) {
-    (void)disable_runtime_locked("session cleared");
+    (void)disable_files_locked(runtime_->game, runtime_->process,
+                               runtime_->files, nullptr, "session cleared");
   }
-  runtime_->applier.clear_ownership();
   runtime_.reset();
 }
 
 void CheatService::on_app_exited(pid_t pid, const std::string &title_id) {
   std::lock_guard<std::mutex> lock(mu_);
+  if (patch_client_) {
+    patch_client_->clear_target(pid, title_id);
+  }
   if (!runtime_) {
     return;
   }
@@ -155,30 +210,6 @@ void CheatService::on_app_exited(pid_t pid, const std::string &title_id) {
              static_cast<int>(runtime_->process.pid));
     clear_runtime_locked(/*restore_memory=*/false);
   }
-}
-
-bool CheatService::disable_runtime_locked(const char *reason) {
-  if (!runtime_) {
-    return true;
-  }
-  bool ok = true;
-  for (const auto &loaded : runtime_->files) {
-    for (size_t index = 0; index < loaded->file.cheat_count; ++index) {
-      if (!loaded->file.cheats[index].enabled) {
-        continue;
-      }
-      std::string status;
-      if (runtime_->applier.toggle(runtime_->context, loaded->file,
-                                    static_cast<int>(index), status,
-                                    loaded->path) < 0) {
-        ok = false;
-        LOG_WARN("[service] failed to disable %s index=%zu reason=%s: %s",
-                 loaded->path.c_str(), index, reason ? reason : "unknown",
-                 status.c_str());
-      }
-    }
-  }
-  return ok;
 }
 
 int CheatService::ensure_runtime_locked(const CheatRequest &request) {
@@ -219,23 +250,30 @@ int CheatService::ensure_runtime_locked(const CheatRequest &request) {
     }
   }
   if (unchanged) {
+    (void)sync_runtime_files_locked(*runtime_);
     return 0;
   }
 
-  /* Restore original bytes only when hot-reloading modified cheat files for the
-   * exact same live process identity; never write into dead/replaced PIDs. */
-  clear_runtime_locked(/*restore_memory=*/same_live_process);
-  auto next = std::make_unique<RuntimeState>(runtime_backend_);
+  /* Restore bytes for any removed sources on the same live process; modified
+   * sources in the new set are restored atomically by TargetPatchEngine::upsert_source. */
+  if (same_live_process && runtime_) {
+    std::set<std::string> next_paths;
+    for (const auto &s : sources)
+      next_paths.insert(s.path);
+    (void)disable_files_locked(runtime_->game, runtime_->process,
+                               runtime_->files, &next_paths,
+                               "hot-reload removed source");
+  }
+  clear_runtime_locked(/*restore_memory=*/false);
+  auto next = std::make_unique<RuntimeState>();
   next->game = request.game;
   next->process = requested;
   next->session_id = "cheat-" + std::to_string(next_session_id_++) + "-" +
                      std::to_string(static_cast<int>(requested.pid)) + "-" +
                      std::to_string(requested.session_generation);
-  CheatRequest bound = request;
-  bound.process = next->process;
-  fill_context(bound, next->context);
-  if (load_sources(sources, next->files, request.game) < 0) {
-    LOG_ERROR("[cheats] failed to load runtime sources title='%s'",
+  if (load_sources(sources, next->files, request.game) < 0 ||
+      !sync_runtime_files_locked(*next)) {
+    LOG_ERROR("[cheats] failed to load or sync runtime sources title='%s'",
               request.game.title_id.c_str());
     return -1;
   }
@@ -434,13 +472,17 @@ int CheatService::toggle(const std::string &session_id,
       return -1;
     }
     auto &entry = loaded->file.cheats[key.local_index];
-    if (entry.enabled == enabled) {
-      status = std::string(entry.name) + (enabled ? " -> enabled" : " -> disabled");
-      return 0;
+    std::vector<bool> enabled_vec;
+    const int rc = patch_client_->toggle_entry(
+        to_target_desc(runtime_->game, runtime_->process), loaded->path,
+        to_patch_signature(loaded->signature), loaded->file,
+        static_cast<int>(key.local_index), enabled, status, &enabled_vec);
+    if (!enabled_vec.empty()) {
+      apply_enabled_vector(loaded->file, enabled_vec);
+    } else if (rc == 0) {
+      entry.enabled = enabled;
     }
-    return runtime_->applier.toggle(runtime_->context, loaded->file,
-                                    static_cast<int>(key.local_index), status,
-                                    loaded->path);
+    return rc;
   }
   status = status_tr("notify.cheats.invalid_mapping");
   return -1;

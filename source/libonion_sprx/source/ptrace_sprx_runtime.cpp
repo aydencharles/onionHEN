@@ -99,30 +99,24 @@ static_assert(kBootstrapStager.size() <= kLoaderStubOffset,
 
 class ScopedPtrace {
 public:
-  explicit ScopedPtrace(pid_t pid) noexcept : pid_(pid) {
-    previous_authid_ = set_ucred_to_ptrace();
-    if (previous_authid_ == 0)
-      return;
-    if (pt_attach(pid_) == 0)
-      attached_ = true;
-  }
+  explicit ScopedPtrace(pid_t pid) noexcept : pid_(pid) { (void)attach(); }
 
   ScopedPtrace(const ScopedPtrace &) = delete;
   ScopedPtrace &operator=(const ScopedPtrace &) = delete;
 
-  ~ScopedPtrace() noexcept {
-    detach();
-    if (previous_authid_ != 0)
-      (void)set_proc_authid(getpid(), previous_authid_);
-  }
+  ~ScopedPtrace() noexcept { detach(); }
 
   bool ready() const noexcept { return attached_; }
 
   bool attach() noexcept {
     if (attached_)
       return true;
-    if (pt_attach(pid_) != 0)
+    if (!onion_ptrace_auth_acquire())
       return false;
+    if (pt_attach(pid_) != 0) {
+      onion_ptrace_auth_release();
+      return false;
+    }
     attached_ = true;
     return true;
   }
@@ -132,12 +126,12 @@ public:
       return true;
     const bool ok = pt_detach(pid_, 0) == 0;
     attached_ = false;
+    onion_ptrace_auth_release();
     return ok;
   }
 
 private:
   pid_t pid_;
-  uintptr_t previous_authid_ = 0;
   bool attached_ = false;
 };
 

@@ -21,6 +21,7 @@ extern "C" {
 #endif
 
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <onion/proc.h>
@@ -37,6 +38,9 @@ extern "C" {
  */
 uintptr_t set_ucred_to_ptrace(void);
 uintptr_t set_proc_authid(pid_t pid, uintptr_t new_authid);
+/** Thread-safe, reference-counted process PTRACE_AUTHID guard for short PT_* windows. */
+bool onion_ptrace_auth_acquire(void);
+void onion_ptrace_auth_release(void);
 uint8_t* jailbreak_process(pid_t pid);
 void jail_process(pid_t pid, uint8_t* ucred);
 

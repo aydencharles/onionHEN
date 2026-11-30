@@ -161,7 +161,9 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
   case BREW_UTIL_UNUSED_SHADOWMOUNT_STATUS:
   case BREW_UTIL_UNUSED_DPI_TOGGLE:
   case BREW_UTIL_UNUSED_DPI_STATUS:
-    /* Removed scan-now / Klog / rest-standby IPC; ordinals stay stable. */
+  case BREW_UTIL_UNUSED_SET_SYSTEM_LANG:
+  case BREW_UTIL_UNUSED_CLEAR_GAME_PATCHES:
+    /* Removed scan-now / Klog / rest-standby / legacy patch IPC; ordinals stay stable. */
     LOG_WARN("Removed-service toggle: unsupported (cmd=%u)", static_cast<unsigned>(command));
     reply(sender_app, true);
     break;
@@ -422,17 +424,19 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
     break;
   }
 
-  case BREW_UTIL_APPLY_GAME_PATCHES: {
-    const int pid = onion_cjson::int_item(my_json.get(), "pid");
-    const int appid = onion_cjson::int_item(my_json.get(), "appid");
+  case BREW_UTIL_COMPILE_LAUNCH_PATCHES: {
     const std::string title_id =
         std::string(onion_cjson::string_item(my_json.get(), "tid", ""));
     std::string proc_name =
         std::string(onion_cjson::string_item(my_json.get(), "process", ""));
+    if (!is_safe_title_id(title_id)) {
+      reply(sender_app, true, "invalid_tid");
+      break;
+    }
 
     onion::cheats::PatchStateStore store;
     if (store.count_enabled(title_id) == 0) {
-      reply(sender_app, false, "none");
+      reply(sender_app, false, "{\"sources\":[]}");
       break;
     }
 
@@ -440,56 +444,25 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
     if (util_resolve_game_version(title_id.c_str(), resolved_version,
                                   sizeof(resolved_version)) < 0 ||
         resolved_version[0] == '\0') {
-      LOG_WARN("[patches] auto-apply skipped: version unavailable for %s",
+      LOG_WARN("[patches] launch compile skipped: version unavailable for %s",
                title_id.c_str());
-      reply(sender_app, false, "no_version");
+      reply(sender_app, false, "{\"sources\":[]}");
       break;
     }
 
-    if (proc_name.empty() && pid > 0) {
-      char name[ONION_PROC_PROCESS_NAME_LEN] = {};
-      if (sceKernelGetProcessName(pid, name) == 0) {
-        proc_name = name;
-      }
-    }
     if (proc_name.empty()) {
       proc_name = "eboot.bin";
     }
 
-    onion::cheats::ProcessIdentity proc;
-    proc.pid = pid;
-    proc.appid = appid;
-    proc.process_name = proc_name;
-    proc.session_generation =
-        resolve_ipc_generation(my_json.get(), pid, true);
-
-    onion::cheats::XmlPatchApplySummary summary;
+    std::string out_json;
     auto &patches = onion::cheats::XmlPatchService::instance();
-    if (patches.apply_on_launch({title_id, resolved_version}, proc, summary) ==
-        0) {
-      const char *label = !summary.game_name.empty() ? summary.game_name.c_str()
-                                                     : title_id.c_str();
-      if (summary.applied > 0) {
-        onion_notify(true, "notify.patches.auto_applied",
-                     static_cast<int>(summary.applied), label);
-      } else if (summary.failed > 0) {
-        onion_notify(true, "notify.patches.auto_failed",
-                     static_cast<int>(summary.failed), label);
-      }
-      reply(sender_app, false, "ok");
+    patches.ensure_dirs();
+    if (patches.compile_launch_patches({title_id, resolved_version}, proc_name,
+                                       out_json) == 0) {
+      reply(sender_app, false, out_json);
     } else {
-      reply(sender_app, true, "failed");
+      reply(sender_app, false, "{\"sources\":[]}");
     }
-    break;
-  }
-
-  case BREW_UTIL_CLEAR_GAME_PATCHES: {
-    const int pid = onion_cjson::int_item(my_json.get(), "pid");
-    const std::string title_id =
-        std::string(onion_cjson::string_item(my_json.get(), "tid", ""));
-    onion::cheats::XmlPatchService::instance().on_app_exited(pid, title_id);
-    onion::cheats::CheatService::instance().on_app_exited(pid, title_id);
-    reply(sender_app, false, "ok");
     break;
   }
   case BREW_UTIL_LAUNCH_ELFLDR:
@@ -576,19 +549,6 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
     usleep(50 * 1000);
     stop_util_ipc_server();
     _exit(1337);
-    break;
-  }
-  case BREW_UTIL_SET_SYSTEM_LANG: {
-    /* Daemon can query the SystemService at runtime; util cannot (PTRACE).
-     * Re-store the raw SCE language so every consumer (notify, webui code,
-     * cheat-mirror, later ui_lang re-applies) follows it. */
-    const cJSON *lang = cJSON_GetObjectItemCaseSensitive(my_json.get(),
-                                                         "lang");
-    if (lang && cJSON_IsNumber(lang)) {
-      util_store_system_language(lang->valueint);
-      util_apply_ui_language(g_settings.snapshot().ui_lang);
-    }
-    reply(sender_app, false);
     break;
   }
   case BREW_RELOAD_SETTINGS: {

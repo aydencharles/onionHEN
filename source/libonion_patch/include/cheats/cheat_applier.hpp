@@ -6,13 +6,13 @@
 
 #include "cheats/cheat_engine.h"
 #include "cheats/i_cheat_runtime.hpp"
-#include "util_platform.h"
+#include <onion/target_module_info.h>
 
 namespace onion::cheats {
 
 /**
- * Applies / restores cheat patches against a live process.
- * Owns master-code dependency fixups and write verification.
+ * Applies / restores cheat and XML patches against a live target process.
+ * Owns master-code dependency fixups, address conflict detection, and write verification.
  */
 class CheatApplier {
 public:
@@ -26,6 +26,9 @@ public:
 
   /** Drop ownership records that cannot be associated with a live source. */
   void clear_ownership();
+
+  /** Drop ownership records belonging only to one source_key. */
+  void clear_source_ownership(const std::string &source_key);
 
 private:
   struct ActiveRange {

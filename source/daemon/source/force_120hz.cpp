@@ -1011,29 +1011,6 @@ GamePatchAttemptResult try_hook_game_process(pid_t pid,
   return GamePatchAttemptResult::Done;
 }
 
-struct RetryHookJob {
-  pid_t pid;
-  std::string title_id;
-};
-
-void *retry_hook_worker(void *arg) {
-  std::unique_ptr<RetryHookJob> job(static_cast<RetryHookJob *>(arg));
-  constexpr int kMaxAttempts = 60;
-  constexpr useconds_t kIntervalUs = 25 * 1000;
-  for (int i = 0; i < kMaxAttempts; ++i) {
-    if (!g_settings.snapshot().force_120hz || !onion_proc_is_alive(job->pid))
-      return nullptr;
-    const GamePatchAttemptResult res =
-        try_hook_game_process(job->pid, job->title_id);
-    if (res != GamePatchAttemptResult::WaitingForModules)
-      return nullptr;
-    usleep(kIntervalUs);
-  }
-  LOG_WARN("[120hz] timed out waiting for libSceVideoOut.sprx pid=%d tid=%s",
-           static_cast<int>(job->pid), job->title_id.c_str());
-  return nullptr;
-}
-
 } // namespace
 
 void init(uint32_t fw_major, bool enabled) {
@@ -1053,32 +1030,47 @@ void sync_settings(bool enabled) {
   (void)ensure_shellcore_patch_locked(enabled);
 }
 
-void on_big_app_started(pid_t pid, const std::string &title_id) {
-  if (pid <= 1 || title_id.empty())
-    return;
-  if (title_id.rfind("NPXS", 0) == 0)
-    return;
-  if (!g_settings.snapshot().force_120hz)
-    return;
+bool want_game_hooks(std::string_view title_id) {
+  if (title_id.empty() || title_id.rfind("NPXS", 0) == 0)
+    return false;
+  return g_settings.snapshot().force_120hz;
+}
+
+bool is_videoout_mapped(pid_t pid) {
+  if (pid <= 1)
+    return false;
+  uint32_t vo_handle = 0;
+  return kernel_dynlib_handle(pid, "libSceVideoOut.sprx", &vo_handle) == 0 &&
+         vo_handle != 0;
+}
+
+onion::target::Force120HzStageResult
+apply_game_hooks_locked(pid_t pid, const std::string &title_id) {
+  if (pid <= 1 || !want_game_hooks(title_id))
+    return onion::target::Force120HzStageResult::Done;
 
   {
     std::lock_guard<std::mutex> lock(g_state_mutex);
-    if (!g_hooked_pids.insert(pid).second)
-      return;
+    if (g_hooked_pids.find(pid) != g_hooked_pids.end())
+      return onion::target::Force120HzStageResult::Done;
     if (g_initialized)
       (void)ensure_shellcore_patch_locked(true);
   }
 
   const GamePatchAttemptResult res = try_hook_game_process(pid, title_id);
-  if (res == GamePatchAttemptResult::WaitingForModules) {
-    auto *job = new RetryHookJob{pid, title_id};
-    pthread_t thr{};
-    if (pthread_create(&thr, nullptr, retry_hook_worker, job) == 0) {
-      (void)pthread_detach(thr);
-    } else {
-      delete job;
-    }
+  if (res == GamePatchAttemptResult::Done) {
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    g_hooked_pids.insert(pid);
+    return onion::target::Force120HzStageResult::Done;
   }
+  if (res == GamePatchAttemptResult::Failed) {
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    g_hooked_pids.insert(pid);
+    return onion::target::Force120HzStageResult::Failed;
+  }
+  if (is_nathan_drake_collection(title_id) && is_videoout_mapped(pid))
+    return onion::target::Force120HzStageResult::WaitingForLateModule;
+  return onion::target::Force120HzStageResult::WaitingForVideoOut;
 }
 
 void on_big_app_exited(pid_t pid) {

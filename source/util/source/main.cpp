@@ -21,16 +21,11 @@ along with this program; see the file COPYING. If not, see
 #include <onion/settings.hpp>
 #include <onion/log_settings.hpp>
 #include <onion/platform.h>
-#include <onion/ucred.h>
 #include <onion/proc_query.h>
 #include <onion/ready.h>
-extern "C" {
-#include "freebsd-helper.h"
-}
 #include <cstdint>
 #include <csignal>
 #include <cstring>
-#include <hijacker/hijacker.hpp>
 #include <sys/_pthreadtypes.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -44,15 +39,12 @@ typedef struct app_info {
 } app_info_t;
 
 extern "C" {
-
-    #include "faulthandler.h"
+  #include "faulthandler.h"
   #include "common_utils.h"
-  #include <ps5/payload.h>
 
   int sceKernelGetAppInfo(pid_t pid, app_info_t * info);
   int sceKernelGetProcessName(int pid, char * out);
   int _sceApplicationGetAppId(int pid, uint32_t * appId);
-  // set_proc_authid / get_proc_by_pid: libonion_proc
 }
 
 onion::SettingsStore g_settings;
@@ -60,7 +52,6 @@ void start_ip_thread(void);
 void* ipc_loop(void* args);
 bool shellui_patch(void);
 
-uintptr_t kernel_base = 0;
 void* __stack_chk_guard = (void*)0xdeadbeef;
 
 namespace {
@@ -111,6 +102,7 @@ bool load_settings() {
     }
 
     g_settings.store(s);
+    (void)util_refresh_system_language();
     util_apply_ui_language(s.ui_lang);
 
     /* Missing file is not an error — defaults were applied. */
@@ -148,13 +140,9 @@ int main(void) {
     fault_handler_init(cleanup);
     LOG_DEBUG("   Success!");
 
-    payload_args_t* args = payload_get_args();
-    kernel_base = args->kdata_base_addr;
-    /* Preserve the launch credential context for the SystemService query;
-       util keeps PTRACE_AUTHID for its remaining lifetime. */
+    /* util runs purely unprivileged without PTRACE_AUTHID, so SystemService
+     * language queries remain available for its entire lifetime. */
     (void)util_refresh_system_language();
-    /* pt_* / code-cave require PTRACE_AUTHID (not DEBUG_AUTHID). */
-    set_ucred_to_ptrace();
 
     unlink("/data/OnionHEN/OnionHEN_util_crash.log");
 
@@ -192,11 +180,19 @@ int main(void) {
     LOG_INFO("Initializing cheat engine...");
     onion::cheats::CheatService::instance().ensure_dir();
 
+    unsigned lang_poll_ticks = 0;
     for (;;) {
         if (g_ipc_rebind_requested != 0) {
             g_ipc_rebind_requested = 0;
             LOG_INFO("rest: rebinding utility IPC listener on SIGUSR1");
             restart_util_ipc_server();
+        }
+        if (++lang_poll_ticks >= 5u) {
+            lang_poll_ticks = 0;
+            const int ui_lang = g_settings.snapshot().ui_lang;
+            if (ui_lang == 0 && util_refresh_system_language()) {
+                util_apply_ui_language(0);
+            }
         }
         sleep(1);
     }

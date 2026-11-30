@@ -36,6 +36,7 @@ extern "C" int test_trampoline_arena_suite(void);
 extern "C" int test_hook_lifecycle_suite(void);
 extern "C" int test_startup_guard_suite(void);
 extern "C" int test_xml_patch_service_suite(void);
+extern "C" int test_target_coordinator_suite(void);
 extern "C" int test_hijack_retry_suite(void);
 extern "C" int test_fault_policy_suite(void);
 extern "C" int test_ps5_settings_ui_suite(void);
@@ -98,6 +99,7 @@ int main() {
   failures += test_hook_lifecycle_suite();
   failures += test_startup_guard_suite();
   failures += test_xml_patch_service_suite();
+  failures += test_target_coordinator_suite();
   failures += test_hijack_retry_suite();
   failures += test_fault_policy_suite();
   failures += test_ps5_settings_ui_suite();

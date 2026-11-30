@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <onion/sprx_catalog.hpp>
+#include <onion/target_coordinator.hpp>
 
 namespace onion::daemon::sprx_plugins {
 
@@ -26,8 +27,10 @@ onion::sprx::SprxOperationResult bind_target(std::string_view id,
                                              onion::sprx::SprxTargetScope scope);
 /** Removes only the manifest entry; it never deletes the module file. */
 onion::sprx::SprxOperationResult remove(std::string_view id);
-void on_big_app_started(pid_t pid, uint32_t app_id,
-                        std::string_view title_id);
+bool has_auto_start_for(pid_t pid, std::string_view title_id);
+bool are_nids_ready(pid_t pid);
+void reconcile_for_session(pid_t pid, std::string_view title_id,
+                           const onion::target::SessionCancelToken &token);
 void on_big_app_exited(pid_t pid, uint32_t app_id,
                        std::string_view title_id);
 void stop();

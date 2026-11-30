@@ -92,14 +92,9 @@ Example local file `/data/OnionHEN/cheats/CUSA00001_01.00.xml`:
 </Patch>
 ```
 
-## Memory
+## Execution Boundary
 
-| FW major | Backend |
-|---------|---------|
-| `< 0x840` | mdbg |
-| `>= 0x840` | kdirect |
-
-Code cave: `pt_attach_proc` + `pt_mmap` + `kernel_mprotect`.
+`util` only parses, indexes, syncs, and compiles cheat / XML patch definitions in unprivileged userland. All target process memory R/W (`mdbg` / `kdirect`), code-cave allocation, and per-PID exclusive locking execute inside `daemon` via `libonion_patch` (`TargetPatchEngine` + `TargetCredManager`).
 
 ## Host tests (parser)
 

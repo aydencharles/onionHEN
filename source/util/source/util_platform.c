@@ -10,24 +10,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
 #include <time.h>
 #include <unistd.h>
-
-#include <ps5/kernel.h>
-
-
-/* Same as NineS SYS_dl_get_list / SYS_dl_get_info_2 */
-#ifndef SYS_dl_get_list
-#define SYS_dl_get_list 0x217
-#endif
-#ifndef SYS_dl_get_info_2
-#define SYS_dl_get_info_2 0x2cd
-#endif
 
 int sceKernelGetProcessName(int pid, char *name);
 int sceSystemServiceGetAppIdOfRunningBigApp(void);
@@ -50,9 +37,6 @@ typedef struct {
 } OrbisKernelSwVersion;
 
 int sceKernelGetProsperoSystemSwVersion(OrbisKernelSwVersion *version);
-
-#define PROC_SHARED_OBJECT_OFFSET 0x3e8
-#define SHARED_LIB_IMAGEBASE_OFFSET 0x30
 
 /* ---- firmware ----------------------------------------------------------- */
 
@@ -482,177 +466,5 @@ int util_get_running_bigapp(game_context_t *out) {
     }
     return 0;
   }
-  return -1;
-}
-
-/* ---- module lookup (NineS + eboot fallback) ----------------------------- */
-
-static int find_eboot_imagebase(pid_t pid, const char *module_name,
-                                util_module_info_t *out) {
-  intptr_t proc = 0;
-  intptr_t shared_object = 0;
-  intptr_t eboot = 0;
-  uintptr_t imagebase = 0;
-  char process_name[64];
-
-  if (module_name == NULL || out == NULL) {
-    return -1;
-  }
-  memset(process_name, 0, sizeof(process_name));
-  sceKernelGetProcessName(pid, process_name);
-  if (strcmp(module_name, "eboot") != 0 &&
-      strcmp(module_name, "eboot.bin") != 0 &&
-      strcmp(module_name, process_name) != 0) {
-    return -1;
-  }
-
-  proc = (intptr_t)kernel_get_proc(pid);
-  if (proc == 0) {
-    return -1;
-  }
-  if (kernel_copyout(proc + PROC_SHARED_OBJECT_OFFSET, &shared_object,
-                     sizeof(shared_object)) < 0 ||
-      shared_object == 0) {
-    return -1;
-  }
-  if (kernel_copyout(shared_object, &eboot, sizeof(eboot)) < 0 || eboot == 0) {
-    return -1;
-  }
-  if (kernel_copyout(eboot + SHARED_LIB_IMAGEBASE_OFFSET, &imagebase,
-                     sizeof(imagebase)) < 0 ||
-      imagebase == 0) {
-    uintptr_t fallback = 0;
-    if (kernel_copyout(eboot + 0x38, &fallback, sizeof(fallback)) < 0 ||
-        fallback == 0) {
-      return -1;
-    }
-    imagebase = fallback;
-  }
-
-  memset(out, 0, sizeof(*out));
-  snprintf(out->filename, sizeof(out->filename), "%s", module_name);
-  snprintf(out->libname, sizeof(out->libname), "%s", module_name);
-  out->handle = (uint64_t)eboot;
-  out->sections[0].vaddr = imagebase;
-  out->sections[0].prot = PROT_READ | PROT_EXEC;
-  return 0;
-}
-
-static const char *path_basename_c(const char *path) {
-  const char *slash;
-  if (path == NULL || path[0] == '\0') {
-    return "";
-  }
-  slash = strrchr(path, '/');
-  return slash != NULL ? slash + 1 : path;
-}
-
-static int module_name_matches(const util_module_info_t *mod,
-                               const char *module_name) {
-  if (mod == NULL || module_name == NULL) {
-    return 0;
-  }
-  return strcmp(mod->filename, module_name) == 0 ||
-         strcmp(mod->libname, module_name) == 0 ||
-         strcmp(path_basename_c(mod->sandboxed_path), module_name) == 0;
-}
-
-/*
- * Dynlib lookup — same matching rules as NineS get_module_info().
- * Implemented here to avoid pulling NineS freebsd-helper into util's TU.
- */
-static int dynlib_find_module(pid_t pid, const char *module_name,
-                              util_module_info_t *out) {
-  size_t num_handles = 0;
-  uintptr_t *handles = NULL;
-  size_t i;
-
-  memset(out, 0, sizeof(*out));
-  syscall(SYS_dl_get_list, pid, NULL, 0, &num_handles);
-  if (num_handles == 0) {
-    return -1;
-  }
-  handles = (uintptr_t *)calloc(num_handles, sizeof(uintptr_t));
-  if (handles == NULL) {
-    return -1;
-  }
-  syscall(SYS_dl_get_list, pid, handles, num_handles, &num_handles);
-  for (i = 0; i < num_handles; ++i) {
-    util_module_info_t tmp;
-    memset(&tmp, 0, sizeof(tmp));
-    syscall(SYS_dl_get_info_2, pid, 1, handles[i], &tmp);
-    if (module_name_matches(&tmp, module_name)) {
-      *out = tmp;
-      free(handles);
-      return 0;
-    }
-  }
-  free(handles);
-  return -1;
-}
-
-int util_find_module(pid_t pid, const char *module_name,
-                     util_module_info_t *out) {
-  if (out == NULL) {
-    return -1;
-  }
-  if (dynlib_find_module(pid, module_name, out) == 0) {
-    return 0;
-  }
-  return find_eboot_imagebase(pid, module_name, out);
-}
-
-int util_find_module_in_app(int appid, const char *module_name, pid_t *pid_out,
-                            util_module_info_t *out) {
-  void *proc_buf = NULL;
-  size_t proc_buf_size = 0;
-
-  if (module_name == NULL || out == NULL) {
-    return -1;
-  }
-
-  if (read_process_table(&proc_buf, &proc_buf_size) == 0) {
-    char *ptr = (char *)proc_buf;
-    char *end = ptr + proc_buf_size;
-
-    while (ptr < end) {
-      struct kinfo_proc *ki = (struct kinfo_proc *)ptr;
-      app_info_t app_info;
-
-      if (ki->ki_structsize <= 0) {
-        break;
-      }
-      ptr += ki->ki_structsize;
-      memset(&app_info, 0, sizeof(app_info));
-      if (sceKernelGetAppInfo(ki->ki_pid, &app_info) < 0 ||
-          (int)app_info.app_id != appid) {
-        continue;
-      }
-      if (util_find_module(ki->ki_pid, module_name, out) == 0) {
-        if (pid_out != NULL) {
-          *pid_out = ki->ki_pid;
-        }
-        free(proc_buf);
-        return 0;
-      }
-    }
-    free(proc_buf);
-  }
-
-  for (int pid = 1; pid <= 9999; ++pid) {
-    app_info_t app_info;
-    memset(&app_info, 0, sizeof(app_info));
-    if (sceKernelGetAppInfo(pid, &app_info) < 0 ||
-        (int)app_info.app_id != appid) {
-      continue;
-    }
-    if (util_find_module(pid, module_name, out) == 0) {
-      if (pid_out != NULL) {
-        *pid_out = pid;
-      }
-      return 0;
-    }
-  }
-  memset(out, 0, sizeof(*out));
   return -1;
 }

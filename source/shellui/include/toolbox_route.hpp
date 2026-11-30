@@ -22,7 +22,7 @@ enum class Page : unsigned char {
   Sprx,
   SprxConfig,         /**< per-module SPRX catalog page (sprx_<id>.xml) */
   Plugins,            /**< built-in and externally discovered plugins */
-  PluginConfig,       /**< per-plugin configuration page (kstuff.xml / plugin_<id>.xml) */
+  PluginConfig,       /**< per-plugin configuration page (plugin_<id>.xml) */
   Cheats,
   Patches,            /**< standalone XML Game Patches (running game or installed list) */
   PatchGame,          /**< per-game XML Game Patches page (patch_<TID>.xml) */

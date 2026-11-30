@@ -36,7 +36,7 @@ struct ToolboxUiState {
   std::vector<PluginInventoryItem> external_plugins;
   std::vector<SprxInventoryItem> external_sprx;
 
-  /* The plugin whose config page is active; a registry key ("kstuff"/…). */
+  /* The plugin whose config page is active; an external plugin id. */
   std::string active_plugin;
 
   struct ParentContext {

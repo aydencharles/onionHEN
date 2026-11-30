@@ -329,10 +329,6 @@ struct Settings {
   int cheats_shortcut_opt = 0;
   int toolbox_shortcut_opt = 0;
 
-  // [kstuff]
-  // Load the embedded/override kstuff payload when OnionHEN starts.
-  bool kstuff_autoload = true;
-
   // [toolbox]
   // 0 = system (default), 1 = zh-Hans, 2 = en, 3 = ar, 4 = zh-Hant,
   // 5 = ja, 6 = fr, 7 = de, 8 = ko, 9 = es, 10 = pt-BR, 11 = it,

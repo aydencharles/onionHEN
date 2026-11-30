@@ -30,30 +30,27 @@ OnionHEN 是 PS5 的 All-in-One Homebrew Enabler，提供提权、后台服务�
         │  2. remount /system、/system_ex
         │  3. unmount /update（阻止系统更新）
         │  4. 经 9021 启动内嵌 onion_elfldr.elf（监听 9020）
-        │  5. 将内嵌 ELF 字节经 9020 顺序启动：util → kstuff → daemon
+        │  5. 将内嵌 ELF 字节经 9020 顺序启动：util → daemon
         │  6. 扫描并启动 /data/OnionHEN/plugins/ 下带 descriptor 的 .elf
         ▼
-┌───────────────┬────────────────┬──────────────────┐
-│  util.elf     │  kstuff.elf    │  daemon.elf      │
-│  工具服务守护 │  fself / fpkg  │  核心守护进程    │
-│  Cheats      │  内核补丁      │  ShellUI 注入    │
-└───────┬───────┴───────┬────────┴────────┬─────────┘
-        │               │                 │
-        │               │                 ▼
-        │               │         inject shellui.elf
-        │               │         → SceShellUI (Toolbox)
-        │               │                 │
-        │               └─────────────────┼── 共用 ptrace / ShellUI
-        ▼                                 ▼
-  Unix IPC                       ShellUI monitor bar
+┌──────────────────────────┬──────────────────────────┐
+│  util.elf                │  daemon.elf              │
+│  工具服务守护 / Cheats   │  核心守护进程            │
+└────────────┬─────────────┴────────────┬─────────────┘
+             │                          │
+             ▼                          ▼
+          Unix IPC              inject shellui.elf
+                                → SceShellUI (Toolbox)
 ```
 
-**启动顺序串行：** util → kstuff → daemon。
+用户自行加载 kstuff（fself / fpkg）。OnionHEN 不内嵌、不启动第二份。
+
+**启动顺序串行：** util → daemon。
 
 - util 先提供网络/IPC 等服务
-- kstuff 需先完成 ShellUI 补丁
 - daemon 启动插件管理器，发现并管理 `/data/OnionHEN/plugins/` 中的外部插件
 - daemon 再注入 Toolbox
+- 注入前假定用户的 kstuff 已经稳定；再启动一份 kstuff 会内核 panic
 
 若并行 ptrace 同一进程，容易导致 Toolbox 超时或崩溃。
 
@@ -64,7 +61,6 @@ shellui.elf ───────┐
 util.elf ──────────┼──► 嵌入 daemon.elf ──┐
 onion_elfldr.elf ──┘                       │
                      util.elf ─────────────┼──► 嵌入 bootstrapper.elf
-                     kstuff.elf ───────────┤         │
                      onion_elfldr.elf ─────┘         ▼ LZMA
                                                bootstrapper.elf.lzma
                                               │
@@ -76,7 +72,7 @@ onion_elfldr.elf ──┘                       │
 
 1. CMake configure
 2. 内部库 + `shellui`
-3. sync vendor（kstuff）
+3. sync（不再下载 kstuff）
 4. `daemon` + `util`
 5. `bootstrapper`（再 lzma 压缩）
 6. `unpacker` → `OnionHEN.elf`
@@ -105,9 +101,9 @@ OnionHEN/
 │   ├── common/       # 项目共享的底层实现
 │   ├── include/      # 公共头文件
 │   └── platform/ps5/stubs/ # PS5 系统库链接 stub
-├── third_party/      # 外部源码、预编译依赖与 git submodule
+├── third_party/      # 外部源码与预编译依赖，无 git submodule
 ├── tools/            # NID stub 等仓库侧生成工具
-└── .cache/           # 下载缓存（如 kstuff.elf，不提交）
+└── .cache/           # 本地缓存（不提交；不再存放内嵌 kstuff）
 ```
 
 ---
@@ -124,8 +120,8 @@ OnionHEN/
 ### 2.2 `bootstrapper` → `bootstrapper.elf`（再压成 `.lzma`）
 
 - 提权、分区 remount、阻止更新
-- 以 `.incbin` 嵌入 `onion_elfldr.elf`、`daemon.elf`、`util.elf`、`kstuff.elf` 与图标资源
-- 先用外部 9021 启动内置 `onion_elfldr.elf`，再通过 9020 启动 util / daemon / kstuff
+- 以 `.incbin` 嵌入 `onion_elfldr.elf`、`daemon.elf`、`util.elf` 与图标资源
+- 先用外部 9021 启动内置 `onion_elfldr.elf`，再通过 9020 启动 util / daemon
 - 扫描并自动启动带 `.auto_start` 标记的用户 Payload ELF
 - 可选日志端口 **9088**
 
@@ -133,13 +129,13 @@ OnionHEN/
 
 1. 检查 `127.0.0.1:9021` 上的外部 elfldr（首跳必需）
 2. 启动内置 `onion_elfldr.elf`，并通过握手确认 `127.0.0.1:9020`
-3. 顺序发送内部 ELF 字节：util → kstuff → daemon；9020 是正常路径，9021 仅承担引导/恢复职责
-4. 各子 ELF 启动后把主线程名设为稳定进程名（`onion_util.elf` / `kstuff.elf` / `onion_daemon.elf`）
+3. 顺序发送内部 ELF 字节：util → daemon；9020 是正常路径，9021 仅承担引导/恢复职责
+4. 各子 ELF 启动后把主线程名设为稳定进程名（`onion_util.elf` / `onion_daemon.elf`）
 5. 仅在 9020 健康时加载 `/data/OnionHEN/payloads/` 下带 `.auto_start` 的用户 `.elf`；插件由
    `libonion_plugin_manager` 扫描 `/data/OnionHEN/plugins/`，校验 `.onion_plugin`
    descriptor 后按 `AUTO_START` 启动。已有有效 PID 记录时保持现有实例，否则必须取得精确 PID
 
-可用 Toolbox「启动时自动加载 Kstuff」（默认开启）关闭，或放 `/mnt/usb0/no_kstuff` 跳过 kstuff。
+不探测后补发 kstuff。用户的 kstuff 需在 OnionHEN 之前加载；`/data/OnionHEN/kstuff.elf` 与 `/mnt/usb0/no_kstuff` 不再被读取。
 
 ### 2.3 `daemon` → `daemon.elf`（Critical 守护进程）
 
@@ -181,7 +177,7 @@ OnionHEN/
 主要菜单能力：
 
 - 内容安装与管理（系统 PkgInstaller UI、附加内容管理）
-- Payload 与内核组件（用户 Payload；插件：kstuff 及已安装外部插件）
+- Payload 与内核组件（用户 Payload；已安装外部插件。kstuff 由用户自行加载）
 - 游戏辅助（金手指引擎、OnionHEN 游戏选项）
 - 监控与显示（ShellUI 监控条、Title ID）
 - 账号激活
@@ -265,7 +261,7 @@ RAM 与 IP。采样实现参考 [PHU Games Tools](https://github.com/ArkSama)（
 | 标记名 | 发布方 | 等待方 / 用途 |
 |--------|--------|----------------|
 | `util` | util 在 IPC 线程启动后，内容为自身 PID | bootstrapper、runtime supervisor 与关栈流程识别内置 util 实例 |
-| `kstuff` | bootstrapper 在 mprotect 成功后 | daemon 注入 toolbox 前 |
+| `kstuff` | bootstrapper 标记就绪，不启动 kstuff | daemon 注入 toolbox 前 |
 | `daemon` | daemon 在 IPC 线程启动后，内容为自身 PID | bootstrapper 识别内置 daemon 实例 |
 | `toolbox` | shellui 注入完成后，内容为自身 PID | daemon 按当前 SceShellUI PID 判断跳过或重注入 |
 | `fps_overlay` | 启动时 clear | ABI 占位标记；实时 FPS 状态发布在 `/system_tmp/onionhen/fps_sample` |
@@ -297,7 +293,7 @@ OverlayLayout         仅 shellui：由 overlay.edge + overlay.align 派生；�
 | 脚本 | 用途 |
 |------|------|
 | `build.sh` | 一键构建流水线 |
-| `sync_dependencies.sh` | 同步 kstuff 等外部依赖 |
+| `sync_dependencies.sh` | 依赖同步；不再下载或嵌入 kstuff |
 | `send_elf.py` / `send_payload.ps1` | 网络发送 ELF |
 | `launch.py` | IPC 控制应用 |
 | `shutdown_onion.py` / `kill_daemon.py` | 从 PC 关栈：util → 重启 ShellUI → daemon 退出；**不杀 kstuff**（TCP **9048**） |
@@ -402,7 +398,7 @@ struct IPCMessage {
 
 - 提权与分区 remount
 - 阻止系统更新（unmount `/update`）
-- **kstuff**：fself / fpkg 相关内核能力（kstuff-lite 1.11 覆盖 1.00–13.60）
+- **kstuff**：fself / fpkg 由用户自行加载的 kstuff 提供，OnionHEN 不内嵌也不启动
 - App jailbreak（按设置启停；SceSysCore 生命周期事件触发 Running Big App 补扫，再跟沙盒 vnode 与白名单 TID。EXEC 身份未就绪或 NOTE_TRACK 跟丢时短重试，无沙盒常驻扫描）
 - 休息后 Toolbox 恢复（kstuff-lite：新 ShellUI PID + trophy sprx，再按 `rest_mode.resume_reinject_delay_seconds` 等待）
 - 休息后监听套接字重绑（ps5-payload-manager：IPC / TCP `accept` 失败自愈）
@@ -412,7 +408,7 @@ struct IPCMessage {
 
 - Debug Settings 风格菜单
 - 内容安装与管理、Payload 与内核组件
-- 插件（kstuff、FTP 服务器、ShadowMount+）
+- 插件（FTP 服务器、ShadowMount+；kstuff 不在工具箱里管理）
 - 游戏辅助、监控与显示
 - 账号激活
 - 系统与硬件、操作偏好
@@ -451,14 +447,7 @@ struct IPCMessage {
 
 ### 5.2 第三方依赖（`third_party/`）
 
-| 组件 | 上游 | 角色 |
-|------|------|------|
-| **kstuff-lite** | [EchoStretch/kstuff-lite](https://github.com/EchoStretch/kstuff-lite) | 提供 `kstuff.elf`；休息后 Toolbox 恢复也参考其 ShellUI PID 监视 |
-
-```bash
-git submodule update --init --recursive
-./scripts/sync_dependencies.sh
-```
+本仓库没有 git submodule。kstuff-lite 不在树内检出。休息后 Toolbox 恢复仍参考其已公开的 ShellUI PID 监视，上游是 [EchoStretch/kstuff-lite](https://github.com/EchoStretch/kstuff-lite)。
 
 ### 5.3 树内第三方源码
 
@@ -560,7 +549,7 @@ Host Service handler 仍属于后续集成。
    Toolbox 不是独立 App，而是 ptrace 注入 ShellUI 的 Mono 代码。
 
 5. **kstuff 来源**
-   fPKG/fSELF 能力来自 kstuff-lite；可用 `/data/OnionHEN/kstuff.elf` 覆盖。
+   fPKG/fSELF 来自用户自己的 kstuff。OnionHEN 不打包、不启动，关栈时也不结束它。
 
 6. **IPC 协议稳定**  
    Unix socket；ABI 占位命令保持已发布的命令序号稳定。
@@ -579,14 +568,13 @@ Host Service handler 仍属于后续集成。
 | [shellui-injection.md](shellui-injection.md) | ShellUI 注入路径、安全契约与失败行为 |
 | [pkg-writeup.md](pkg-writeup.md) | PS5 PKG 技术说明 |
 | [../source/README.md](../source/README.md) | 源码树与构建说明 |
-| [../third_party/README.md](../third_party/README.md) | 第三方源码、子模块与运行时依赖 |
+| [../third_party/README.md](../third_party/README.md) | 第三方源码与运行时依赖 |
 
 ---
 
 ## 8. 构建速查
 
 ```bash
-git submodule update --init --recursive
 export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
 
 ./scripts/build.sh

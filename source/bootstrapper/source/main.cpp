@@ -51,6 +51,7 @@ int main(void) {
   }
 
   LOG_DEBUG("============== Spawner (Bootstrapper) Started =================");
+  LOG_DEBUG("firmware=0x%08x", static_cast<unsigned>(config.firmware_version));
   bootstrap_filesystem_create_directories();
   /* The directory exists now, so this pass is the one that sticks. */
   onion_log_configure("Bootstrapper", "/data/OnionHEN/OnionHEN.log");
@@ -64,8 +65,7 @@ int main(void) {
 
   bootstrap_filesystem_disable_updates();
 
-  const int launch_result = bootstrap_launch_services(
-      config.firmware_version, config.kstuff_autoload);
+  const int launch_result = bootstrap_launch_services();
   if (launch_result != 0)
     return launch_result;
 

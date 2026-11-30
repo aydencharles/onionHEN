@@ -9,6 +9,7 @@
 
 #include "toolbox_route.hpp"
 
+#include <array>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -27,14 +28,10 @@ struct Descriptor {
   const char *sub_key;    /* i18n key for the entry description */
 };
 
-/* Order is the display order on the Plugins page. */
-inline constexpr Descriptor kRegistry[] = {
-    {"kstuff", "id_plugin_kstuff", "kstuff.xml", "plugin.kstuff.title",
-     "plugin.kstuff.sub"},
-};
+/* Built-in plugins. kstuff is loaded by the user and is not listed here. */
+inline constexpr std::array<Descriptor, 0> kRegistry{};
 
-inline constexpr std::size_t kRegistrySize =
-    sizeof(kRegistry) / sizeof(kRegistry[0]);
+inline constexpr std::size_t kRegistrySize = kRegistry.size();
 
 inline const Descriptor *find_by_key(std::string_view key) {
   for (const auto &d : kRegistry)
@@ -59,6 +56,6 @@ inline const Descriptor *find_by_config_xml_resource(std::string_view resource) 
 }
 
 /** Fallback key used before any plugin has been focused. */
-inline constexpr std::string_view default_key() { return kRegistry[0].key; }
+inline constexpr std::string_view default_key() { return {}; }
 
 } // namespace onion::plugins

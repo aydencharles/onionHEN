@@ -318,7 +318,6 @@ cheat_engine_runtime
 | `/data/OnionHEN/cheats_staging/` | 下载解压临时区 |
 | `/user/data/OnionHEN/<tid>_cheats` | ShellUI 消费的列表 JSON |
 | `/data/OnionHEN/OnionHEN_util_daemon.log` | 运行日志 |
-| `/data/OnionHEN/kstuff.elf` | 下载的 kstuff |
 | `ONION_FLAG_UTIL_BOOTED` | util 是否已完成过冷启动（typed ready flag） |
 
 `LoadSettings` 读取统一的 `config.ini` schema（`onion::Settings`），缺失键使用默认值。

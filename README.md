@@ -63,7 +63,7 @@ OnionHEN is a practical homebrew stack for jailbroken PS5 consoles.
 
 - **ShellUI Toolbox** — a settings page injected into the PS5 ShellUI
 - **System preparation** — raise privileges, remount filesystems, and block the update partition
-- **fSELF / fPKG** — bundled kstuff for homebrew SELF / PKG; loads by default, can be turned off in the Toolbox
+- **fSELF / fPKG** — uses the kstuff you load yourself; OnionHEN does not bundle or start it
 - **Plugin runtime** — discovers, validates, starts, stops, and removes descriptor-bearing plugin ELFs
 - **PS5 FTP server** — available as the optional external `onionHEN-ftpsrv-plugin`
 - **ShadowMount+** — available as the optional external `onionHEN-shadowmountplus-plugin`
@@ -97,18 +97,18 @@ loader on **9020** for later ELF and user-payload launches.
 
 1. Run the kernel exploit and start the external `elfldr` service.
 2. Send `OnionHEN.elf` through the loader your exploit host provides.
-3. Wait for the utility daemon, `kstuff`, and the main daemon to start, in that order.
+3. Wait for the utility daemon and the main daemon to start, in that order. Load your own kstuff before OnionHEN.
 4. Open PS5 Settings and enter the OnionHEN Toolbox.
 
 Startup is sequential. After the first hop, OnionHEN uses its own
 `onion_elfldr.elf` on port **9020** and keeps **9021** only as a fallback.
 
 ```text
-OnionHEN.elf → bootstrapper → onion_elfldr.elf (:9020) → util.elf → kstuff.elf → daemon.elf → Toolbox
+OnionHEN.elf → bootstrapper → onion_elfldr.elf (:9020) → util.elf → daemon.elf → Toolbox
 ```
 
-External plugins are discovered and started by the daemon after `kstuff` is
-ready.
+External plugins are discovered and started by the daemon. kstuff must already
+be running; OnionHEN does not launch it.
 
 ### FTP server
 
@@ -125,7 +125,7 @@ ShadowMount+ is provided by the optional external
 [`onionHEN-shadowmountplus-plugin`](https://github.com/OnionBuddies/onionHEN-shadowmountplus-plugin).
 Install its descriptor-bearing ELF under `/data/OnionHEN/plugins/`; the daemon
 then owns discovery, start, stop, replacement, and removal. Its dynamic
-page provides an immediate scan action. The plugin requires `kstuff` and keeps
+page provides an immediate scan action. The plugin requires your own `kstuff` and keeps
 its own options under `/data/shadowmount/config.ini`.
 
 ### DPI (network package installer)
@@ -230,19 +230,17 @@ For example, a `CUSA00001_01.00.xml` file can contain:
 | CMake 3.20+ and Ninja | Configure and build the payload graph |
 | Clang / LLVM | Compile the `x86_64-sie-ps5` targets |
 | `lzma` or `xz` | Compress the bootstrapper |
-| Git and `curl` or `wget` | Initialize submodules and fetch external payload inputs |
+| Git | Check out the source tree |
 
 ### Full build
 
 ```shell
-git submodule update --init --recursive
-
 export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
 ./scripts/build.sh --jobs 8
 ```
 
-The script configures the project, fetches external dependencies, and builds
-the embed chain in the required order.
+The script configures the project and builds the embed chain in the required
+order. kstuff is not downloaded or embedded.
 
 For the reproducible Docker build:
 
@@ -258,9 +256,8 @@ docker compose run --rm onionhen-build
 | `--build-type Debug\|Release` | Select the CMake build type |
 | `--build-dir <path>` | Override the default `build/` directory |
 | `--cache-dir <path>` | Override `.cache/dependencies/` |
-| `--stub-missing` | Use compile-only placeholder external ELFs; never use on hardware |
+| `--stub-missing` | Accepted for compatibility; no external ELF is staged |
 | `--skip-unpacker` | Stop after building the bootstrapper |
-| `--init-submodules` | Initialize submodules before dependency sync |
 
 Run `./scripts/build.sh --help` for the complete option list.
 
@@ -347,7 +344,6 @@ Firmware-specific package support still needs console validation.
 | `/data/OnionHEN/plugins/` | Descriptor-bearing OnionHEN plugin ELFs |
 | `/data/OnionHEN/cheats/` | Cheat files |
 | `/data/OnionHEN/cheats_tmp/` | Temporary HTTPS ZIP and extraction files, cleaned after sync |
-| `/data/OnionHEN/kstuff.elf` | Optional runtime override with priority over the embedded `kstuff` |
 | `/data/OnionHEN/OnionHEN.log` | Main runtime log |
 | `/data/OnionHEN/OnionHEN_crash.log` | Preserved daemon signal and backtrace log |
 | `/data/OnionHEN/OnionHEN_util_daemon.log` | Utility daemon log |
@@ -382,7 +378,7 @@ Firmware-specific package support still needs console validation.
 │   ├── libonion_*/            Shared in-tree libraries
 │   ├── common/                Shared low-level implementations
 │   └── platform/ps5/stubs/    PS5 system-library link stubs
-├── third_party/               External source, archives, and submodules
+├── third_party/               External source and prebuilt archives
 ├── tools/                     Repository-side generators
 ├── build/                     Generated build outputs (ignored)
 └── .cache/dependencies/       Downloaded external inputs (ignored)
@@ -396,9 +392,8 @@ See [the architecture document](docs/arch.md) for the complete module and IPC ma
 
 1. Before loading OnionHEN, make sure the external `elfldr` is reachable on port **9021**.
 2. Make sure the payload was built for this firmware with a complete PS5 Payload SDK.
-3. If the Toolbox does not appear, wait for `util → kstuff → daemon` to finish and check the logs.
-4. If the build cannot get `kstuff.elf`, run `./scripts/sync_dependencies.sh` again or initialize the submodule.
-5. When you report a problem, include firmware, exploit host, SDK version, build type, logs, and steps to reproduce.
+3. If the Toolbox does not appear, wait for `util → daemon` to finish and check the logs. Load your own kstuff before OnionHEN.
+4. When you report a problem, include firmware, exploit host, SDK version, build type, logs, and steps to reproduce.
 
 <br>
 
@@ -460,7 +455,7 @@ OnionHEN exists because of the PS5 homebrew and reverse-engineering community.
 
 - [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) — Prospero toolchain and headers
 - [elfldr](https://github.com/ps5-payload-dev/elfldr) — first-hop loader on port 9021; not shipped in the payload
-- [kstuff-lite](https://github.com/EchoStretch/kstuff-lite) — EchoStretch, sleirsgoevy, and contributors; optional `kstuff.elf`
+- [kstuff-lite](https://github.com/EchoStretch/kstuff-lite) — EchoStretch, sleirsgoevy, and contributors; not bundled, load your own build
 - [onionHEN-ftpsrv-plugin](https://github.com/OnionBuddies/onionHEN-ftpsrv-plugin) — optional external FTP server plugin based on drakmor/ftpsrv
 - [onionHEN-shadowmountplus-plugin](https://github.com/OnionBuddies/onionHEN-shadowmountplus-plugin) — optional external ShadowMount+ scanner/mounter plugin based on Drakmor's project
 - [libhijacker](https://github.com/astrelsky/libhijacker) — astrelsky; process hijack and kernel R/W

@@ -61,6 +61,5 @@ bool bootstrap_config_load(BootstrapConfig *config) {
   }
 
   config->firmware_version = version.version;
-  config->kstuff_autoload = settings.kstuff_autoload;
   return true;
 }

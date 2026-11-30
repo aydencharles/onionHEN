@@ -4,7 +4,7 @@
 # Phases:
 #   1) configure (prospero-cmake / PS5 payload SDK)
 #   2) build libs + shellui
-#   3) stage the kstuff dependency
+#   3) stage external dependencies (kstuff is not bundled)
 #   4) build daemon + util
 #   5) build bootstrapper  (-> bin/bootstrapper.elf + .lzma)
 #   6) build unpacker / OnionHEN.elf   (embeds bootstrapper.elf.lzma)
@@ -37,7 +37,6 @@ STUB_MISSING=0
 SKIP_UNPACKER=0
 SKIP_DEPENDENCY_SYNC=0
 FORCE_DEPENDENCY_SYNC=0
-INIT_SUBMODULES=0
 
 # Auto job count
 if [[ -z "${JOBS}" ]]; then
@@ -76,8 +75,7 @@ Options:
   --skip-dependency-sync
                        Do not call scripts/sync_dependencies.sh
   --force-dependency-sync
-                       Re-download kstuff even if already cached
-  --init-submodules    git submodule update --init before sync
+                       Re-run dependency sync even when nothing is cached
   -h, --help           This help
 
 Environment:
@@ -89,7 +87,7 @@ Environment:
 Third-party (pinned source under third_party/ + release fallbacks):
   See third_party/README.md and scripts/sync_dependencies.sh
 
-  kstuff.elf              <- EchoStretch/kstuff-lite
+  kstuff is not bundled. Load the user's kstuff before OnionHEN.
   External elfldr @ 9021 is required for initial bootstrap but is not vendored.
   OnionHEN embeds its private runtime loader as onion_elfldr.elf @ 9020.
 
@@ -116,7 +114,6 @@ while [[ $# -gt 0 ]]; do
     --skip-unpacker) SKIP_UNPACKER=1; shift ;;
     --skip-dependency-sync) SKIP_DEPENDENCY_SYNC=1; shift ;;
     --force-dependency-sync) FORCE_DEPENDENCY_SYNC=1; shift ;;
-    --init-submodules) INIT_SUBMODULES=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "Unknown option: $1 (see --help)" ;;
   esac
@@ -254,11 +251,10 @@ stage_dependencies() {
     return 0
   fi
 
-  log "Syncing third-party embeds (submodules / GitHub releases)"
+  log "Syncing third-party dependencies"
   local args=()
   [[ "${STUB_MISSING}" -eq 1 ]] && args+=(--stub-missing)
   [[ "${FORCE_DEPENDENCY_SYNC}" -eq 1 ]] && args+=(--force)
-  [[ "${INIT_SUBMODULES}" -eq 1 ]] && args+=(--init-submodules)
 
   if [[ ! -x "${ROOT}/scripts/sync_dependencies.sh" ]]; then
     die "missing ${ROOT}/scripts/sync_dependencies.sh"
@@ -298,7 +294,6 @@ configure() {
     -B "${BUILD}" \
     -G Ninja \
     -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" \
-    -DONIONHEN_KSTUFF_ELF="${CACHE}/kstuff.elf" \
     -DPS5_PAYLOAD_SDK="${PS5_PAYLOAD_SDK}"
   ok "configured -> ${BUILD}"
 }
@@ -355,7 +350,7 @@ main() {
     ok "built ${f}"
   done
 
-  # Phase 3 — bootstrapper (embeds daemon/util + kstuff + assets)
+  # Phase 3 — bootstrapper (embeds daemon/util + assets)
   log "Phase 3/5: bootstrapper"
   build_targets bootstrapper bootstrapper_packed
 

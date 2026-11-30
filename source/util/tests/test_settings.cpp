@@ -85,8 +85,8 @@ static int test_defaults_and_serialize_keys(void) {
   TEST_ASSERT_TRUE(text.find("title_id_prefixes=LAPY") != std::string::npos);
   TEST_ASSERT_TRUE(text.find("mirror=auto") != std::string::npos);
   TEST_ASSERT_TRUE(text.find("memory_backend") == std::string::npos);
-  TEST_ASSERT_TRUE(text.find("[kstuff]\n") != std::string::npos);
-  TEST_ASSERT_TRUE(text.find("autoload=true") != std::string::npos);
+  TEST_ASSERT_TRUE(text.find("[kstuff]\n") == std::string::npos);
+  TEST_ASSERT_TRUE(text.find("autoload=") == std::string::npos);
   TEST_ASSERT_TRUE(text.find("[display]\n") != std::string::npos);
   TEST_ASSERT_TRUE(text.find("force_120hz=false") != std::string::npos);
   return 0;
@@ -167,7 +167,6 @@ static int test_full_schema_roundtrip(void) {
   in.cheats_shortcut_opt = 4;
   in.toolbox_shortcut_opt = 2;
   in.ui_lang = onion::kUiLanguageZhHans;
-  in.kstuff_autoload = false;
   in.app_jailbreak_allowlist.exact_title_ids = {};
   in.app_jailbreak_allowlist.exact_title_ids[0] = "ITEM00001";
   in.app_jailbreak_allowlist.exact_title_ids[1] = "CUSA12345";
@@ -209,7 +208,6 @@ static int test_full_schema_roundtrip(void) {
   TEST_ASSERT_EQ_INT(in.toolbox_shortcut_opt, out.toolbox_shortcut_opt);
   TEST_ASSERT_EQ_INT(in.ui_lang, out.ui_lang);
   TEST_ASSERT_EQ_INT(in.cheats_mirror, out.cheats_mirror);
-  TEST_ASSERT_TRUE(out.kstuff_autoload == in.kstuff_autoload);
   TEST_ASSERT_EQ_U64(
       in.app_jailbreak_allowlist.exact_title_id_count,
       out.app_jailbreak_allowlist.exact_title_id_count);
@@ -246,7 +244,6 @@ static int test_partial_ini_keeps_defaults(void) {
   TEST_ASSERT_TRUE(out.overlay_enabled);
   TEST_ASSERT_TRUE(out.overlay_background);
   TEST_ASSERT_TRUE(out.app_jailbreak_enabled);
-  TEST_ASSERT_TRUE(out.kstuff_autoload);
   TEST_ASSERT_TRUE(!out.force_120hz);
   TEST_ASSERT_EQ_U64(10, out.rest_mode_delay_seconds);
   TEST_ASSERT_EQ_INT(onion::kCheatsMirrorAuto, out.cheats_mirror);
@@ -632,7 +629,7 @@ static int test_language_new_locales_roundtrip(void) {
   return 0;
 }
 
-static int test_v0_0_10_config_keeps_kstuff_autoload(void) {
+static int test_legacy_kstuff_section_is_ignored(void) {
   std::string path = temp_ini_path();
   TEST_ASSERT_TRUE(!path.empty());
   FILE *f = fopen(path.c_str(), "w");
@@ -648,7 +645,9 @@ static int test_v0_0_10_config_keeps_kstuff_autoload(void) {
 
   onion::Settings out{};
   TEST_ASSERT_TRUE(onion::settings_load_file(path.c_str(), &out));
-  TEST_ASSERT_TRUE(out.kstuff_autoload);
+  TEST_ASSERT_EQ_INT(onion::kUiLanguageZhHans, out.ui_lang);
+  TEST_ASSERT_TRUE(onion::settings_serialize(out).find("[kstuff]\n") ==
+                   std::string::npos);
 
   unlink(path.c_str());
   return 0;
@@ -817,8 +816,8 @@ extern "C" int test_settings_suite(void) {
   failures += onion_test_run("settings_language_ar", test_language_ar_roundtrip);
   failures += onion_test_run("settings_language_new_locales",
                              test_language_new_locales_roundtrip);
-  failures += onion_test_run("settings_v0_0_10_kstuff_autoload",
-                             test_v0_0_10_config_keeps_kstuff_autoload);
+  failures += onion_test_run("settings_legacy_kstuff_section_ignored",
+                             test_legacy_kstuff_section_is_ignored);
   failures += onion_test_run("settings_clamp_fan_threshold",
                              test_clamp_fan_threshold);
   return failures;

@@ -1,29 +1,10 @@
-/* Copyright (C) 2025 OnionHEN / LightningMods — OnPress misc (kstuff, account, credits) */
+/* Copyright (C) 2025 OnionHEN / LightningMods — OnPress misc (account, credits) */
 #include "onpress.hpp"
 #include "account_activator.h"
 #include "progress_dialog.hpp"
 #include "onion_cjson.hpp"
 
 #include <cstring>
-#include <unistd.h>
-
-OnPressResult onpress_kstuff_autoload(OnPressContext &ctx) {
-  const bool enabled = value_as_int(ctx);
-  if (enabled == g_settings.kstuff_autoload)
-    return OnPressResult::EarlyReturn;
-
-  g_settings.kstuff_autoload = enabled;
-  if (enabled) {
-    unlink("/user/data/OnionHEN/no_kstuff");
-    unlink("/data/OnionHEN/no_kstuff");
-    notify("notify.kstuff.next_boot_on");
-  } else {
-    touch_file("/user/data/OnionHEN/no_kstuff");
-    touch_file("/data/OnionHEN/no_kstuff");
-    notify("notify.kstuff.next_boot_off");
-  }
-  return OnPressResult::Handled;
-}
 
 static OnPressResult id_download_cheats(OnPressContext &ctx) {
   ctx.dirty = false;
@@ -50,13 +31,6 @@ static OnPressResult id_download_cheats(OnPressContext &ctx) {
     notify("notify.cheats.sync.error", "navigation");
   }
   return OnPressResult::Consumed;
-}
-
-OnPressResult onpress_delete_kstuff(OnPressContext &ctx) {
-  (void)ctx;
-  unlink("/user/data/OnionHEN/kstuff.elf");
-  notify("notify.kstuff.deleted");
-  return OnPressResult::Handled;
 }
 
 static OnPressResult id_activate_account(OnPressContext &ctx) {

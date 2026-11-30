@@ -7,15 +7,13 @@
 
 #include <elfldr_remote.h>
 #include <onion/log.h>
-#include <onion/payload.h>
-#include <onion/platform.h>
 #include <onion/proc_query.h>
 #include <onion/ready.h>
 
 #include <errno.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -25,11 +23,8 @@ extern uint8_t util_start[];
 extern const unsigned int util_size;
 extern uint8_t onion_elfldr_start[];
 extern const unsigned int onion_elfldr_size;
-extern uint8_t kstuff_start[];
-extern const unsigned int kstuff_size;
 
 int sceKernelGetProcessName(int pid, char *name);
-int sceKernelMprotect(void *addr, size_t len, int prot);
 
 typedef struct LaunchContext {
   uint16_t loader_port;
@@ -149,69 +144,14 @@ static bool launch_util(LaunchContext *context) {
   return true;
 }
 
-static void launch_kstuff(LaunchContext *context, uint32_t firmware_version,
-                          bool autoload) {
-  char probe[100] = {0};
-  const bool disabled_by_usb = if_exists("/mnt/usb0/no_kstuff");
-  if (firmware_version < 0x3000000) {
-    if (disabled_by_usb || !autoload) {
-      LOG_INFO("kstuff load skipped (%s; firmware=0x%08x)",
-               disabled_by_usb ? "usb no_kstuff" : "kstuff.autoload=false",
-               (unsigned)firmware_version);
-    }
-    onion_ready_signal(ONION_READY_KSTUFF);
-    return;
-  }
-
-  /* Report active mprotect capability even when autoload is disabled. */
+/* Users load their own kstuff. Do not send a second copy: stacking it panics. */
+static void note_user_kstuff(void) {
   if (kstuff_mprotect_available()) {
-    LOG_INFO("kstuff payload launch skipped; mprotect capability already "
-             "active "
-             "(firmware=0x%08x)",
-             (unsigned)firmware_version);
-    onion_ready_signal(ONION_READY_KSTUFF);
-    return;
+    LOG_INFO("kstuff launch skipped; user mprotect capability already active");
+  } else {
+    LOG_INFO("kstuff launch skipped; OnionHEN does not bundle or start kstuff");
   }
-
-  if (disabled_by_usb || !autoload) {
-    LOG_INFO("kstuff load skipped (%s; firmware=0x%08x)",
-             disabled_by_usb ? "usb no_kstuff" : "kstuff.autoload=false",
-             (unsigned)firmware_version);
-    onion_ready_signal(ONION_READY_KSTUFF);
-    return;
-  }
-
-  LOG_DEBUG("Loading kstuff via %u (before daemon/toolbox) ...",
-            context->loader_port);
-  size_t override_size = 0;
-  uint8_t *override_elf = NULL;
-  if (if_exists("/data/OnionHEN/kstuff.elf"))
-    override_elf = onion_payload_read_file("/data/OnionHEN/kstuff.elf",
-                                           &override_size);
-
-  const uint8_t *elf = override_elf ? override_elf : kstuff_start;
-  const size_t size = override_elf ? override_size : (size_t)kstuff_size;
-  LOG_INFO("Selected kstuff source: %s (%zu bytes) firmware=0x%08x",
-           override_elf ? "external override" : "bundled", size,
-           (unsigned)firmware_version);
-  const bool sent =
-      launch_blob(context, elf, size, "kstuff", "kstuff.elf");
-  free(override_elf);
-  if (!sent) {
-    bootstrap_notify("notify.kstuff.load_elfldr_failed");
-    return;
-  }
-
-  for (int waited = 0; waited <= 15; ++waited) {
-    if (sceKernelMprotect(probe, sizeof(probe), 0x7) == 0) {
-      LOG_DEBUG("kstuff mprotect OK -- signal ready");
-      onion_ready_signal(ONION_READY_KSTUFF);
-      sleep(1);
-      return;
-    }
-    sleep(1);
-  }
-  bootstrap_notify("notify.kstuff.load_failed");
+  onion_ready_signal(ONION_READY_KSTUFF);
 }
 
 static bool launch_daemon(LaunchContext *context) {
@@ -227,7 +167,7 @@ static bool launch_daemon(LaunchContext *context) {
   return true;
 }
 
-int bootstrap_launch_services(uint32_t firmware_version, bool kstuff_autoload) {
+int bootstrap_launch_services(void) {
   if (!elfldr_remote_available()) {
     LOG_DEBUG("FATAL: no elfldr on 127.0.0.1:9021");
     bootstrap_notify("notify.elfldr.need_9021");
@@ -245,6 +185,6 @@ int bootstrap_launch_services(uint32_t firmware_version, bool kstuff_autoload) {
   prepare_service_markers();
   if (!launch_util(&context))
     return -2;
-  launch_kstuff(&context, firmware_version, kstuff_autoload);
+  note_user_kstuff();
   return launch_daemon(&context) ? 0 : -2;
 }

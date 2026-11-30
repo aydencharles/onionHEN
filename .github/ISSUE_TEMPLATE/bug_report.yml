@@ -48,12 +48,11 @@ body:
   - type: dropdown
     id: kstuff
     attributes:
-      label: Bundled kstuff state at startup
-      description: For boot or kernel-panic issues, note whether bundled kstuff was enabled or external kstuff was running.
+      label: Kstuff at startup
+      description: OnionHEN does not bundle or start kstuff. For boot or kernel-panic issues, note whether your own kstuff was already running.
       options:
-        - Bundled kstuff enabled
-        - Bundled kstuff disabled; external kstuff was started before OnionHEN
-        - Bundled kstuff disabled; no external kstuff
+        - User kstuff was started before OnionHEN
+        - No kstuff was running
         - Not sure or not applicable
 
   - type: input

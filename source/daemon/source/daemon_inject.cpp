@@ -133,6 +133,8 @@ bool toolbox_wait_resume_delay(pid_t pid, uint32_t gen) {
 }
 
 void toolbox_wait_kstuff() {
+  /* Bootstrapper signals this without launching kstuff. The user's kstuff
+   * is already loaded, and a second copy panics the kernel. */
   if (!onion_ready_wait(ONION_READY_KSTUFF, /*timeout_ms=*/5000,
                         /*poll_ms=*/200))
     sleep(1);

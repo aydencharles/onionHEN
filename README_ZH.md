@@ -62,7 +62,7 @@ OnionHEN 面向已越狱的 PS5，提供一套能日常使用、也方便维护�
 
 - **ShellUI 工具箱** — 注入 PS5 ShellUI 的设置页
 - **系统准备** — 提权、重新挂载文件系统、阻断系统更新分区
-- **fSELF / fPKG** — 内嵌 kstuff，用来跑自制 SELF / PKG；默认加载，可在工具箱关掉
+- **fSELF / fPKG** — 使用你自己加载的 kstuff；OnionHEN 不再内嵌，启动时也不再拉起它
 - **插件运行时** — 发现、校验、启动、停止和删除带 descriptor 的插件 ELF
 - **PS5 FTP 服务器** — 由可选的外部 `onionHEN-ftpsrv-plugin` 提供
 - **ShadowMount+** — 由可选的外部 `onionHEN-shadowmountplus-plugin` 提供
@@ -94,17 +94,17 @@ OnionHEN 不内置内核漏洞。第一次引导仍需要外部 **9021** 上的 
 
 1. 运行内核漏洞利用，并启动外部 `elfldr` 服务。
 2. 用漏洞加载端提供的加载器发送 `OnionHEN.elf`。
-3. 按顺序等待工具守护进程、`kstuff` 和主守护进程启动。
+3. 先加载你自己的 kstuff，再按顺序等待工具守护进程和主守护进程启动。
 4. 打开 PS5 设置，进入 OnionHEN 工具箱。
 
 启动是按固定顺序进行的。第一次引导之后，OnionHEN 使用自己的
 `onion_elfldr.elf`（端口 **9020**），**9021** 只作为兼容回退。
 
 ```text
-OnionHEN.elf → bootstrapper → onion_elfldr.elf (:9020) → util.elf → kstuff.elf → daemon.elf → Toolbox
+OnionHEN.elf → bootstrapper → onion_elfldr.elf (:9020) → util.elf → daemon.elf → Toolbox
 ```
 
-`kstuff` 就绪后，daemon 会发现并启动外部插件。
+daemon 会发现并启动外部插件。kstuff 需要事先已在运行，OnionHEN 不会启动它。
 
 ### FTP 服务器
 
@@ -120,7 +120,7 @@ ShadowMount+ 由可选的外部
 [`onionHEN-shadowmountplus-plugin`](https://github.com/OnionBuddies/onionHEN-shadowmountplus-plugin)
 提供。将带 descriptor 的 ELF 安装到 `/data/OnionHEN/plugins/` 后，daemon 统一负责
 发现、启动、停止、替换和删除；插件动态页面提供立即扫描操作。它依赖
-`kstuff`，自身选项保存在 `/data/shadowmount/config.ini`。
+你自己的 `kstuff`，自身选项保存在 `/data/shadowmount/config.ini`。
 
 ### DPI（网络包安装器）
 
@@ -198,18 +198,16 @@ OnionHEN 插件属于独立类别，应放在 `/data/OnionHEN/plugins/`。
 | CMake 3.20+ 与 Ninja | 配置并构建整套 payload |
 | Clang / LLVM | 编译 `x86_64-sie-ps5` 目标 |
 | `lzma` 或 `xz` | 压缩 bootstrapper |
-| Git 与 `curl` 或 `wget` | 初始化 submodule 并获取外部 payload 输入 |
+| Git | 检出源码 |
 
 ### 完整构建
 
 ```shell
-git submodule update --init --recursive
-
 export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
 ./scripts/build.sh --jobs 8
 ```
 
-脚本会配置项目、拉取外部依赖，并按所需顺序构建整条嵌入链。
+脚本会配置项目，并按所需顺序构建整条嵌入链。kstuff 不会被下载或打进 payload。
 
 使用 Docker 进行可复现构建：
 
@@ -225,9 +223,8 @@ docker compose run --rm onionhen-build
 | `--build-type Debug\|Release` | 选择 CMake 构建类型 |
 | `--build-dir <path>` | 覆盖默认的 `build/` 目录 |
 | `--cache-dir <path>` | 覆盖 `.cache/dependencies/` |
-| `--stub-missing` | 使用仅供编译的外部 ELF 占位文件，禁止在真机使用 |
+| `--stub-missing` | 为兼容保留；不会再放入外部 ELF |
 | `--skip-unpacker` | 构建完 bootstrapper 后停止 |
-| `--init-submodules` | 同步依赖前初始化 submodule |
 
 运行 `./scripts/build.sh --help` 查看完整选项列表。
 
@@ -309,7 +306,6 @@ OnionHEN 在下面两处读写同一份配置：
 | `/data/OnionHEN/plugins/` | 带 descriptor 的 OnionHEN 插件 ELF |
 | `/data/OnionHEN/cheats/` | 金手指文件 |
 | `/data/OnionHEN/cheats_tmp/` | HTTPS ZIP 与解压临时文件（同步后清理） |
-| `/data/OnionHEN/kstuff.elf` | 可选的运行时覆盖文件，优先于内嵌 `kstuff` |
 | `/data/OnionHEN/OnionHEN.log` | 主运行日志 |
 | `/data/OnionHEN/OnionHEN_crash.log` | 保留的 daemon 崩溃信号与回溯日志 |
 | `/data/OnionHEN/OnionHEN_util_daemon.log` | Utility daemon 日志 |
@@ -344,7 +340,7 @@ OnionHEN 在下面两处读写同一份配置：
 │   ├── libonion_*/            本仓库共享库
 │   ├── common/                共享底层实现
 │   └── platform/ps5/stubs/    PS5 系统库链接 stub
-├── third_party/               外部源码、预编译库和 submodule
+├── third_party/               外部源码和预编译库
 ├── tools/                     仓库侧生成工具
 ├── build/                     生成的构建产物（忽略提交）
 └── .cache/dependencies/       下载的外部输入（忽略提交）
@@ -358,9 +354,8 @@ OnionHEN 在下面两处读写同一份配置：
 
 1. 加载 OnionHEN 前，确认外部 `elfldr` 能从 **9021** 连上。
 2. 确认这份 payload 是用完整的 PS5 Payload SDK、按当前固件构建的。
-3. 工具箱没出现时，等 `util → kstuff → daemon` 启动完，再看日志。
-4. 构建拿不到 `kstuff.elf` 时，再跑一次 `./scripts/sync_dependencies.sh`，或初始化 submodule。
-5. 报问题时请附上固件、漏洞加载端、SDK 版本、构建类型、日志和复现步骤。
+3. 工具箱没出现时，等 `util → daemon` 启动完，再看日志。加载 OnionHEN 前先加载你自己的 kstuff。
+4. 报问题时请附上固件、漏洞加载端、SDK 版本、构建类型、日志和复现步骤。
 
 <br>
 
@@ -420,7 +415,7 @@ OnionHEN 离不开 PS5 自制软件与逆向工程社区。
 
 - [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) — Prospero 工具链与头文件
 - [elfldr](https://github.com/ps5-payload-dev/elfldr) — 端口 9021 的首次引导加载器；不打进 payload
-- [kstuff-lite](https://github.com/EchoStretch/kstuff-lite) — EchoStretch、sleirsgoevy 与贡献者；可选的 `kstuff.elf`
+- [kstuff-lite](https://github.com/EchoStretch/kstuff-lite) — EchoStretch、sleirsgoevy 与贡献者；不再内嵌，请自行加载
 - [onionHEN-ftpsrv-plugin](https://github.com/OnionBuddies/onionHEN-ftpsrv-plugin) — 基于 drakmor/ftpsrv 的可选外部 FTP 插件
 - [onionHEN-shadowmountplus-plugin](https://github.com/OnionBuddies/onionHEN-shadowmountplus-plugin) — 基于 Drakmor 项目的可选外部 ShadowMount+ 扫描/挂载插件
 - [libhijacker](https://github.com/astrelsky/libhijacker) — astrelsky；进程劫持与内核读写

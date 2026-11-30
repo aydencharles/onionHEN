@@ -72,14 +72,6 @@ const OnPressPrefixEntry *onpress_sprx_prefix(size_t *count);
 const OnPressExactEntry *onpress_plugins_exact(size_t *count);
 const OnPressPrefixEntry *onpress_plugins_prefix(size_t *count);
 
-/**
- * Shared built-in plugin handlers (root page + plugins page).
- * Run toggles change the current session only. Autoload toggles persist for
- * the next OnionHEN start and do not start or stop the service now.
- */
-OnPressResult onpress_kstuff_autoload(OnPressContext &ctx);
-OnPressResult onpress_delete_kstuff(OnPressContext &ctx);
-
 /** Shared toggle helpers. */
 inline bool value_as_int(const OnPressContext &ctx) {
   return atoi(ctx.value.c_str());

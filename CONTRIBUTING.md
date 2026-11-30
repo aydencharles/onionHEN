@@ -12,14 +12,15 @@ modules, IPC, runtime paths, or dependencies.
 OnionHEN.elf (unpacker)
   → bootstrapper.elf
     → onion_elfldr.elf :9020
-      → util.elf → kstuff.elf → daemon.elf
+      → util.elf → daemon.elf
         → inject shellui.elf into SceShellUI
 ```
 
 The first hop still needs an external `elfldr` on **9021**. After that,
 user payloads and internal ELFs go through the private loader on **9020**.
-Startup is serial on purpose: util, then kstuff, then daemon. Do not start
-those three in parallel.
+Startup is serial on purpose: util, then daemon. Do not start those two in
+parallel. kstuff is loaded by the user before OnionHEN and is not part of
+this chain.
 
 ## Where a change belongs
 

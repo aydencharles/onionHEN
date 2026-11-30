@@ -5,6 +5,8 @@
 #include <onion/platform.h>
 #include <onion/payload.h>
 #include <onion/proc_query.h>
+#include <onion/ready.h>
+#include "faulthandler.h"
 #include "ipc.hpp"
 #include "util_language.h"
 #include <msg.hpp>
@@ -39,7 +41,6 @@ extern "C" {
 #include <vector>
 #include <atomic>
 
-extern bool is_handler_enabled;
 extern "C" int sceKernelGetProcessName(int pid, char *name);
 
 void reply(int sender_socket, bool error, std::string out_var = "Nothing");
@@ -558,13 +559,13 @@ void handleIPC(clientArgs *client, std::string &inputStr,
     reply(sender_app, true);
     break;
   case BREW_KILL_DAEMON:{
-    /* Reply before exiting — the previous order put exit(1337) first, so the
-     * kill() and reply() below it were unreachable and the caller never got a
-     * response. Matches the daemon's handler. */
-    is_handler_enabled = false;
+    /* Reply before exiting — use _exit() so detached workers (CheatSyncService,
+     * ip_thread, IPC clients) cannot race with C++ static destructors. */
+    fault_handler_set_enabled(false);
+    onion_ready_clear(ONION_READY_UTIL);
     reply(sender_app, false);
     usleep(50 * 1000);
-    exit(1337);
+    _exit(1337);
     break;
   }
   case BREW_UTIL_SET_SYSTEM_LANG: {

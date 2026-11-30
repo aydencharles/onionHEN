@@ -281,6 +281,48 @@ int test_load_now_propagates_remote_error_code() {
   return 0;
 }
 
+int test_lifecycle_target_classification_allows_early_exec() {
+  using onion::sprx::LifecycleTargetCheck;
+  using onion::sprx::SprxTarget;
+  using onion::sprx::classify_lifecycle_target;
+
+  const SprxTarget none{};
+  /* NOTE_EXEC published before ResArbitrator registers the running Big App:
+   * must NOT be discarded as stale while the process is alive. */
+  TEST_ASSERT_TRUE(
+      classify_lifecycle_target(456, "PPSA01234", /*alive=*/true,
+                                /*has_current=*/false, none) ==
+      LifecycleTargetCheck::PendingRegistration);
+
+  const SprxTarget matching{456, "PPSA01234"};
+  TEST_ASSERT_TRUE(
+      classify_lifecycle_target(456, "PPSA01234", /*alive=*/true,
+                                /*has_current=*/true, matching) ==
+      LifecycleTargetCheck::MatchesCurrent);
+
+  const SprxTarget other_pid{789, "PPSA01234"};
+  TEST_ASSERT_TRUE(
+      classify_lifecycle_target(456, "PPSA01234", /*alive=*/true,
+                                /*has_current=*/true, other_pid) ==
+      LifecycleTargetCheck::Superseded);
+
+  const SprxTarget other_tid{456, "PPSA99999"};
+  TEST_ASSERT_TRUE(
+      classify_lifecycle_target(456, "PPSA01234", /*alive=*/true,
+                                /*has_current=*/true, other_tid) ==
+      LifecycleTargetCheck::Superseded);
+
+  TEST_ASSERT_TRUE(
+      classify_lifecycle_target(456, "PPSA01234", /*alive=*/false,
+                                /*has_current=*/false, none) ==
+      LifecycleTargetCheck::Dead);
+  TEST_ASSERT_TRUE(
+      classify_lifecycle_target(1, "PPSA01234", /*alive=*/true,
+                                /*has_current=*/false, none) ==
+      LifecycleTargetCheck::Dead);
+  return 0;
+}
+
 } // namespace
 
 extern "C" int test_sprx_plugin_manager_suite(void) {
@@ -293,5 +335,7 @@ extern "C" int test_sprx_plugin_manager_suite(void) {
                              test_discovery_bind_and_load_now);
   failures += onion_test_run("sprx_manager_load_now_remote_error",
                              test_load_now_propagates_remote_error_code);
+  failures += onion_test_run("sprx_manager_early_exec_target_classification",
+                             test_lifecycle_target_classification_allows_early_exec);
   return failures;
 }

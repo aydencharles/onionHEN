@@ -60,4 +60,65 @@ inline const char *whitelist_reason(std::string_view tid,
   }
 }
 
+inline bool allowlist_equals(const AppJailbreakAllowlist &lhs,
+                             const AppJailbreakAllowlist &rhs) {
+  const std::size_t lhs_exact =
+      lhs.exact_title_id_count < lhs.exact_title_ids.size()
+          ? lhs.exact_title_id_count
+          : lhs.exact_title_ids.size();
+  const std::size_t rhs_exact =
+      rhs.exact_title_id_count < rhs.exact_title_ids.size()
+          ? rhs.exact_title_id_count
+          : rhs.exact_title_ids.size();
+  if (lhs_exact != rhs_exact) {
+    return false;
+  }
+  for (std::size_t i = 0; i < lhs_exact; ++i) {
+    if (lhs.exact_title_ids[i] != rhs.exact_title_ids[i]) {
+      return false;
+    }
+  }
+
+  const std::size_t lhs_prefix =
+      lhs.title_id_prefix_count < lhs.title_id_prefixes.size()
+          ? lhs.title_id_prefix_count
+          : lhs.title_id_prefixes.size();
+  const std::size_t rhs_prefix =
+      rhs.title_id_prefix_count < rhs.title_id_prefixes.size()
+          ? rhs.title_id_prefix_count
+          : rhs.title_id_prefixes.size();
+  if (lhs_prefix != rhs_prefix) {
+    return false;
+  }
+  for (std::size_t i = 0; i < lhs_prefix; ++i) {
+    if (lhs.title_id_prefixes[i] != rhs.title_id_prefixes[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+enum class SettingsSyncAction {
+  None,
+  UpdateInPlace,
+  ClearAll,
+};
+
+/**
+ * Decide how AppJailbreakRuntime should react to a settings reload without
+ * discarding active watches for still-whitelisted apps.
+ */
+inline SettingsSyncAction decide_settings_sync(
+    bool was_enabled, const AppJailbreakAllowlist &old_allowlist,
+    bool now_enabled, const AppJailbreakAllowlist &new_allowlist) {
+  if (!now_enabled) {
+    return was_enabled ? SettingsSyncAction::ClearAll
+                       : SettingsSyncAction::None;
+  }
+  if (!was_enabled || !allowlist_equals(old_allowlist, new_allowlist)) {
+    return SettingsSyncAction::UpdateInPlace;
+  }
+  return SettingsSyncAction::None;
+}
+
 } // namespace onion::app_jailbreak

@@ -319,17 +319,16 @@ struct TrackedApp {
   std::set<pid_t> pids;
 };
 
-struct TrackedBigApp {
-  uint32_t app_id = 0;
-  std::string title_id;
-};
-
 /** Identifies foreground Big Apps and only publishes lifecycle events. */
 class SceSysCoreAppLifecycleCollector {
 public:
-  bool has_tracked() const { return !big_apps_.empty(); }
+  bool has_tracked() const { return !tracker_.empty(); }
 
-  bool consider(const char *source, pid_t exec_pid, const ExecIdentity *id) {
+  bool consider(const char *source, pid_t exec_pid, const ExecIdentity *id,
+                pid_t *started_pid_out = nullptr) {
+    if (started_pid_out != nullptr)
+      *started_pid_out = -1;
+
     std::string current_title_id;
     int current_app_id = -1;
     const bool query_ok = Get_Running_App_TID(current_title_id, current_app_id);
@@ -341,7 +340,7 @@ public:
       exec.app_info_rc = id->app_info_rc;
       exec.app_id = id->info.app_id;
       exec.title_id = id->tid;
-      exec.already_tracked = exec_pid > 1 && big_apps_.count(exec_pid) != 0;
+      exec.already_tracked = tracker_.contains(exec_pid);
     }
 
     onion::lifecycle::RunningBigAppSnapshot running;
@@ -349,8 +348,7 @@ public:
     running.pid = running_pid;
     running.app_id = current_app_id;
     running.title_id = current_title_id;
-    const bool running_tracked =
-        running_pid > 1 && big_apps_.count(running_pid) != 0;
+    const bool running_tracked = tracker_.contains(running_pid);
 
     const onion::lifecycle::BigAppCollectDecision decision =
         onion::lifecycle::decide_big_app_started(exec, running,
@@ -390,7 +388,9 @@ public:
       return false;
 
     const std::string started_tid(decision.title_id);
-    big_apps_[decision.pid] = {decision.app_id, started_tid};
+    tracker_.track(decision.pid, decision.app_id, started_tid);
+    if (started_pid_out != nullptr)
+      *started_pid_out = decision.pid;
     LOG_INFO("[lifecycle] Big App started pid=%d appid=%u tid=%s via=%s "
              "source=%s",
              static_cast<int>(decision.pid), decision.app_id,
@@ -401,12 +401,10 @@ public:
   }
 
   bool on_exit(pid_t pid) {
-    const auto found = big_apps_.find(pid);
-    if (found == big_apps_.end())
+    onion::lifecycle::TrackedBigApp app;
+    if (!tracker_.take_exited(pid, &app))
       return false;
 
-    const TrackedBigApp app = found->second;
-    big_apps_.erase(found);
     if (!onion::daemon::app_lifecycle::publish_big_app_exited(
             pid, app.app_id, app.title_id))
       return false;
@@ -416,8 +414,20 @@ public:
     return true;
   }
 
+  void prune_dead_apps() {
+    const auto dead = tracker_.prune_dead(
+        [](pid_t pid) { return onion_proc_is_alive(pid); });
+    for (const auto &[pid, app] : dead) {
+      if (onion::daemon::app_lifecycle::publish_big_app_exited(
+              pid, app.app_id, app.title_id)) {
+        LOG_INFO("[lifecycle] Big App exited (pruned) pid=%d appid=%u tid=%s",
+                 static_cast<int>(pid), app.app_id, app.title_id.c_str());
+      }
+    }
+  }
+
 private:
-  std::map<pid_t, TrackedBigApp> big_apps_;
+  onion::lifecycle::BigAppTracker tracker_;
 };
 
 /** The sole owner of SceSysCore NOTE_EXEC/NOTE_EXIT subscription. */
@@ -496,7 +506,9 @@ private:
 
     EV_SET(&event, static_cast<uintptr_t>(syscore_pid_), EVFILT_PROC,
            EV_ADD | EV_ENABLE | EV_CLEAR,
-           NOTE_FORK | NOTE_EXEC | NOTE_TRACK, 0, nullptr);
+           onion::lifecycle::syscore_proc_watch_fflags(
+               NOTE_FORK, NOTE_EXEC, NOTE_EXIT, NOTE_TRACK),
+           0, nullptr);
     if (kevent(kq_, &event, 1, nullptr, 0, nullptr) != 0) {
       LOG_ERROR("[lifecycle] cannot watch SceSysCore pid=%d: %s",
                 static_cast<int>(syscore_pid_), strerror(errno));
@@ -522,6 +534,25 @@ private:
     }
   }
 
+  void ensure_big_app_exit_watch(pid_t pid) {
+    if (kq_ < 0 || pid <= 1 || pid == syscore_pid_)
+      return;
+    struct kevent watch {};
+    EV_SET(&watch, static_cast<uintptr_t>(pid), EVFILT_PROC,
+           EV_ADD | EV_ENABLE | EV_CLEAR,
+           onion::lifecycle::syscore_proc_watch_fflags(
+               NOTE_FORK, NOTE_EXEC, NOTE_EXIT, NOTE_TRACK),
+           0, nullptr);
+    if (kevent(kq_, &watch, 1, nullptr, 0, nullptr) != 0) {
+      if (errno == ESRCH) {
+        (void)collector_.on_exit(pid);
+      } else {
+        LOG_WARN("[lifecycle] cannot watch exit for Big App pid=%d: %s",
+                 static_cast<int>(pid), strerror(errno));
+      }
+    }
+  }
+
   bool handle_process_event(const struct kevent &event) {
     const pid_t pid = static_cast<pid_t>(event.ident);
     if (event.fflags & NOTE_TRACKERR) {
@@ -530,6 +561,7 @@ private:
     }
 
     bool spawn_activity = false;
+    pid_t started_pid = -1;
     if (event.fflags & NOTE_EXEC) {
       const ExecIdentity id = read_exec_identity(pid);
       if (identity_is_shellui(id)) {
@@ -538,15 +570,20 @@ private:
         toolbox_on_new_shellui(pid);
       }
       spawn_activity = true;
-      if (collector_.consider("exec", pid, &id))
+      if (collector_.consider("exec", pid, &id, &started_pid)) {
+        ensure_big_app_exit_watch(started_pid);
         disarm_burst_timer();
+      }
     } else if (event.fflags & (NOTE_FORK | NOTE_CHILD)) {
       spawn_activity = true;
-      if (collector_.consider("fork", pid, nullptr))
+      if (collector_.consider("fork", pid, nullptr, &started_pid)) {
+        ensure_big_app_exit_watch(started_pid);
         disarm_burst_timer();
+      }
     }
 
-    if (event.fflags & NOTE_EXIT) {
+    if (onion::lifecycle::proc_event_indicates_exit(
+            event.fflags, NOTE_EXIT, event.flags, EV_EOF)) {
       if (onion::lifecycle::ProcessExitPolicy::should_stop_listener(
               syscore_pid_, pid)) {
         LOG_ERROR("[lifecycle] SceSysCore exited; listener stopped");
@@ -561,7 +598,10 @@ private:
   }
 
   void handle_reconcile_timer(const struct kevent &event) {
-    if (collector_.consider("timer", -1, nullptr)) {
+    collector_.prune_dead_apps();
+    pid_t started_pid = -1;
+    if (collector_.consider("timer", -1, nullptr, &started_pid)) {
+      ensure_big_app_exit_watch(started_pid);
       disarm_burst_timer();
       return;
     }
@@ -637,22 +677,21 @@ public:
         if (event.filter == EVFILT_READ &&
             event.ident == static_cast<uintptr_t>(control_read_fd_)) {
           const ControlMessages messages = drain_control_pipe();
+          if (g_stack_shutting_down.load(std::memory_order_acquire) ||
+              app_jailbreak_start_cancelled.load(std::memory_order_acquire)) {
+            return;
+          }
+          /* Apply settings before lifecycle commands so a BigAppStarted in the
+           * same wake batch is evaluated under the new settings and never
+           * discarded right after registration. */
+          if (messages.rebuild_requested) {
+            sync_settings();
+          }
           // EAGAIN on the writer means a prior wake is pending, which may be
           // a rebuild byte rather than a lifecycle byte. Check the queue too.
           if (messages.lifecycle_requested ||
               has_pending_app_jailbreak_commands()) {
             process_app_jailbreak_commands();
-          }
-          if (g_stack_shutting_down.load(std::memory_order_acquire) ||
-              app_jailbreak_start_cancelled.load(std::memory_order_acquire)) {
-            return;
-          }
-          if (messages.rebuild_requested) {
-            /* Replacing kqueue invalidates every remaining event in this batch. */
-            if (!rebuild()) {
-              return;
-            }
-            break;
           }
           continue;
         }
@@ -705,13 +744,69 @@ private:
     active_apps_.clear();
     settings_ = g_settings.snapshot();
 
-    const bool jb_enabled =
+    active_jb_enabled_ =
         jb_listener_enabled.load(std::memory_order_acquire) &&
         settings_.app_jailbreak_enabled;
 
     LOG_INFO("[JB] runtime active: PID/vnode monitoring, jailbreak=%s",
-             jb_enabled ? "on" : "off");
+             active_jb_enabled_ ? "on" : "off");
     return true;
+  }
+
+  void clear_all_tracking() {
+    if (kq_ >= 0) {
+      for (const auto &entry : pid_to_tid_) {
+        struct kevent event {};
+        EV_SET(&event, static_cast<uintptr_t>(entry.first), EVFILT_PROC,
+               EV_DELETE, 0, 0, nullptr);
+        (void)kevent(kq_, &event, 1, nullptr, 0, nullptr);
+      }
+    }
+    close_vnode_watches();
+    pid_to_tid_.clear();
+    active_apps_.clear();
+  }
+
+  void sync_settings() {
+    const onion::Settings next = g_settings.snapshot();
+    const bool prev_enabled = active_jb_enabled_;
+    const bool next_enabled =
+        jb_listener_enabled.load(std::memory_order_acquire) &&
+        next.app_jailbreak_enabled;
+    const auto action = onion::app_jailbreak::decide_settings_sync(
+        prev_enabled, settings_.app_jailbreak_allowlist, next_enabled,
+        next.app_jailbreak_allowlist);
+
+    settings_ = next;
+    active_jb_enabled_ = next_enabled;
+
+    if (action == onion::app_jailbreak::SettingsSyncAction::ClearAll) {
+      clear_all_tracking();
+    } else if (action ==
+               onion::app_jailbreak::SettingsSyncAction::UpdateInPlace) {
+      std::vector<pid_t> unwhitelisted_pids;
+      for (const auto &entry : pid_to_tid_) {
+        if (!is_whitelisted_app(entry.second,
+                                settings_.app_jailbreak_allowlist)) {
+          unwhitelisted_pids.push_back(entry.first);
+        }
+      }
+      for (const pid_t pid : unwhitelisted_pids) {
+        if (kq_ >= 0) {
+          struct kevent event {};
+          EV_SET(&event, static_cast<uintptr_t>(pid), EVFILT_PROC, EV_DELETE,
+                 0, 0, nullptr);
+          (void)kevent(kq_, &event, 1, nullptr, 0, nullptr);
+        }
+        remove_app_process(pid);
+      }
+    }
+
+    if (prev_enabled != next_enabled ||
+        action != onion::app_jailbreak::SettingsSyncAction::None) {
+      LOG_INFO("[JB] settings synced: jailbreak=%s tracked_apps=%zu",
+               next_enabled ? "on" : "off", active_apps_.size());
+    }
   }
 
   ControlMessages drain_control_pipe() const {
@@ -1286,6 +1381,7 @@ private:
 
   int control_read_fd_ = -1;
   int kq_ = -1;
+  bool active_jb_enabled_ = false;
   onion::Settings settings_ {};
   std::map<int, VnodeWatch> vnode_watches_;
   std::map<std::string, int> path_to_fd_;

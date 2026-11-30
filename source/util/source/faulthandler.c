@@ -18,10 +18,10 @@ along with this program; see the file COPYING. If not, see
 #include "common_utils.h"
 
 #include <onion/fault_frame.h>
+#include <onion/fault_policy.h>
 #include <onion/log.h>
 
 #include <fcntl.h>
-#include <setjmp.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -31,7 +31,7 @@ along with this program; see the file COPYING. If not, see
 #include <string.h>
 #include <unistd.h>
 
-static void (*g_cleanup_handler)(void) = NULL;
+static onion_fault_state_t g_fault_state = ONION_FAULT_STATE_INIT;
 
 
 // NOLINTBEGIN(bugprone-signal-handler)
@@ -40,14 +40,14 @@ extern void shutdown_ipc(void);
 extern void kill_loading_app(void);
 
 static void __attribute__((used)) cleanup_and_throw(void) {
-	//onion_notify(true, "Fatal error occured. Cleaning up, catching and exiting...");
-	if (g_cleanup_handler != NULL) {
-		g_cleanup_handler();
-		g_cleanup_handler = NULL;
+	/* Take and clear the cleanup callback before running it so a secondary
+	 * fault inside cleanup cannot infinitely recurse. Never longjmp across
+	 * threads or call exit() (static destructors can deadlock on a held lock). */
+	onion_fault_cleanup_fn fn = onion_fault_state_take_cleanup(&g_fault_state);
+	if (fn != NULL) {
+		fn();
 	}
-	longjmp(g_catch_buf, 1);
-	onion_notify(true, "notify.util.crashed");
-	// TODO longjump here
+	_exit(1);
 }
 
 static uintptr_t __attribute__((naked, noinline)) get_cleanup_function(void) {
@@ -56,26 +56,45 @@ static uintptr_t __attribute__((naked, noinline)) get_cleanup_function(void) {
 		"ret\n"
 	);
 }
-bool is_handler_enabled = true;
+
+void fault_handler_set_enabled(bool enabled) {
+	onion_fault_state_set_enabled(&g_fault_state, enabled);
+}
+
+bool fault_handler_is_enabled(void) {
+	return onion_fault_state_is_enabled(&g_fault_state);
+}
+
 static void fault_handler(int sig) {
-	if(!is_handler_enabled) {
-		onion_log_emergency("signal handler disabled, ignoring signal %d", sig);
-		return;
+	/* Disarm on first fault; if disabled or re-entrant, terminate immediately
+	 * instead of returning to the faulting instruction (infinite SIGSEGV loop). */
+	if (!onion_fault_state_begin_fault(&g_fault_state)) {
+		onion_log_emergency("signal handler disabled, exiting on signal %d", sig);
+		_exit(onion_fault_exit_code(sig));
 	}
 	onion_log_emergency("signal %d received", sig);
 	onion_print_backtrace(onion_log_emergency);
 	/* Must read this frame directly — see onion/fault_frame.h. */
 	onion_frame_t *frame = onion_current_frame();
-	frame->addr = get_cleanup_function();
+	if (frame != NULL) {
+		frame->addr = get_cleanup_function();
+		return;
+	}
+	cleanup_and_throw();
 }
 
 // NOLINTEND(bugprone-signal-handler)
 
 void fault_handler_init(void (*cleanup_handler)(void)) {
-	g_cleanup_handler = cleanup_handler;
-	signal(SIGSEGV, fault_handler);
-	signal(SIGILL, fault_handler);
-	signal(10, fault_handler);
-	signal(9, fault_handler);
-
+	onion_fault_state_init(&g_fault_state, cleanup_handler);
+	struct sigaction action;
+	memset(&action, 0, sizeof(action));
+	action.sa_handler = fault_handler;
+	sigemptyset(&action.sa_mask);
+	int signals[16] = {0};
+	const size_t count =
+		onion_fault_fatal_signals(signals, sizeof(signals) / sizeof(signals[0]));
+	for (size_t i = 0; i < count; ++i) {
+		sigaction(signals[i], &action, NULL);
+	}
 }

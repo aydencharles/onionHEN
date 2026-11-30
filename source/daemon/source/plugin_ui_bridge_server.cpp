@@ -80,12 +80,6 @@ bool send_message_locked(int socket, plugin_bridge::MessageType type,
               static_cast<int>(payload.size()));
 }
 
-bool send_message(int socket, plugin_bridge::MessageType type,
-                  std::span<const uint8_t> payload) {
-  std::lock_guard<std::mutex> lock(g_send_mutex);
-  return send_message_locked(socket, type, payload);
-}
-
 void publish_snapshot(const plugin_ui::RegistrySnapshot &snapshot, void *) {
   std::vector<uint8_t> encoded;
   std::string error;
@@ -100,9 +94,13 @@ void publish_snapshot(const plugin_ui::RegistrySnapshot &snapshot, void *) {
     g_snapshot = encoded;
     g_snapshot_generation = snapshot.generation;
   }
+  /* Hold g_send_mutex across reading g_client, sending, and error shutdown so
+   * close_client() cannot close and allow OS FD reuse mid-publish. */
+  std::lock_guard<std::mutex> send_lock(g_send_mutex);
   const int client = g_client.load(std::memory_order_acquire);
   if (client >= 0 &&
-      !send_message(client, plugin_bridge::MessageType::Snapshot, encoded))
+      !send_message_locked(client, plugin_bridge::MessageType::Snapshot,
+                           encoded))
     (void)shutdown(client, SHUT_RDWR);
 }
 
@@ -167,9 +165,12 @@ void close_client(int expected) {
   }
 }
 
-void release_client() {
+void shutdown_client() {
+  /* Shutdown only; serve_client() wakes up and close_client() remains the sole
+   * owner of close(client) to avoid FD reuse while recv() is active. */
   std::lock_guard<std::mutex> lock(g_send_mutex);
-  ipc_release_listen_fd(&g_client);
+  const int client = g_client.load(std::memory_order_acquire);
+  if (client >= 0) (void)shutdown(client, SHUT_RDWR);
 }
 
 void *server_thread(void *) {
@@ -230,14 +231,37 @@ void stop() {
   g_running.store(false, std::memory_order_release);
   if (g_broker) g_broker->set_snapshot_sink(nullptr, nullptr);
   ipc_release_listen_fd(&g_listener);
-  release_client();
+  shutdown_client();
   unlink(ONION_SYSTEM_TMP_SHELLUI_PLUGIN_SOCKET);
 }
 
 void restart() {
   if (!g_running.load(std::memory_order_acquire)) return;
   ipc_release_listen_fd(&g_listener);
-  release_client();
+  shutdown_client();
+}
+
+void serve_connected_client(int client, plugin_ui::ProtocolBroker &broker,
+                            plugin_ui::Registry &registry) {
+  {
+    std::lock_guard<std::mutex> publish_lock(g_publish_mutex);
+    std::lock_guard<std::mutex> snap_lock(g_snapshot_mutex);
+    g_snapshot.clear();
+    g_snapshot_generation = 0;
+  }
+  g_broker = &broker;
+  broker.set_snapshot_sink(publish_snapshot, nullptr);
+  publish_snapshot(registry.snapshot(), nullptr);
+  g_running.store(true, std::memory_order_release);
+  if (!attach_client(client)) {
+    ipc_network_close(client);
+  } else {
+    serve_client(client);
+    close_client(client);
+  }
+  g_running.store(false, std::memory_order_release);
+  broker.set_snapshot_sink(nullptr, nullptr);
+  g_broker = nullptr;
 }
 
 bool is_listening() {

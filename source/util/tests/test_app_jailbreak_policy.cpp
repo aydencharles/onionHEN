@@ -57,6 +57,53 @@ static int test_configured_policy_replaces_defaults(void) {
   return 0;
 }
 
+static int test_settings_sync_preserves_tracking_on_unrelated_reload(void) {
+  using onion::app_jailbreak::SettingsSyncAction;
+  using onion::app_jailbreak::allowlist_equals;
+  using onion::app_jailbreak::decide_settings_sync;
+
+  const onion::AppJailbreakAllowlist defaults{};
+  onion::AppJailbreakAllowlist same_copy = defaults;
+  TEST_ASSERT_TRUE(allowlist_equals(defaults, same_copy));
+
+  /* Unrelated setting change (e.g. fan/FPS/log) while enabled must NOT wipe
+   * active_apps_ or rebuild kqueue. */
+  TEST_ASSERT_TRUE(
+      decide_settings_sync(true, defaults, true, same_copy) ==
+      SettingsSyncAction::None);
+
+  /* Stay disabled -> no-op. */
+  TEST_ASSERT_TRUE(
+      decide_settings_sync(false, defaults, false, same_copy) ==
+      SettingsSyncAction::None);
+
+  /* Turning on -> update in place. */
+  TEST_ASSERT_TRUE(
+      decide_settings_sync(false, defaults, true, defaults) ==
+      SettingsSyncAction::UpdateInPlace);
+
+  /* Turning off -> clear all tracking. */
+  TEST_ASSERT_TRUE(
+      decide_settings_sync(true, defaults, false, defaults) ==
+      SettingsSyncAction::ClearAll);
+
+  /* Allowlist changed while enabled -> update in place (do not wipe still-allowed apps). */
+  onion::AppJailbreakAllowlist updated = defaults;
+  updated.exact_title_ids[0] = "CUSA99999";
+  TEST_ASSERT_TRUE(!allowlist_equals(defaults, updated));
+  TEST_ASSERT_TRUE(
+      decide_settings_sync(true, defaults, true, updated) ==
+      SettingsSyncAction::UpdateInPlace);
+
+  onion::AppJailbreakAllowlist prefix_changed = defaults;
+  prefix_changed.title_id_prefixes[0] = "ZZZZ";
+  TEST_ASSERT_TRUE(!allowlist_equals(defaults, prefix_changed));
+  TEST_ASSERT_TRUE(
+      decide_settings_sync(true, defaults, true, prefix_changed) ==
+      SettingsSyncAction::UpdateInPlace);
+  return 0;
+}
+
 extern "C" int test_app_jailbreak_policy_suite(void) {
   int failures = 0;
   failures += onion_test_run("app_jailbreak.itemzflow_whitelisted",
@@ -65,5 +112,8 @@ extern "C" int test_app_jailbreak_policy_suite(void) {
                              test_existing_policy_is_preserved);
   failures += onion_test_run("app_jailbreak.configured_policy",
                              test_configured_policy_replaces_defaults);
+  failures += onion_test_run(
+      "app_jailbreak.settings_sync_preserves_tracking",
+      test_settings_sync_preserves_tracking_on_unrelated_reload);
   return failures;
 }

@@ -14,8 +14,8 @@
 // clientArgs alias
 using clientArgs = onion::IpcClientArgs;
 
-/** IPC accept/handle loops only — not util lifecycle. */
-extern bool is_handler_enabled;
+/** IPC accept/handle loops & crash-handler gate — atomic across threads. */
+extern std::atomic_bool is_handler_enabled;
 
 /**
  * Full stack teardown in progress (BREW_SHUTDOWN_STACK / TCP SHUTDOWN).

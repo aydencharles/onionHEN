@@ -53,24 +53,26 @@ extern "C" {
   // set_proc_authid / get_proc_by_pid: libonion_proc
 }
 
-extern bool is_handler_enabled;
-
 onion::SettingsStore g_settings;
 void start_ip_thread(void);
 void* IPC_loop(void* args);
 bool shellui_patch(void);
 
-jmp_buf g_catch_buf;
 uintptr_t kernel_base = 0;
 void* __stack_chk_guard = (void*)0xdeadbeef;
 
 static void cleanup(void) {
+    /* Clear readiness marker and terminate via _exit(1) so runtime_supervisor
+     * immediately restarts util without deadlocking in static destructors. */
+    onion_ready_clear(ONION_READY_UTIL);
     onion_notify(true, "notify.util.crash_recovering");
-    exit(1);
+    _exit(1);
 }
 
 void __stack_chk_fail(void) {
-    LOG_DEBUG("Stack smashing detected.");
+    onion_log_emergency("Stack smashing detected.");
+    onion_ready_clear(ONION_READY_UTIL);
+    _exit(134);
 }
 
 bool LoadSettings() {
@@ -114,11 +116,6 @@ int main(void) {
     onion_notify_set_send(reinterpret_cast<onion_notify_send_fn>(
         sceKernelSendNotificationRequest));
     LOG_INFO("util daemon entered");
-
-    if (setjmp(g_catch_buf) == 0)
-        LOG_DEBUG("jump has been set");
-    else
-        onion_notify(true, "notify.crash.resolved");
 
     LOG_DEBUG("Registering signal handler...");
     fault_handler_init(cleanup);

@@ -161,6 +161,71 @@ int test_reconcile_retry_delays(void) {
   return 0;
 }
 
+int test_syscore_watch_flags_and_exit_detection(void) {
+  constexpr uint32_t kFork = 0x10000000u;
+  constexpr uint32_t kExec = 0x20000000u;
+  constexpr uint32_t kExit = 0x80000000u;
+  constexpr uint32_t kTrack = 0x00000001u;
+  constexpr uint16_t kEof = 0x8000u;
+
+  const uint32_t watch =
+      onion::lifecycle::syscore_proc_watch_fflags(kFork, kExec, kExit, kTrack);
+  TEST_ASSERT_TRUE((watch & kFork) != 0);
+  TEST_ASSERT_TRUE((watch & kExec) != 0);
+  TEST_ASSERT_TRUE((watch & kExit) != 0);
+  TEST_ASSERT_TRUE((watch & kTrack) != 0);
+
+  TEST_ASSERT_TRUE(
+      onion::lifecycle::proc_event_indicates_exit(kExit, kExit, 0, kEof));
+  TEST_ASSERT_TRUE(
+      onion::lifecycle::proc_event_indicates_exit(0, kExit, kEof, kEof));
+  TEST_ASSERT_TRUE(
+      !onion::lifecycle::proc_event_indicates_exit(kExec, kExit, 0, kEof));
+  return 0;
+}
+
+int test_big_app_tracker_exit_prune_and_pid_reuse(void) {
+  onion::lifecycle::BigAppTracker tracker;
+  TEST_ASSERT_TRUE(tracker.empty());
+
+  tracker.track(179, 32792, "CUSA00001");
+  TEST_ASSERT_TRUE(!tracker.empty());
+  TEST_ASSERT_TRUE(tracker.contains(179));
+
+  /* Normal exit removes the entry so burst timer can arm for the next game. */
+  onion::lifecycle::TrackedBigApp exited;
+  TEST_ASSERT_TRUE(tracker.take_exited(179, &exited));
+  TEST_ASSERT_EQ_INT(32792, static_cast<int>(exited.app_id));
+  TEST_ASSERT_STREQ("CUSA00001", exited.title_id.c_str());
+  TEST_ASSERT_TRUE(tracker.empty());
+  TEST_ASSERT_TRUE(!tracker.contains(179));
+
+  /* Missed exit on a timer-discovered PID is caught by prune_dead(). */
+  tracker.track(200, 11, "PPSA11111");
+  tracker.track(201, 22, "PPSA22222");
+  const auto pruned =
+      tracker.prune_dead([](pid_t pid) { return pid == 201; });
+  TEST_ASSERT_EQ_INT(1, static_cast<int>(pruned.size()));
+  TEST_ASSERT_EQ_INT(200, static_cast<int>(pruned[0].first));
+  TEST_ASSERT_STREQ("PPSA11111", pruned[0].second.title_id.c_str());
+  TEST_ASSERT_TRUE(!tracker.contains(200));
+  TEST_ASSERT_TRUE(tracker.contains(201));
+
+  /* Reusing PID 200 for a new game is no longer blocked as AlreadyTracked. */
+  ExecSnapshot exec;
+  exec.pid = 200;
+  exec.app_info_rc = 0;
+  exec.app_id = 33;
+  exec.title_id = "PPSA33333";
+  exec.already_tracked = tracker.contains(200);
+  RunningBigAppSnapshot running;
+  const auto decision = decide_big_app_started(exec, running, false);
+  TEST_ASSERT_TRUE(decision.action == BigAppCollectAction::PublishStarted);
+  TEST_ASSERT_EQ_INT(200, static_cast<int>(decision.pid));
+  TEST_ASSERT_TRUE(decision.title_id == "PPSA33333");
+  return 0;
+}
+
 } // namespace
 
 extern "C" int test_big_app_collect_policy_suite(void) {
@@ -183,5 +248,9 @@ extern "C" int test_big_app_collect_policy_suite(void) {
                              test_skip_when_running_pid_invalid);
   failures += onion_test_run("big_app_collect.retry_delays",
                              test_reconcile_retry_delays);
+  failures += onion_test_run("big_app_collect.syscore_note_exit_watch",
+                             test_syscore_watch_flags_and_exit_detection);
+  failures += onion_test_run("big_app_collect.tracker_exit_prune_pid_reuse",
+                             test_big_app_tracker_exit_prune_and_pid_reuse);
   return failures;
 }

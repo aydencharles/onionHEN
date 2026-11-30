@@ -4,12 +4,15 @@
 #include "dynamic_ui_runtime.hpp"
 #include "ps5_settings_ui.hpp"
 #include "plugin_ipc_server.hpp"
+#include "plugin_ui_bridge_server.hpp"
 #include <onion/ipc_server.hpp>
 #include <onion/plugin_session.hpp>
 #include <onion/plugin_ui.hpp>
 #include <onion/plugin_ui_bridge.hpp>
 
+#include <atomic>
 #include <cstdint>
+#include <fcntl.h>
 #include <map>
 #include <string>
 #include <sys/socket.h>
@@ -916,6 +919,92 @@ int test_connection_host_services(void) {
   return 0;
 }
 
+int test_plugin_ui_bridge_concurrent_publish_and_restart(void) {
+  using onion::plugin_ui::ProtocolBroker;
+  using onion::plugin_ui::WireCommand;
+
+  onion::plugin_ui::Registry registry;
+  ProtocolBroker broker(registry);
+  int sockets[2] = {-1, -1};
+  TEST_ASSERT_EQ_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, sockets));
+
+  const int server_fd = sockets[1];
+  std::jthread server([&] {
+    onion::daemon::plugin_ui_bridge::serve_connected_client(
+        server_fd, broker, registry);
+  });
+
+  /* Read initial snapshot frame to confirm attach_client() published g_client. */
+  uint8_t header_bytes[onion::plugin_bridge::kFrameHeaderSize]{};
+  TEST_ASSERT_EQ_INT(
+      static_cast<int>(sizeof(header_bytes)),
+      onion::ipc_network_recv_full(sockets[0], header_bytes,
+                                   static_cast<int32_t>(sizeof(header_bytes))));
+  onion::plugin_bridge::FrameHeader header{};
+  TEST_ASSERT_TRUE(
+      onion::plugin_bridge::decode_frame_header(header_bytes, header));
+  TEST_ASSERT_TRUE(header.type ==
+                   onion::plugin_bridge::MessageType::Snapshot);
+  std::vector<uint8_t> initial_payload(header.payload_size);
+  if (!initial_payload.empty()) {
+    TEST_ASSERT_EQ_INT(
+        static_cast<int>(initial_payload.size()),
+        onion::ipc_network_recv_full(
+            sockets[0], initial_payload.data(),
+            static_cast<int32_t>(initial_payload.size())));
+  }
+
+  /* Concurrently publish snapshots while restart() shuts down the client
+   * without closing its FD out from under serve_client(). */
+  std::atomic_bool stop_publishing{false};
+  const std::vector<uint8_t> encoded = make_document();
+  std::jthread publisher([&] {
+    for (int iter = 0; iter < 40 && !stop_publishing.load(); ++iter) {
+      std::vector<uint8_t> begin_payload;
+      put_u32(begin_payload, static_cast<uint32_t>(encoded.size()));
+      put_u32(begin_payload, checksum32(encoded));
+      auto resp = broker.dispatch(
+          "BRIDGE01", static_cast<uint16_t>(WireCommand::RegisterBegin),
+          begin_payload);
+      if (resp.data.size() == 4) {
+        const uint32_t tid = read_u32(resp.data);
+        std::vector<uint8_t> chunk_payload;
+        put_u32(chunk_payload, tid);
+        put_u32(chunk_payload, 0);
+        chunk_payload.insert(chunk_payload.end(), encoded.begin(), encoded.end());
+        (void)broker.dispatch(
+            "BRIDGE01", static_cast<uint16_t>(WireCommand::RegisterChunk),
+            chunk_payload);
+        std::vector<uint8_t> commit_payload;
+        put_u32(commit_payload, tid);
+        (void)broker.dispatch(
+            "BRIDGE01", static_cast<uint16_t>(WireCommand::RegisterCommit),
+            commit_payload);
+      }
+      (void)broker.disconnect("BRIDGE01");
+    }
+  });
+
+  usleep(5 * 1000);
+  onion::daemon::plugin_ui_bridge::restart();
+  server.join();
+
+  /* Immediately reuse the closed FD slot with a canary pipe while publisher
+   * finishes: no stray snapshot bytes may land in the canary pipe. */
+  int canary[2] = {-1, -1};
+  TEST_ASSERT_EQ_INT(0, pipe(canary));
+  (void)fcntl(canary[0], F_SETFL, O_NONBLOCK);
+  stop_publishing.store(true);
+  publisher.join();
+
+  uint8_t stray = 0;
+  TEST_ASSERT_EQ_INT(-1, static_cast<int>(read(canary[0], &stray, 1)));
+  close(canary[0]);
+  close(canary[1]);
+  close(sockets[0]);
+  return 0;
+}
+
 } // namespace
 
 extern "C" int test_plugin_ui_suite(void) {
@@ -942,5 +1031,8 @@ extern "C" int test_plugin_ui_suite(void) {
                              test_plugin_socket_connection);
   failures += onion_test_run("plugin_ui_host_services",
                              test_connection_host_services);
+  failures += onion_test_run(
+      "plugin_ui_bridge_concurrent_publish_restart",
+      test_plugin_ui_bridge_concurrent_publish_and_restart);
   return failures;
 }

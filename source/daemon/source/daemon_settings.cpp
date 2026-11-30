@@ -6,10 +6,13 @@
 #include "daemon_ops.hpp"
 #include "force_120hz.hpp"
 #include "globalconf.hpp"
+#include <onion/app_jailbreak_policy.hpp>
 #include <onion/platform.h>
 #include <onion/notify_i18n.h>
 #include <onion/settings.hpp>
 #include <onion/log_settings.hpp>
+
+#include <mutex>
 
 extern "C" int sceSystemServiceParamGetInt(int param_id, int *value);
 
@@ -21,6 +24,7 @@ struct ConfigState {
   bool ever_loaded = false;
 };
 
+std::mutex config_mutex;
 ConfigState config_state;
 
 } // namespace
@@ -28,6 +32,8 @@ ConfigState config_state;
 onion::SettingsStore g_settings;
 
 bool LoadSettings(bool force) {
+  std::lock_guard<std::mutex> lock(config_mutex);
+  const bool was_loaded = config_state.ever_loaded;
   const onion::Settings previous = g_settings.snapshot();
   const time_t newest = onion::settings_config_newest_mtime();
 
@@ -71,7 +77,13 @@ bool LoadSettings(bool force) {
   }
 
   g_settings.store(s);
-  app_jailbreak_set_enabled(s.app_jailbreak_enabled);
+  if (!was_loaded ||
+      onion::app_jailbreak::decide_settings_sync(
+          previous.app_jailbreak_enabled, previous.app_jailbreak_allowlist,
+          s.app_jailbreak_enabled, s.app_jailbreak_allowlist) !=
+          onion::app_jailbreak::SettingsSyncAction::None) {
+    app_jailbreak_set_enabled(s.app_jailbreak_enabled);
+  }
   onion::daemon::force_120hz::sync_settings(s.force_120hz);
 
   /* Immediate apply on config change. fan_maintenance_thread keeps rewriting
@@ -92,6 +104,7 @@ bool LoadSettings(bool force) {
 }
 
 void SettingsNoteDiskWritten() {
+  std::lock_guard<std::mutex> lock(config_mutex);
   config_state.last_modified = onion::settings_config_newest_mtime();
   config_state.ever_loaded = true;
 }

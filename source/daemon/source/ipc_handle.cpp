@@ -5,6 +5,7 @@
 #include "daemon_ops.hpp"
 #include "ipc.hpp"
 #include <onion/platform.h>
+#include <onion/ready.h>
 #include <onion/settings.hpp>
 #include "onion_cjson.hpp"
 #include "globalconf.hpp"
@@ -476,10 +477,12 @@ void handleIPC(clientArgs *client, std::string &inputStr,
   }
   case BREW_KILL_DAEMON: {
     /* Soft self-exit only (legacy). Prefer BREW_SHUTDOWN_STACK for full teardown. */
-    is_handler_enabled = false;
+    g_stack_shutting_down.store(true, std::memory_order_release);
+    is_handler_enabled.store(false, std::memory_order_release);
+    onion_ready_clear(ONION_READY_DAEMON);
     reply(sender_app, false);
     usleep(50 * 1000);
-    exit(1337);
+    _exit(1337);
     break;
   }
   case BREW_SHUTDOWN_STACK: {

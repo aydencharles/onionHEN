@@ -54,6 +54,7 @@ along with this program; see the file COPYING. If not, see
 #include "welcome_toast.hpp"
 #include <onion/debug_settings_route_policy.hpp>
 #include <onion/fault_frame.h>
+#include <onion/fault_policy.h>
 #include <onion/notify.h>
 #include <onion/ready.h>
 
@@ -136,8 +137,7 @@ int launchApp(const char *titleId);
 void sig_handler(int signo);
 int elfldr_raise_privileges(pid_t pid);
 extern void makenewapp();
-// fifo_and_dumper_thread / get_ip_address / IPC_loop: daemon_ops.hpp
-extern bool is_handler_enabled;
+// fifo_and_dumper_thread / get_ip_address / IPC_loop / is_handler_enabled: daemon_ops.hpp
 
 namespace {
 
@@ -167,8 +167,11 @@ void install_crash_handlers() {
   action.sa_handler = sig_handler;
   sigemptyset(&action.sa_mask);
   action.sa_flags = 0;
-  for (int i = 0; i < 12; i++)
-    sigaction(i, &action, nullptr);
+  int signals[16] = {};
+  const size_t count =
+      onion_fault_fatal_signals(signals, sizeof(signals) / sizeof(signals[0]));
+  for (size_t i = 0; i < count; ++i)
+    sigaction(signals[i], &action, nullptr);
 }
 
 /** Starts daemon workers and requires the IPC worker to be created.
@@ -279,14 +282,16 @@ int launchApp(const char *titleId) {
 }
 
 void sig_handler(int signo) {
-    if(!is_handler_enabled){
-        onion_log_emergency("signal handler disabled, ignoring signal %d", signo);
-        return;
+    /* Disarm immediately so disabled or re-entrant faults never return to the
+     * faulting instruction (which would spin forever on SIGSEGV/SIGBUS/SIGILL). */
+    if (!is_handler_enabled.exchange(false, std::memory_order_acq_rel)) {
+        onion_log_emergency("signal handler disabled, exiting on signal %d", signo);
+        _exit(onion_fault_exit_code(signo));
     }
     onion_log_emergency("signal %d received; main OnionHEN has crashed", signo);
     onion_print_backtrace(onion_log_emergency);
     onion_notify(true, "notify.crash.main");
-    _exit(128 + signo);
+    _exit(onion_fault_exit_code(signo));
 }
 
 bool is_800 = false;

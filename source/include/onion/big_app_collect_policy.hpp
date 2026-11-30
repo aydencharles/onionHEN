@@ -12,8 +12,12 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
+#include <string>
 #include <string_view>
 #include <sys/types.h>
+#include <utility>
+#include <vector>
 
 namespace onion::lifecycle {
 
@@ -60,6 +64,73 @@ inline constexpr int kBigAppReconcileBurstCount =
     static_cast<int>(sizeof(kBigAppReconcileBurstMs) /
                      sizeof(kBigAppReconcileBurstMs[0]));
 inline constexpr int kBigAppReconcileFallbackMs = 2000;
+
+/**
+ * Flags required on SceSysCore's EVFILT_PROC knote so NOTE_TRACK children
+ * inherit NOTE_EXIT and deliver exit notifications in event.fflags.
+ */
+inline constexpr uint32_t syscore_proc_watch_fflags(
+    uint32_t note_fork, uint32_t note_exec, uint32_t note_exit,
+    uint32_t note_track) noexcept {
+  return note_fork | note_exec | note_exit | note_track;
+}
+
+/**
+ * FreeBSD/PS5 EVFILT_PROC reports process termination via NOTE_EXIT in fflags
+ * (when requested) and EV_EOF in flags. Treat either as process exit.
+ */
+inline constexpr bool proc_event_indicates_exit(uint32_t fflags,
+                                                uint32_t note_exit_bit,
+                                                uint16_t flags,
+                                                uint16_t ev_eof_bit) noexcept {
+  return (fflags & note_exit_bit) != 0 || (flags & ev_eof_bit) != 0;
+}
+
+struct TrackedBigApp {
+  uint32_t app_id = 0;
+  std::string title_id;
+};
+
+/** Tracks active Big App PIDs and prunes dead entries if an exit event was missed. */
+class BigAppTracker final {
+public:
+  bool empty() const noexcept { return big_apps_.empty(); }
+
+  bool contains(pid_t pid) const { return pid > 1 && big_apps_.count(pid) != 0; }
+
+  void track(pid_t pid, uint32_t app_id, std::string title_id) {
+    if (pid <= 1 || title_id.empty())
+      return;
+    big_apps_[pid] = {app_id, std::move(title_id)};
+  }
+
+  bool take_exited(pid_t pid, TrackedBigApp *out) {
+    const auto found = big_apps_.find(pid);
+    if (found == big_apps_.end())
+      return false;
+    if (out != nullptr)
+      *out = found->second;
+    big_apps_.erase(found);
+    return true;
+  }
+
+  template <typename IsAliveFn>
+  std::vector<std::pair<pid_t, TrackedBigApp>> prune_dead(IsAliveFn &&is_alive) {
+    std::vector<std::pair<pid_t, TrackedBigApp>> exited;
+    for (auto it = big_apps_.begin(); it != big_apps_.end();) {
+      if (!is_alive(it->first)) {
+        exited.emplace_back(it->first, std::move(it->second));
+        it = big_apps_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    return exited;
+  }
+
+private:
+  std::map<pid_t, TrackedBigApp> big_apps_;
+};
 
 inline bool running_snapshot_usable(const RunningBigAppSnapshot &running) {
   return running.query_ok && running.pid > 1 && running.app_id >= 0 &&

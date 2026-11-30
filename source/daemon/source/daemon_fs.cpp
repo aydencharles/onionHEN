@@ -327,7 +327,7 @@ static void shutdown_restart_shellui(void) {
    * relaunch :9020 or util after teardown begins. Then stop IPC and kill util.
    */
   g_stack_shutting_down.store(true, std::memory_order_release);
-  is_handler_enabled = false;
+  is_handler_enabled.store(false, std::memory_order_release);
   onion::daemon::plugins::stop();
   onion::daemon::app_lifecycle::stop();
   app_lifecycle_listener_stop();
@@ -350,7 +350,12 @@ static void shutdown_restart_shellui(void) {
   shutdown_restart_shellui();
 
   LOG_INFO("shutdown[4/4]: exit daemon (kstuff intentionally left running)");
+  onion_ready_clear(ONION_READY_DAEMON);
+  onion_ready_clear(ONION_READY_TOOLBOX);
+  onion_ready_clear(ONION_FLAG_UTIL_BOOTED);
   onion_notify(true, "notify.stack.shutdown");
   usleep(200 * 1000);
-  exit(0);
+  /* Use _exit() so detached worker threads cannot race with C++ static
+   * destructors during teardown. */
+  _exit(0);
 }

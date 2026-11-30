@@ -15,6 +15,34 @@ struct SprxTarget {
   std::string title_id;
 };
 
+enum class LifecycleTargetCheck {
+  MatchesCurrent,
+  PendingRegistration,
+  Dead,
+  Superseded,
+};
+
+/**
+ * Classify a BigAppStarted event against the current running-Big-App query.
+ *
+ * BigAppStarted may be published from NOTE_EXEC before ResArbitrator registers
+ * the game with sceSystemServiceGetAppIdOfRunningBigApp(). While the process is
+ * still alive and no other Big App is active, treat the target as
+ * PendingRegistration rather than stale so auto-start SPRX loading waits
+ * instead of aborting early.
+ */
+inline LifecycleTargetCheck classify_lifecycle_target(
+    pid_t event_pid, std::string_view event_title_id, bool event_pid_alive,
+    bool has_current, const SprxTarget &current) noexcept {
+  if (event_pid <= 1 || event_title_id.empty() || !event_pid_alive)
+    return LifecycleTargetCheck::Dead;
+  if (!has_current)
+    return LifecycleTargetCheck::PendingRegistration;
+  if (current.pid == event_pid && current.title_id == event_title_id)
+    return LifecycleTargetCheck::MatchesCurrent;
+  return LifecycleTargetCheck::Superseded;
+}
+
 class ISprxTargetProvider {
 public:
   virtual ~ISprxTargetProvider() = default;

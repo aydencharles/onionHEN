@@ -14,8 +14,9 @@
 #include <atomic>
 #include <cstring>
 #include <errno.h>
+#include <mutex>
 
-bool is_handler_enabled = true;
+std::atomic_bool is_handler_enabled{true};
 std::atomic_bool g_stack_shutting_down{false};
 
 static void handleIPC_adapt(onion::IpcClientArgs *client, std::string &msg,
@@ -60,12 +61,32 @@ bool crit_ipc_is_listening() {
  * resume, or restart_crit_tcp requested), the port is re-bound.
  */
 static std::atomic<int> g_ctrl_fd{-1};
-static std::atomic<int> g_ctrl_client_fd{-1};
+static std::mutex g_ctrl_client_mutex;
+static int g_ctrl_client_fd = -1;
+
+static void ctrl_client_set(int client) {
+  std::lock_guard<std::mutex> lock(g_ctrl_client_mutex);
+  g_ctrl_client_fd = client;
+}
+
+static void ctrl_client_close(int client) {
+  std::lock_guard<std::mutex> lock(g_ctrl_client_mutex);
+  if (g_ctrl_client_fd == client)
+    g_ctrl_client_fd = -1;
+  (void)shutdown(client, SHUT_RDWR);
+  onion::ipc_network_close(client);
+}
 
 /** Re-bind the TCP :9048 listener (called after a standby resume). */
 void control_tcp_restart() {
   LOG_DEBUG("rest: control_tcp_restart fd=%d", g_ctrl_fd.load());
-  onion::ipc_release_fd(&g_ctrl_client_fd);
+  {
+    /* Shutdown only; control_tcp_loop owns close(client) to prevent FD reuse
+     * while recv()/send() is in flight. */
+    std::lock_guard<std::mutex> lock(g_ctrl_client_mutex);
+    if (g_ctrl_client_fd >= 0)
+      (void)shutdown(g_ctrl_client_fd, SHUT_RDWR);
+  }
   onion::ipc_release_listen_fd(&g_ctrl_fd);
 }
 
@@ -73,11 +94,11 @@ bool control_tcp_is_listening() { return g_ctrl_fd.load() >= 0; }
 
 void *control_tcp_loop(void *args) {
   (void)args;
-  while (is_handler_enabled) {
+  while (is_handler_enabled.load(std::memory_order_acquire)) {
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) {
       LOG_ERROR("control_tcp: socket failed: %s", strerror(errno));
-      if (!is_handler_enabled)
+      if (!is_handler_enabled.load(std::memory_order_acquire))
         break;
       usleep(500000);
       continue;
@@ -94,7 +115,7 @@ void *control_tcp_loop(void *args) {
                strerror(errno));
       LOG_DEBUG("rest: control_tcp bind failed errno=%d, retry", errno);
       close(s);
-      if (!is_handler_enabled)
+      if (!is_handler_enabled.load(std::memory_order_acquire))
         break;
       usleep(500000);
       continue;
@@ -102,7 +123,7 @@ void *control_tcp_loop(void *args) {
     if (listen(s, 2) < 0) {
       LOG_ERROR("control_tcp: listen failed: %s", strerror(errno));
       close(s);
-      if (!is_handler_enabled)
+      if (!is_handler_enabled.load(std::memory_order_acquire))
         break;
       usleep(500000);
       continue;
@@ -111,7 +132,7 @@ void *control_tcp_loop(void *args) {
     LOG_INFO("control_tcp: listening on 0.0.0.0:%d (PC shutdown)",
              ONION_CTRL_TCP_PORT);
 
-    while (is_handler_enabled) {
+    while (is_handler_enabled.load(std::memory_order_acquire)) {
       int client = accept(s, nullptr, nullptr);
       if (client < 0) {
         LOG_DEBUG("rest: control_tcp accept failed errno=%d (%s)", errno,
@@ -119,7 +140,7 @@ void *control_tcp_loop(void *args) {
         break;  // listener shut down for a restart, or a transient error
       }
 
-      g_ctrl_client_fd.store(client, std::memory_order_release);
+      ctrl_client_set(client);
       struct timeval recv_timeout{};
       recv_timeout.tv_sec = 2;
       (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &recv_timeout,
@@ -132,7 +153,7 @@ void *control_tcp_loop(void *args) {
           frame[1] == ONION_CTRL_TCP_CMD_SHUTDOWN) {
         const uint8_t ok = 0;
         (void)send(client, &ok, 1, MSG_NOSIGNAL);
-        onion::ipc_release_fd(&g_ctrl_client_fd);
+        ctrl_client_close(client);
         onion::ipc_release_listen_fd(&g_ctrl_fd);
         LOG_INFO("control_tcp: SHUTDOWN from LAN client");
         usleep(100 * 1000);
@@ -142,11 +163,11 @@ void *control_tcp_loop(void *args) {
 
       const uint8_t err = 1;
       (void)send(client, &err, 1, MSG_NOSIGNAL);
-      onion::ipc_release_fd(&g_ctrl_client_fd);
+      ctrl_client_close(client);
     }
 
     onion::ipc_release_listen_fd(&g_ctrl_fd);
-    if (!is_handler_enabled)
+    if (!is_handler_enabled.load(std::memory_order_acquire))
       break;
     LOG_WARN("control_tcp: accept failed; re-listening");
     usleep(500000);

@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include <atomic>
 #include <mutex>
 #include <sys/types.h>
 
@@ -79,6 +80,47 @@ public:
 
 private:
   mutable std::mutex mutex_;
+};
+
+/**
+ * Tracks standby transitions and ShellUI NOTE_EXEC injections deferred while
+ * sleeping so resume_recovery_thread cannot miss a sub-100ms sleep->Working
+ * transition.
+ */
+class ToolboxResumeTracker final {
+public:
+  void note_deferred() noexcept {
+    deferred_while_sleeping_.store(true, std::memory_order_release);
+  }
+
+  void clear_deferred() noexcept {
+    deferred_while_sleeping_.store(false, std::memory_order_release);
+  }
+
+  bool has_deferred() const noexcept {
+    return deferred_while_sleeping_.load(std::memory_order_acquire);
+  }
+
+  bool poll_should_recover(bool is_sleeping, bool is_working) noexcept {
+    if (is_sleeping) {
+      was_sleeping_ = true;
+      return false;
+    }
+    if (!is_working) {
+      return false;
+    }
+    const bool had_deferred =
+        deferred_while_sleeping_.exchange(false, std::memory_order_acq_rel);
+    if (!was_sleeping_ && !had_deferred) {
+      return false;
+    }
+    was_sleeping_ = false;
+    return true;
+  }
+
+private:
+  bool was_sleeping_ = false;
+  std::atomic_bool deferred_while_sleeping_{false};
 };
 
 } // namespace onion

@@ -62,6 +62,7 @@ LDFLAGS := $(KEYSTONE_LDFLAGS) -pthread
 
 # Production sources under test
 PROD_C_SRCS := \
+	$(UTIL_ROOT)/source/faulthandler.c \
 	$(UTIL_ROOT)/source/util_language.c \
 	$(UTIL_ROOT)/source/cheats/cheat_engine_utils.c \
 	$(UTIL_ROOT)/source/cheats/cheat_engine_parser_shnext.c \
@@ -88,6 +89,7 @@ PROD_CXX_SRCS := \
 	$(UTIL_ROOT)/source/cheats/cheat_parser_factory.cpp \
 	$(UTIL_ROOT)/source/cheats/cheat_repository.cpp \
 	$(UTIL_ROOT)/source/cheats/cheat_applier.cpp \
+	$(UTIL_ROOT)/source/cheats/cheat_service.cpp \
 	$(UTIL_ROOT)/source/cheats/xml_patch_service.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/catalog_hen_collection.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/catalog_registry.cpp \
@@ -100,6 +102,7 @@ PROD_CXX_SRCS := \
 	$(UTIL_ROOT)/source/cheats/sync/zip_archive.cpp \
 	$(THIRD_PARTY_ROOT)/cjson/cJSON.cpp \
 	$(REPO_ROOT)/source/libonion_settings/source/settings.cpp \
+	$(REPO_ROOT)/source/libonion_ipc/source/ipc_client.cpp \
 	$(REPO_ROOT)/source/libonion_ipc/source/ipc_server.cpp \
 	$(REPO_ROOT)/source/libonion_plugin_manager/source/plugin_descriptor.cpp \
 	$(REPO_ROOT)/source/libonion_plugin_manager/source/plugin_manager.cpp \
@@ -201,6 +204,7 @@ CHEAT_SUPPORT_OBJS := $(patsubst $(THIRD_PARTY_ROOT)/cheat_support/%.c,$(BUILD_D
 PROD_CXX_OBJS := $(patsubst $(UTIL_ROOT)/%.cpp,$(BUILD_DIR)/prod/%.o,$(filter $(UTIL_ROOT)/%,$(PROD_CXX_SRCS)))
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/third_party/cjson.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_settings/settings.o
+PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_ipc/ipc_client.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_ipc/ipc_server.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_plugin_manager/plugin_descriptor.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_plugin_manager/plugin_manager.o
@@ -287,6 +291,10 @@ $(BUILD_DIR)/prod/third_party/cjson.o: $(THIRD_PARTY_ROOT)/cjson/cJSON.cpp | $(B
 	$(HOST_CXX) $(CXXFLAGS) $(THIRD_PARTY_FLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/prod/libonion_settings/settings.o: $(REPO_ROOT)/source/libonion_settings/source/settings.cpp | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/prod/libonion_ipc/ipc_client.o: $(REPO_ROOT)/source/libonion_ipc/source/ipc_client.cpp | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 

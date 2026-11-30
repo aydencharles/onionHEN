@@ -1,5 +1,6 @@
 #include "plugin_manager_runtime.hpp"
 #include "plugin_directory_watcher.hpp"
+#include "plugin_ipc_server.hpp"
 
 #include <elfldr_remote.h>
 #include <onion/log.h>
@@ -86,6 +87,7 @@ public:
                 ONION_ELFLDR_PORT, plugin_file.descriptor.plugin_id.c_str());
       return -1;
     }
+    (void)plugin_ipc::disconnect_owner(plugin_file.descriptor.plugin_id);
     const pid_t pid = elfldr_remote_onion_launch_file_get_pid(
         plugin_file.path.c_str(), nullptr);
     if (pid > 1) {
@@ -114,6 +116,7 @@ public:
       return;
     }
     if (pid <= 1) {
+      (void)plugin_ipc::disconnect_owner(plugin_id);
       if (unlink(path.c_str()) != 0 && errno != ENOENT)
         LOG_WARN("[plugins] failed to remove PID marker for %.*s: %s",
                  id_length, plugin_name, std::strerror(errno));
@@ -179,7 +182,11 @@ public:
       for (int attempt = 0; attempt < 10 && onion_proc_is_alive(pid); ++attempt)
         usleep(50 * 1000);
     }
-    if (onion_proc_is_alive(pid)) (void)kill(pid, SIGKILL);
+    if (onion_proc_is_alive(pid)) {
+      (void)kill(pid, SIGKILL);
+      for (int attempt = 0; attempt < 10 && onion_proc_is_alive(pid); ++attempt)
+        usleep(50 * 1000);
+    }
   }
 };
 

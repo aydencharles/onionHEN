@@ -15,47 +15,20 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include "faulthandler.h"
-#include "common_utils.h"
 
 #include <onion/fault_frame.h>
 #include <onion/fault_policy.h>
 #include <onion/log.h>
 
-#include <fcntl.h>
 #include <signal.h>
-#include <stdarg.h>
 #include <stdbool.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
 #include <unistd.h>
 
 static onion_fault_state_t g_fault_state = ONION_FAULT_STATE_INIT;
 
-
 // NOLINTBEGIN(bugprone-signal-handler)
-
-extern void shutdown_ipc(void);
-extern void kill_loading_app(void);
-
-static void __attribute__((used)) cleanup_and_throw(void) {
-	/* Take and clear the cleanup callback before running it so a secondary
-	 * fault inside cleanup cannot infinitely recurse. Never longjmp across
-	 * threads or call exit() (static destructors can deadlock on a held lock). */
-	onion_fault_cleanup_fn fn = onion_fault_state_take_cleanup(&g_fault_state);
-	if (fn != NULL) {
-		fn();
-	}
-	_exit(1);
-}
-
-static uintptr_t __attribute__((naked, noinline)) get_cleanup_function(void) {
-	__asm__ volatile(
-		"lea cleanup_and_throw(%rip), %rax\n"
-		"ret\n"
-	);
-}
 
 void fault_handler_set_enabled(bool enabled) {
 	onion_fault_state_set_enabled(&g_fault_state, enabled);
@@ -74,13 +47,14 @@ static void fault_handler(int sig) {
 	}
 	onion_log_emergency("signal %d received", sig);
 	onion_print_backtrace(onion_log_emergency);
-	/* Must read this frame directly — see onion/fault_frame.h. */
-	onion_frame_t *frame = onion_current_frame();
-	if (frame != NULL) {
-		frame->addr = get_cleanup_function();
-		return;
+	/* Run one-shot async-signal-safe cleanup directly and terminate via _exit().
+	 * Returning from a signal handler invokes sigreturn(), which restores the
+	 * faulting RIP from ucontext_t and skips frame-rewritten cleanup. */
+	onion_fault_cleanup_fn fn = onion_fault_state_take_cleanup(&g_fault_state);
+	if (fn != NULL) {
+		fn();
 	}
-	cleanup_and_throw();
+	_exit(onion_fault_exit_code(sig));
 }
 
 // NOLINTEND(bugprone-signal-handler)

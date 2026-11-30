@@ -12,13 +12,18 @@
 #include <cstring>
 #include <fstream>
 #include <set>
-
-extern "C" {
-int sceKernelGetProcessName(int pid, char *name);
-}
+#include <utility>
 
 namespace onion::cheats {
 namespace {
+
+std::string upper_ascii(const std::string &in) {
+  std::string out = in;
+  for (char &ch : out) {
+    ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+  }
+  return out;
+}
 
 std::string status_tr(const char *key, ...) {
   char buf[384];
@@ -104,22 +109,52 @@ CheatService &CheatService::instance() {
   return service;
 }
 
-CheatService::CheatService() = default;
+CheatService::CheatService(const ICheatRuntime *runtime, PidAliveFn pid_alive)
+    : runtime_backend_(runtime), pid_alive_(std::move(pid_alive)) {}
 
 CheatService::~CheatService() {
   std::lock_guard<std::mutex> lock(mu_);
-  clear_runtime_locked();
+  const bool restore = runtime_ && is_pid_alive(runtime_->process.pid);
+  clear_runtime_locked(restore);
 }
 
 void CheatService::ensure_dir() { CheatRepository::ensure_cheats_dir(); }
 
-void CheatService::clear_runtime_locked() {
+bool CheatService::is_pid_alive(pid_t pid) const {
+  if (pid <= 0) {
+    return false;
+  }
+  if (pid_alive_) {
+    return pid_alive_(pid);
+  }
+  return onion_proc_is_alive(pid);
+}
+
+void CheatService::clear_runtime_locked(bool restore_memory) {
   if (!runtime_) {
     return;
   }
-  (void)disable_runtime_locked("session cleared");
+  if (restore_memory) {
+    (void)disable_runtime_locked("session cleared");
+  }
   runtime_->applier.clear_ownership();
   runtime_.reset();
+}
+
+void CheatService::on_app_exited(pid_t pid, const std::string &title_id) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (!runtime_) {
+    return;
+  }
+  const std::string tid = upper_ascii(title_id);
+  if (runtime_->process.pid == pid ||
+      (!tid.empty() && upper_ascii(runtime_->game.title_id) == tid &&
+       !is_pid_alive(runtime_->process.pid))) {
+    LOG_INFO("[service] cleared cheat runtime session=%s tid=%s pid=%d",
+             runtime_->session_id.c_str(), runtime_->game.title_id.c_str(),
+             static_cast<int>(runtime_->process.pid));
+    clear_runtime_locked(/*restore_memory=*/false);
+  }
 }
 
 bool CheatService::disable_runtime_locked(const char *reason) {
@@ -148,18 +183,18 @@ bool CheatService::disable_runtime_locked(const char *reason) {
 
 int CheatService::ensure_runtime_locked(const CheatRequest &request) {
   if (request.mode != CheatViewMode::Runtime || !request.process ||
-      !request.process->valid()) {
+      !request.process->valid() || !is_pid_alive(request.process->pid)) {
+    if (runtime_ && !is_pid_alive(runtime_->process.pid)) {
+      clear_runtime_locked(/*restore_memory=*/false);
+    }
     return -1;
   }
 
-  const bool live_same_game =
-      runtime_ && runtime_->game == request.game &&
-      onion_proc_is_alive(runtime_->process.pid);
-  const ProcessIdentity requested =
-      live_same_game ? runtime_->process : *request.process;
-  const bool same = live_same_game ||
-                    (runtime_ && runtime_->game == request.game &&
-                     same_process(runtime_->process, requested));
+  const ProcessIdentity &requested = *request.process;
+  const bool same_live_process =
+      runtime_ && is_pid_alive(runtime_->process.pid) &&
+      same_process(runtime_->process, requested);
+  const bool same = same_live_process && runtime_->game == request.game;
   const std::vector<CheatSourceDescriptor> sources =
       CheatRepository::resolve_runtime(request.game, requested);
   if (sources.empty()) {
@@ -167,7 +202,7 @@ int CheatService::ensure_runtime_locked(const CheatRequest &request) {
               "process='%s' pid=%d",
               request.game.title_id.c_str(), request.game.version.c_str(),
               requested.process_name.c_str(), static_cast<int>(requested.pid));
-    clear_runtime_locked();
+    clear_runtime_locked(/*restore_memory=*/same_live_process);
     return -1;
   }
 
@@ -187,8 +222,10 @@ int CheatService::ensure_runtime_locked(const CheatRequest &request) {
     return 0;
   }
 
-  clear_runtime_locked();
-  auto next = std::make_unique<RuntimeState>();
+  /* Restore original bytes only when hot-reloading modified cheat files for the
+   * exact same live process identity; never write into dead/replaced PIDs. */
+  clear_runtime_locked(/*restore_memory=*/same_live_process);
+  auto next = std::make_unique<RuntimeState>(runtime_backend_);
   next->game = request.game;
   next->process = requested;
   next->session_id = "cheat-" + std::to_string(next_session_id_++) + "-" +
@@ -322,11 +359,11 @@ int CheatService::write_list_json(
 int CheatService::export_list(const CheatRequest &request,
                              const std::string &out_path) {
   std::lock_guard<std::mutex> lock(mu_);
-  if (runtime_ && !onion_proc_is_alive(runtime_->process.pid)) {
+  if (runtime_ && !is_pid_alive(runtime_->process.pid)) {
     LOG_INFO("[service] runtime process pid=%d is gone; clearing session=%s",
              static_cast<int>(runtime_->process.pid),
              runtime_->session_id.c_str());
-    clear_runtime_locked();
+    clear_runtime_locked(/*restore_memory=*/false);
   }
   if (request.game.title_id.empty() || request.game.version.empty()) {
     return -1;
@@ -364,6 +401,9 @@ int CheatService::toggle(const std::string &session_id,
                          std::string &status) {
   std::lock_guard<std::mutex> lock(mu_);
   status.clear();
+  if (runtime_ && !is_pid_alive(runtime_->process.pid)) {
+    clear_runtime_locked(/*restore_memory=*/false);
+  }
   if (!runtime_ || session_id.empty() || runtime_->session_id != session_id) {
     status = status_tr("notify.cheats.invalid_mapping");
     return -1;

@@ -13,6 +13,7 @@
 #include <onion/ipc_client.hpp>
 #include <onion/platform.h>
 #include <atomic>
+#include <csignal>
 #include <unistd.h>
 
 namespace {
@@ -26,14 +27,11 @@ bool listeners_ready() {
 
 void *resume_recovery_thread(void *args) noexcept {
   (void)args;
-  bool was_sleeping = false;
   while (!g_stack_shutting_down.load(std::memory_order_acquire)) {
     const DaemonPowerState power_state = daemon_power_state_get();
-    if (daemon_power_state_is_sleeping(power_state)) {
-      was_sleeping = true;
-    }
-    if (was_sleeping && power_state == DaemonPowerState::Working) {
-      was_sleeping = false;
+    if (toolbox_poll_resume_recovery(
+            daemon_power_state_is_sleeping(power_state),
+            power_state == DaemonPowerState::Working)) {
       LOG_INFO("rest: WORKING transition; starting recovery transaction");
 
       /* Network interfaces and loopback sockets need time to settle. */
@@ -41,6 +39,12 @@ void *resume_recovery_thread(void *args) noexcept {
       restart_crit_ipc_server();
       control_tcp_restart();
       onion::daemon::plugin_ipc::restart();
+      const pid_t util_pid = runtime_owned_util_pid();
+      if (util_pid > 1) {
+        LOG_INFO("rest: signaling util pid=%d (SIGUSR1) to rebind IPC socket",
+                 static_cast<int>(util_pid));
+        (void)kill(util_pid, SIGUSR1);
+      }
 
       bool ready = false;
       for (int i = 0; i < 30; ++i) {

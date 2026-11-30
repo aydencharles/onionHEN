@@ -333,6 +333,8 @@ static void shutdown_restart_shellui(void) {
   app_lifecycle_listener_stop();
   onion::daemon::sprx_plugins::stop();
   onion::daemon::plugin_ipc::stop();
+  stop_crit_ipc_server();
+  control_tcp_restart();
   app_jailbreak_set_enabled(false);
   /* Let fifo_and_dumper_thread observe the flag before util vanishes. */
   usleep(100 * 1000);
@@ -340,6 +342,7 @@ static void shutdown_restart_shellui(void) {
   LOG_INFO("shutdown[1/4]: stop util");
   shutdown_owned_process("util", runtime_owned_util_pid());
   onion_ready_clear(ONION_READY_UTIL);
+  (void)unlink(UTIL_IPC_SOC);
 
   LOG_INFO("shutdown[2/4]: stop private elfldr (:9020)");
   shutdown_owned_process("private elfldr", runtime_owned_private_loader_pid());

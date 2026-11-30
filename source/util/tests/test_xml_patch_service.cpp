@@ -2,7 +2,9 @@
  * repository, auto-apply lifecycle, and ShellUI patch routing. */
 #include "test_harness.h"
 
+#include "cheats/cheat_service.hpp"
 #include "cheats/i_cheat_parser.hpp"
+#include "cheats/runtime.h"
 #include "cheats/xml_patch_service.hpp"
 #include "onpress_policy.hpp"
 #include "onion_cjson.hpp"
@@ -17,6 +19,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -258,8 +261,220 @@ static int test_xml_patch_lifecycle_and_auto_apply(void) {
   TEST_ASSERT_TRUE(persisted.enabled.find(key_eboot) == persisted.enabled.end());
   TEST_ASSERT_TRUE(persisted.enabled[key_tllr]);
 
+  /* Re-enable eboot patch, then simulate game restart reusing PID 100 with a
+   * new session_generation (when BigAppExited was missed): must re-apply! */
+  TEST_ASSERT_EQ_INT(0, service.set_patch_enabled({"PPSA05684", "01.000.000"},
+                                                  key_eboot, true, proc,
+                                                  status));
+  TEST_ASSERT_EQ_INT(0xeb, runtime.memory[runtime.base_addr + 0x10]);
+  runtime.memory[runtime.base_addr + 0x10] = 0x74;
+  runtime.memory[runtime.base_addr + 0x11] = 0x05;
+
+  ProcessIdentity restarted_same_pid{100, 1, "eboot.bin", 2};
+  XmlPatchApplySummary restart_summary;
+  TEST_ASSERT_EQ_INT(
+      0, service.apply_on_launch({"PPSA05684", "01.000.000"}, restarted_same_pid,
+                                 restart_summary));
+  TEST_ASSERT_EQ_INT(1, static_cast<int>(restart_summary.applied));
+  TEST_ASSERT_EQ_INT(0xeb, runtime.memory[runtime.base_addr + 0x10]);
+  TEST_ASSERT_EQ_INT(0x2a, runtime.memory[runtime.base_addr + 0x11]);
+
   alive = false;
   service.on_app_exited(100, "PPSA05684");
+  return 0;
+}
+
+namespace {
+
+class PidTrackingBackend final : public IMemoryBackend {
+public:
+  PidTrackingBackend(std::map<pid_t, std::map<uint64_t, uint8_t>> *mem,
+                     std::map<pid_t, int> *writes)
+      : mem_(mem), writes_(writes) {}
+
+  int read(pid_t pid, uint64_t address, void *buffer, size_t len) override {
+    auto *out = static_cast<uint8_t *>(buffer);
+    const auto &proc_mem = (*mem_)[pid];
+    for (size_t i = 0; i < len; ++i) {
+      const auto it = proc_mem.find(address + i);
+      out[i] = it == proc_mem.end() ? 0u : it->second;
+    }
+    return 0;
+  }
+
+  int write(pid_t pid, uint64_t address, const void *buffer,
+            size_t len) override {
+    const auto *in = static_cast<const uint8_t *>(buffer);
+    ++(*writes_)[pid];
+    for (size_t i = 0; i < len; ++i) {
+      (*mem_)[pid][address + i] = in[i];
+    }
+    return 0;
+  }
+
+  int map_code_cave(pid_t, uint64_t, size_t) override { return 0; }
+
+private:
+  std::map<pid_t, std::map<uint64_t, uint8_t>> *mem_;
+  std::map<pid_t, int> *writes_;
+};
+
+class PidTrackingRuntime final : public ICheatRuntime {
+public:
+  mutable std::map<pid_t, std::map<uint64_t, uint8_t>> memory;
+  mutable std::map<pid_t, int> write_counts;
+  uint64_t base_addr = 0x20000000ULL;
+
+  uint32_t firmware_major() const override { return 0x1000; }
+
+  std::unique_ptr<IMemoryBackend> create_backend(uint32_t) const override {
+    return std::make_unique<PidTrackingBackend>(&memory, &write_counts);
+  }
+
+  int find_module(pid_t, const char *name,
+                  util_module_info_t *out) const override {
+    if (!name || std::strcmp(name, "libScePs2EmuMenuDialog.sprx") == 0) {
+      return -1;
+    }
+    std::memset(out, 0, sizeof(*out));
+    out->sections[0].vaddr = base_addr;
+    out->sections[0].size = 0x40000;
+    out->sections[0].prot = 5;
+    out->sections[1].vaddr = base_addr;
+    out->sections[1].size = 0x40000;
+    out->sections[1].prot = 5;
+    return 0;
+  }
+
+  int find_module_in_app(int32_t, const char *name, pid_t *pid_out,
+                         util_module_info_t *out) const override {
+    if (pid_out)
+      *pid_out = 501;
+    return find_module(501, name, out);
+  }
+};
+
+} // namespace
+
+static int test_cheat_service_session_isolation_and_exit_safety(void) {
+  CheatRepository::ensure_cheats_dir();
+  const std::string launcher_file =
+      std::string(ONION_CHEATS_DIR) + "/PPSA99100_01.000.000_launcher.elf.json";
+  const std::string game_file =
+      std::string(ONION_CHEATS_DIR) + "/PPSA99100_01.000.000_game.elf.json";
+  struct CleanupGuard {
+    std::string a;
+    std::string b;
+    ~CleanupGuard() {
+      ::unlink(a.c_str());
+      ::unlink(b.c_str());
+    }
+  } guard{launcher_file, game_file};
+
+  TEST_ASSERT_TRUE(write_text(
+      launcher_file,
+      "{\"process\":\"launcher.elf\",\"name\":\"Collection Launcher\","
+      "\"mods\":[{\"name\":\"Launcher Flag\",\"memory\":[{\"offset\":\"100\","
+      "\"on\":\"AABB\",\"off\":\"1122\",\"section\":1}]}],\"credits\":[\"T\"]}"));
+  TEST_ASSERT_TRUE(write_text(
+      game_file,
+      "{\"process\":\"game.elf\",\"name\":\"Main Game\","
+      "\"mods\":[{\"name\":\"Infinite Ammo\",\"memory\":[{\"offset\":\"200\","
+      "\"on\":\"CCDD\",\"off\":\"3344\",\"section\":1}]}],\"credits\":[\"T\"]}"));
+
+  const std::string tmp = make_temp_dir();
+  TEST_ASSERT_TRUE(!tmp.empty());
+
+  PidTrackingRuntime rt;
+  rt.memory[501][rt.base_addr + 0x100] = 0x11;
+  rt.memory[501][rt.base_addr + 0x101] = 0x22;
+  rt.memory[502][rt.base_addr + 0x200] = 0x33;
+  rt.memory[502][rt.base_addr + 0x201] = 0x44;
+
+  std::set<pid_t> live_pids{501, 502};
+  CheatService service(&rt, [&](pid_t p) { return live_pids.count(p) > 0; });
+
+  /* 1. Start runtime session on launcher.elf (pid=501) and enable its cheat. */
+  CheatRequest req_launcher;
+  req_launcher.mode = CheatViewMode::Runtime;
+  req_launcher.game = {"PPSA99100", "01.000.000"};
+  req_launcher.process = ProcessIdentity{501, 1, "launcher.elf", 1};
+  const std::string out1 = tmp + "/list1.json";
+  TEST_ASSERT_EQ_INT(0, service.export_list(req_launcher, out1));
+  onion_cjson::Root root1(read_text(out1));
+  TEST_ASSERT_TRUE(root1);
+  const std::string session1 =
+      onion_cjson::string_item(root1.get(), "sessionId", "");
+  cJSON *cheats1 = cJSON_GetObjectItem(root1.get(), "cheats");
+  TEST_ASSERT_EQ_INT(1, cJSON_GetArraySize(cheats1));
+  const std::string key1 =
+      onion_cjson::string_item(cJSON_GetArrayItem(cheats1, 0), "key", "");
+
+  std::string status;
+  TEST_ASSERT_EQ_INT(0, service.toggle(session1, key1, true, status));
+  TEST_ASSERT_EQ_INT(0xAA, rt.memory[501][rt.base_addr + 0x100]);
+  TEST_ASSERT_EQ_INT(0xBB, rt.memory[501][rt.base_addr + 0x101]);
+  TEST_ASSERT_EQ_INT(1, rt.write_counts[501]);
+
+  /* Hot-reloading modified cheat file for the SAME live ProcessIdentity DOES
+   * restore original bytes before opening the refreshed session. */
+  TEST_ASSERT_TRUE(write_text(
+      launcher_file,
+      "{\"process\":\"launcher.elf\",\"name\":\"Collection Launcher v2\","
+      "\"mods\":[{\"name\":\"Launcher Flag\",\"memory\":[{\"offset\":\"100\","
+      "\"on\":\"AABB\",\"off\":\"1122\"}]}],\"credits\":[\"T\"]}"));
+  TEST_ASSERT_EQ_INT(0, service.export_list(req_launcher, out1));
+  TEST_ASSERT_EQ_INT(0x11, rt.memory[501][rt.base_addr + 0x100]);
+  TEST_ASSERT_EQ_INT(0x22, rt.memory[501][rt.base_addr + 0x101]);
+  TEST_ASSERT_EQ_INT(2, rt.write_counts[501]);
+
+  onion_cjson::Root root1b(read_text(out1));
+  const std::string session1b =
+      onion_cjson::string_item(root1b.get(), "sessionId", "");
+  const std::string key1b = onion_cjson::string_item(
+      cJSON_GetArrayItem(cJSON_GetObjectItem(root1b.get(), "cheats"), 0), "key",
+      "");
+  TEST_ASSERT_EQ_INT(0, service.toggle(session1b, key1b, true, status));
+  TEST_ASSERT_EQ_INT(3, rt.write_counts[501]);
+
+  /* 2. Sub-ELF switch to game.elf (pid=502) while pid=501 is STILL ALIVE:
+   * must switch session to pid=502 instead of sticking to stale pid=501, and
+   * must NOT write restore bytes into pid=501! */
+  CheatRequest req_game;
+  req_game.mode = CheatViewMode::Runtime;
+  req_game.game = {"PPSA99100", "01.000.000"};
+  req_game.process = ProcessIdentity{502, 1, "game.elf", 2};
+  const std::string out2 = tmp + "/list2.json";
+  TEST_ASSERT_EQ_INT(0, service.export_list(req_game, out2));
+  onion_cjson::Root root2(read_text(out2));
+  TEST_ASSERT_TRUE(root2);
+  const std::string session2 =
+      onion_cjson::string_item(root2.get(), "sessionId", "");
+  TEST_ASSERT_TRUE(session2 != session1b);
+  TEST_ASSERT_TRUE(session2.find("-502-2") != std::string::npos);
+  TEST_ASSERT_EQ_INT(3, rt.write_counts[501]);
+
+  cJSON *cheats2 = cJSON_GetObjectItem(root2.get(), "cheats");
+  TEST_ASSERT_EQ_INT(1, cJSON_GetArraySize(cheats2));
+  TEST_ASSERT_STREQ(
+      "Infinite Ammo",
+      onion_cjson::string_item(cJSON_GetArrayItem(cheats2, 0), "name", ""));
+  const std::string key2 =
+      onion_cjson::string_item(cJSON_GetArrayItem(cheats2, 0), "key", "");
+
+  /* Stale session1b is rejected; session2 toggles pid=502 cleanly. */
+  TEST_ASSERT_EQ_INT(-1, service.toggle(session1b, key1b, false, status));
+  TEST_ASSERT_EQ_INT(0, service.toggle(session2, key2, true, status));
+  TEST_ASSERT_EQ_INT(0xCC, rt.memory[502][rt.base_addr + 0x200]);
+  TEST_ASSERT_EQ_INT(0xDD, rt.memory[502][rt.base_addr + 0x201]);
+  TEST_ASSERT_EQ_INT(1, rt.write_counts[502]);
+
+  /* 3. BigAppExited / process death clears session without writing to dead PID. */
+  live_pids.erase(502);
+  service.on_app_exited(502, "PPSA99100");
+  TEST_ASSERT_EQ_INT(1, rt.write_counts[502]);
+  TEST_ASSERT_EQ_INT(-1, service.toggle(session2, key2, false, status));
+  TEST_ASSERT_EQ_INT(1, rt.write_counts[502]);
   return 0;
 }
 
@@ -303,5 +518,8 @@ extern "C" int test_xml_patch_service_suite(void) {
                              test_xml_patch_lifecycle_and_auto_apply);
   failures += onion_test_run("xml_patch.routes_and_domains",
                              test_patch_routes_and_domains);
+  failures += onion_test_run(
+      "cheat_service.session_isolation_and_exit_safety",
+      test_cheat_service_session_isolation_and_exit_safety);
   return failures;
 }

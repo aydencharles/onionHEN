@@ -36,11 +36,13 @@ public:
     }
     if (!completed) {
       LOG_WARN("[lifecycle] AppJailbreak did not acknowledge event type=%u "
-               "pid=%d tid=%s",
+               "pid=%d tid=%s; continuing downstream subscribers",
                static_cast<unsigned>(event.type), static_cast<int>(event.app.pid),
                title_id);
     }
-    return completed;
+    /* Never veto Force120Hz, XmlPatch, or Sprx cleanup/startup when the
+     * AppJailbreak kqueue is disabled or times out. */
+    return true;
   }
 };
 

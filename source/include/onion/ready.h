@@ -70,6 +70,16 @@ bool onion_ready_wait_pid(const char *name, pid_t pid, int timeout_ms,
 /* Build absolute path for a name into buf (for logging). */
 bool onion_ready_path(const char *name, char *buf, size_t buflen);
 
+/*
+ * Non-blocking single-instance process lock under /system_tmp/onionhen/pid/<name>.lock.
+ * Returns an open O_CLOEXEC descriptor >= 0 while the lock is held, or -1 if
+ * another live process already holds it. Keep the descriptor open for the
+ * lifetime of the daemon/util process; the kernel releases flock automatically
+ * on _exit() or SIGKILL.
+ */
+int onion_instance_lock_acquire(const char *name);
+void onion_instance_lock_release(int lock_fd);
+
 #ifdef __cplusplus
 }
 #endif

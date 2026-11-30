@@ -25,6 +25,7 @@ static int g_test_onion_launch_calls = 0;
 static uint16_t g_test_onion_last_port = 0;
 static char g_test_onion_last_path[512];
 static pid_t g_test_live_pid = -1;
+static uint64_t g_test_proc_generation = 1;
 
 void onion_test_elfldr_reset(void) {
   g_test_onion_available = false;
@@ -33,6 +34,7 @@ void onion_test_elfldr_reset(void) {
   g_test_onion_last_port = 0;
   g_test_onion_last_path[0] = '\0';
   g_test_live_pid = -1;
+  g_test_proc_generation = 1;
 }
 
 void onion_test_elfldr_configure(bool available, pid_t launch_pid) {
@@ -60,6 +62,15 @@ bool elfldr_remote_send_bytes_to(uint16_t port, const uint8_t *elf,
   (void)elf;
   (void)size;
   return false;
+}
+
+pid_t elfldr_remote_onion_send_bytes_get_pid(const uint8_t *elf, size_t size) {
+  if (!elf || size < 4 || !g_test_onion_available) {
+    return -1;
+  }
+  ++g_test_onion_launch_calls;
+  g_test_onion_last_port = ONION_ELFLDR_PORT;
+  return g_test_onion_launch_pid;
 }
 
 pid_t elfldr_remote_onion_write_and_launch_get_pid(const char *abs_path,
@@ -106,6 +117,35 @@ pid_t onion_find_pid_substr(const char *substr) {
 
 bool onion_proc_is_alive(pid_t pid) {
   return pid > 1 && pid == g_test_live_pid;
+}
+
+void onion_test_set_proc_generation(uint64_t gen) {
+  g_test_proc_generation = gen;
+}
+
+uint64_t onion_proc_generation(pid_t pid) {
+  return (pid > 1 && pid == g_test_live_pid) ? g_test_proc_generation : 0;
+}
+
+void util_game_platform_from_title_id(const char *title_id, char *out,
+                                      size_t out_size) {
+  if (out == NULL || out_size == 0) {
+    return;
+  }
+  out[0] = '\0';
+  if (title_id == NULL) {
+    return;
+  }
+  if (strncmp(title_id, "PPSA", 4) == 0 || strncmp(title_id, "PCSA", 4) == 0) {
+    snprintf(out, out_size, "ps5");
+  } else if (strncmp(title_id, "CUSA", 4) == 0 ||
+             strncmp(title_id, "CUSB", 4) == 0 ||
+             strncmp(title_id, "CUSC", 4) == 0 ||
+             strncmp(title_id, "PCAS", 4) == 0) {
+    snprintf(out, out_size, "ps4");
+  } else {
+    snprintf(out, out_size, "unknown");
+  }
 }
 
 int sceKernelGetProcessName(int pid, char *name) {

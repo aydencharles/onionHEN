@@ -46,6 +46,10 @@ void restart_crit_ipc_server() {
   onion::ipc_server_restart(&g_crit_ipc_opts);
 }
 
+void stop_crit_ipc_server() {
+  onion::ipc_server_stop(&g_crit_ipc_opts);
+}
+
 bool crit_ipc_is_listening() {
   return g_crit_ipc_server_fd.load(std::memory_order_acquire) >= 0;
 }

@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int test_ready_signal_wait_clear(void) {
@@ -110,6 +111,48 @@ static int test_process_instance_rejects_plain_marker_value(void) {
   return 0;
 }
 
+static int test_instance_lock_single_owner_and_exit_release(void) {
+  const char *name = "host_singleton_lock";
+  TEST_ASSERT_EQ_INT(-1, onion_instance_lock_acquire("../evil"));
+  TEST_ASSERT_EQ_INT(-1, onion_instance_lock_acquire("a/b"));
+  TEST_ASSERT_EQ_INT(-1, onion_instance_lock_acquire(""));
+  TEST_ASSERT_EQ_INT(-1, onion_instance_lock_acquire(NULL));
+
+  const int fd = onion_instance_lock_acquire(name);
+  TEST_ASSERT_TRUE(fd >= 0);
+  /* Second open-file-description flock in same or child process must fail. */
+  TEST_ASSERT_EQ_INT(-1, onion_instance_lock_acquire(name));
+
+  const pid_t blocked_child = fork();
+  TEST_ASSERT_TRUE(blocked_child >= 0);
+  if (blocked_child == 0) {
+    const int child_fd = onion_instance_lock_acquire(name);
+    _exit(child_fd < 0 ? 0 : 1);
+  }
+  int status = 0;
+  TEST_ASSERT_EQ_INT((int)blocked_child,
+                     (int)waitpid(blocked_child, &status, 0));
+  TEST_ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+  onion_instance_lock_release(fd);
+
+  /* Kernel must automatically release flock when owner exits without cleanup. */
+  const pid_t crashing_owner = fork();
+  TEST_ASSERT_TRUE(crashing_owner >= 0);
+  if (crashing_owner == 0) {
+    const int child_fd = onion_instance_lock_acquire(name);
+    _exit(child_fd >= 0 ? 0 : 2);
+  }
+  TEST_ASSERT_EQ_INT((int)crashing_owner,
+                     (int)waitpid(crashing_owner, &status, 0));
+  TEST_ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+  const int reacquired = onion_instance_lock_acquire(name);
+  TEST_ASSERT_TRUE(reacquired >= 0);
+  onion_instance_lock_release(reacquired);
+  return 0;
+}
+
 int test_ready_suite(void) {
   int failures = 0;
   failures += onion_test_run("ready_signal_wait_clear", test_ready_signal_wait_clear);
@@ -124,5 +167,7 @@ int test_ready_suite(void) {
                              test_process_instance_marker);
   failures += onion_test_run("ready_process_plain_marker_value",
                              test_process_instance_rejects_plain_marker_value);
+  failures += onion_test_run("ready_instance_lock_singleton",
+                             test_instance_lock_single_owner_and_exit_release);
   return failures;
 }

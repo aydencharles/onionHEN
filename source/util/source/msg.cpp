@@ -92,3 +92,15 @@ void *ipc_loop(void *args) {
   (void)args;
   return onion::ipc_server_loop(&g_util_ipc_opts);
 }
+
+void restart_util_ipc_server() {
+  onion::ipc_server_restart(&g_util_ipc_opts);
+}
+
+void stop_util_ipc_server() {
+  onion::ipc_server_stop(&g_util_ipc_opts);
+}
+
+bool util_ipc_is_listening() {
+  return g_util_ipc_server_fd.load(std::memory_order_acquire) >= 0;
+}

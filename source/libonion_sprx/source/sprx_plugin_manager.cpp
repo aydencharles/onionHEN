@@ -405,4 +405,137 @@ void SprxPluginManager::stop() noexcept {
   /* SPRX modules belong to the target process; unload is intentionally absent. */
 }
 
+bool SprxLifecycleContext::cancelled() const noexcept {
+  std::lock_guard<std::mutex> lock(owner_.mutex_);
+  return owner_.is_cancelled_unlocked(generation_);
+}
+
+bool SprxLifecycleContext::sleep_ms(uint32_t ms) const noexcept {
+  std::unique_lock<std::mutex> lock(owner_.mutex_);
+  return owner_.sleep_unlocked(lock, generation_, ms);
+}
+
+SprxLifecycleWorker::SprxLifecycleWorker(TaskFn task) noexcept
+    : task_(std::move(task)) {}
+
+SprxLifecycleWorker::~SprxLifecycleWorker() { stop(); }
+
+void SprxLifecycleWorker::set_task(TaskFn task) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  task_ = std::move(task);
+}
+
+bool SprxLifecycleWorker::schedule_start(pid_t pid,
+                                         std::string_view title_id) {
+  if (pid <= 1 || title_id.empty())
+    return false;
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!started_) {
+    stopping_ = false;
+    if (pthread_create(&worker_, nullptr, worker_entry, this) != 0)
+      return false;
+    started_ = true;
+  }
+  ++generation_;
+  has_pending_ = true;
+  pending_pid_ = pid;
+  pending_title_id_.assign(title_id.data(), title_id.size());
+  pending_generation_ = generation_;
+  cv_.notify_all();
+  return true;
+}
+
+void SprxLifecycleWorker::cancel_target(pid_t pid) noexcept {
+  if (pid <= 1)
+    return;
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (active_pid_ == pid || (has_pending_ && pending_pid_ == pid)) {
+    ++generation_;
+    has_pending_ = false;
+    pending_pid_ = -1;
+    pending_title_id_.clear();
+    cv_.notify_all();
+  }
+}
+
+void SprxLifecycleWorker::cancel_all() noexcept {
+  std::lock_guard<std::mutex> lock(mutex_);
+  ++generation_;
+  has_pending_ = false;
+  pending_pid_ = -1;
+  pending_title_id_.clear();
+  cv_.notify_all();
+}
+
+void SprxLifecycleWorker::stop() noexcept {
+  pthread_t worker{};
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ++generation_;
+    has_pending_ = false;
+    pending_pid_ = -1;
+    pending_title_id_.clear();
+    if (!started_)
+      return;
+    stopping_ = true;
+    worker = worker_;
+    cv_.notify_all();
+  }
+  (void)pthread_join(worker, nullptr);
+  std::lock_guard<std::mutex> lock(mutex_);
+  started_ = false;
+  stopping_ = false;
+  active_pid_ = -1;
+}
+
+void *SprxLifecycleWorker::worker_entry(void *arg) noexcept {
+  static_cast<SprxLifecycleWorker *>(arg)->run_loop();
+  return nullptr;
+}
+
+void SprxLifecycleWorker::run_loop() noexcept {
+  std::unique_lock<std::mutex> lock(mutex_);
+  while (true) {
+    cv_.wait(lock, [this] { return stopping_ || has_pending_; });
+    if (stopping_)
+      break;
+    const pid_t pid = pending_pid_;
+    std::string title_id = std::move(pending_title_id_);
+    const uint64_t generation = pending_generation_;
+    has_pending_ = false;
+    pending_pid_ = -1;
+    pending_title_id_.clear();
+    active_pid_ = pid;
+    TaskFn fn = task_;
+    lock.unlock();
+
+    if (fn) {
+      SprxLifecycleContext ctx(pid, std::move(title_id), generation, *this);
+      fn(ctx);
+    }
+
+    lock.lock();
+    active_pid_ = -1;
+  }
+}
+
+bool SprxLifecycleWorker::is_cancelled_unlocked(
+    uint64_t generation) const noexcept {
+  return stopping_ || generation_ != generation;
+}
+
+bool SprxLifecycleWorker::sleep_unlocked(std::unique_lock<std::mutex> &lock,
+                                         uint64_t generation,
+                                         uint32_t ms) noexcept {
+  if (is_cancelled_unlocked(generation))
+    return false;
+  if (ms == 0)
+    return true;
+  const bool woke_cancelled =
+      cv_.wait_for(lock, std::chrono::milliseconds(ms), [this, generation] {
+        return is_cancelled_unlocked(generation);
+      });
+  return !woke_cancelled;
+}
+
 } // namespace onion::sprx

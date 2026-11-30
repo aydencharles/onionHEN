@@ -28,6 +28,8 @@ extern "C" {
 #include "freebsd-helper.h"
 }
 #include <cstdint>
+#include <csignal>
+#include <cstring>
 #include <hijacker/hijacker.hpp>
 #include <sys/_pthreadtypes.h>
 #include <sys/syscall.h>
@@ -61,11 +63,28 @@ bool shellui_patch(void);
 uintptr_t kernel_base = 0;
 void* __stack_chk_guard = (void*)0xdeadbeef;
 
+namespace {
+volatile sig_atomic_t g_ipc_rebind_requested = 0;
+
+void sigusr1_rebind_handler(int signo) {
+    (void)signo;
+    g_ipc_rebind_requested = 1;
+}
+
+void install_ipc_rebind_signal(void) {
+    struct sigaction action {};
+    action.sa_handler = sigusr1_rebind_handler;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = 0;
+    (void)sigaction(SIGUSR1, &action, nullptr);
+}
+} // namespace
+
 static void cleanup(void) {
-    /* Clear readiness marker and terminate via _exit(1) so runtime_supervisor
-     * immediately restarts util without deadlocking in static destructors. */
+    /* Clear readiness marker and emit lock-free toast so runtime_supervisor
+     * immediately restarts util without deadlocking on logger/static locks. */
     onion_ready_clear(ONION_READY_UTIL);
-    onion_notify(true, "notify.util.crash_recovering");
+    onion_notify_emergency(1, "notify.util.crash_recovering");
     _exit(1);
 }
 
@@ -117,6 +136,14 @@ int main(void) {
         sceKernelSendNotificationRequest));
     LOG_INFO("util daemon entered");
 
+    const int instance_lock_fd = onion_instance_lock_acquire(ONION_READY_UTIL);
+    if (instance_lock_fd < 0) {
+        LOG_WARN("util instance lock already held; exiting duplicate pid=%d",
+                 (int)getpid());
+        return 0;
+    }
+    install_ipc_rebind_signal();
+
     LOG_DEBUG("Registering signal handler...");
     fault_handler_init(cleanup);
     LOG_DEBUG("   Success!");
@@ -144,7 +171,10 @@ int main(void) {
         onion_ready_clear(ONION_READY_UTIL);
         return 1;
     }
-    /* The IPC thread exists; publish readiness only after thread creation. */
+    for (int attempt = 0; attempt < 40 && !util_ipc_is_listening(); ++attempt) {
+        usleep(50 * 1000);
+    }
+    /* Publish readiness only after the Unix IPC listener is bound (or retry loop active). */
     if (!onion_ready_signal_pid(ONION_READY_UTIL, getpid())) {
         LOG_ERROR("failed to publish utility readiness pid=%d", (int)getpid());
         onion_ready_clear(ONION_READY_UTIL);
@@ -163,6 +193,11 @@ int main(void) {
     onion::cheats::CheatService::instance().ensure_dir();
 
     for (;;) {
+        if (g_ipc_rebind_requested != 0) {
+            g_ipc_rebind_requested = 0;
+            LOG_INFO("rest: rebinding utility IPC listener on SIGUSR1");
+            restart_util_ipc_server();
+        }
         sleep(1);
     }
 

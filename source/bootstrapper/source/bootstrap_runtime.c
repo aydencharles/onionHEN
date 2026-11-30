@@ -38,8 +38,8 @@ static void close_logger(void) {
 
 void bootstrap_runtime_cleanup(void) {
   close_logger();
-  bootstrap_notify("notify.boot.cleaned_up");
-  exit(0);
+  onion_notify_emergency(0, "notify.boot.cleaned_up");
+  _exit(1);
 }
 
 bool bootstrap_runtime_prepare(void) {

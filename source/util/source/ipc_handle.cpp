@@ -62,6 +62,41 @@ bool is_payload_path_identity(const std::string &id) {
   return true;
 }
 
+bool is_safe_title_id(const std::string &tid) {
+  if (tid.empty() || tid.size() > 16) {
+    return false;
+  }
+  for (const char c : tid) {
+    const bool ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+                    (c >= 'a' && c <= 'z') || c == '_';
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+uint64_t resolve_ipc_generation(const cJSON *json, pid_t pid,
+                                bool fallback_one) {
+  const char *generation = onion_cjson::string_item(json, "generation", "");
+  if (generation[0] != '\0') {
+    char *end = nullptr;
+    errno = 0;
+    const uint64_t parsed = std::strtoull(generation, &end, 10);
+    if (errno == ERANGE || end == generation || *end != '\0') {
+      return fallback_one ? 0 : 0;
+    }
+    if (parsed != 0) {
+      return parsed;
+    }
+  }
+  const uint64_t queried = pid > 0 ? onion_proc_generation(pid) : 0;
+  if (queried != 0) {
+    return queried;
+  }
+  return fallback_one ? 1 : 0;
+}
+
 std::string make_state_json(const char *state, uint32_t task_id = 0) {
   cJSON *root = cJSON_CreateObject();
   if (!root || !cJSON_AddStringToObject(root, "state", state) ||
@@ -188,8 +223,10 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
     int pid = onion_cjson::int_item(my_json.get(), "pid");
     int appid = onion_cjson::int_item(my_json.get(), "appid");
     const char *mode = onion_cjson::string_item(my_json.get(), "mode", "browse");
-    if (std::strcmp(mode, "browse") != 0 && std::strcmp(mode, "runtime") != 0) {
-      LOG_ERROR("[cheats] invalid list mode '%s'", mode);
+    if (!is_safe_title_id(title_id) ||
+        (std::strcmp(mode, "browse") != 0 && std::strcmp(mode, "runtime") != 0)) {
+      LOG_ERROR("[cheats] invalid request tid='%s' mode='%s'",
+                title_id.c_str(), mode);
       reply(sender_app, true);
       break;
     }
@@ -232,6 +269,8 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
         if (errno == ERANGE || end == generation || *end != '\0') {
           process.session_generation = 0;
         }
+      } else if (process.pid > 0) {
+        process.session_generation = onion_proc_generation(process.pid);
       }
       if (!process.valid()) {
         reply(sender_app, true);
@@ -293,8 +332,10 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
     const int appid = onion_cjson::int_item(my_json.get(), "appid");
     const char *mode =
         onion_cjson::string_item(my_json.get(), "mode", "browse");
-    if (std::strcmp(mode, "browse") != 0 && std::strcmp(mode, "runtime") != 0) {
-      LOG_ERROR("[patches] invalid list mode '%s'", mode);
+    if (!is_safe_title_id(title_id) ||
+        (std::strcmp(mode, "browse") != 0 && std::strcmp(mode, "runtime") != 0)) {
+      LOG_ERROR("[patches] invalid request tid='%s' mode='%s'",
+                title_id.c_str(), mode);
       reply(sender_app, true);
       break;
     }
@@ -328,19 +369,8 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
           process.process_name = name;
         }
       }
-      const char *generation =
-          onion_cjson::string_item(my_json.get(), "generation", "");
-      if (generation[0] != '\0') {
-        char *end = nullptr;
-        errno = 0;
-        process.session_generation = std::strtoull(generation, &end, 10);
-        if (errno == ERANGE || end == generation || *end != '\0') {
-          process.session_generation = 0;
-        }
-      }
-      if (process.session_generation == 0) {
-        process.session_generation = 1;
-      }
+      process.session_generation =
+          resolve_ipc_generation(my_json.get(), process.pid, true);
       if (process.valid()) {
         request.process = process;
       }
@@ -385,19 +415,7 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
           p.process_name = name;
         }
       }
-      const char *generation =
-          onion_cjson::string_item(my_json.get(), "generation", "");
-      if (generation[0] != '\0') {
-        char *end = nullptr;
-        errno = 0;
-        p.session_generation = std::strtoull(generation, &end, 10);
-        if (errno == ERANGE || end == generation || *end != '\0') {
-          p.session_generation = 0;
-        }
-      }
-      if (p.session_generation == 0) {
-        p.session_generation = 1;
-      }
+      p.session_generation = resolve_ipc_generation(my_json.get(), p.pid, true);
       if (p.valid()) {
         proc = p;
       }
@@ -453,7 +471,8 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
     proc.pid = pid;
     proc.appid = appid;
     proc.process_name = proc_name;
-    proc.session_generation = 1;
+    proc.session_generation =
+        resolve_ipc_generation(my_json.get(), pid, true);
 
     onion::cheats::XmlPatchApplySummary summary;
     auto &patches = onion::cheats::XmlPatchService::instance();
@@ -480,6 +499,7 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
     const std::string title_id =
         std::string(onion_cjson::string_item(my_json.get(), "tid", ""));
     onion::cheats::XmlPatchService::instance().on_app_exited(pid, title_id);
+    onion::cheats::CheatService::instance().on_app_exited(pid, title_id);
     reply(sender_app, false, "ok");
     break;
   }
@@ -565,6 +585,7 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
     onion_ready_clear(ONION_READY_UTIL);
     reply(sender_app, false);
     usleep(50 * 1000);
+    stop_util_ipc_server();
     _exit(1337);
     break;
   }

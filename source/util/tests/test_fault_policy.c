@@ -1,9 +1,15 @@
 /* Host tests for shared daemon/util fault-handler lifecycle policy. */
 #include "test_harness.h"
 
+#include "faulthandler.h"
+
+#include <onion/fault_frame.h>
 #include <onion/fault_policy.h>
+#include <onion/notify.h>
+#include <onion/ready.h>
 
 #include <signal.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -107,6 +113,95 @@ static int test_disabled_handler_exits_instead_of_spinning(void) {
   return 0;
 }
 
+static int test_backtrace_frame_validation_and_bounds(void) {
+  onion_frame_t chain[40];
+  char line[512];
+  memset(chain, 0, sizeof(chain));
+
+  /* Reject null-page and unaligned pointers. */
+  TEST_ASSERT_TRUE(!onion_backtrace_frame_valid(NULL, NULL));
+  TEST_ASSERT_TRUE(!onion_backtrace_frame_valid((const onion_frame_t *)0x100, NULL));
+  TEST_ASSERT_TRUE(!onion_backtrace_frame_valid(
+      (const onion_frame_t *)((uintptr_t)&chain[0] | 1u), NULL));
+
+  /* Valid upward stack chain with .text-relative formatting. */
+  chain[0].next = &chain[1];
+  chain[0].addr = 0x401234u;
+  chain[1].next = &chain[2];
+  chain[1].addr = 0x402000u;
+  chain[2].next = NULL;
+  chain[2].addr = 0x900000u;
+  TEST_ASSERT_TRUE(onion_format_backtrace_frames(&chain[0], 0x400000u,
+                                                 0x500000u, line,
+                                                 sizeof(line)) > 0);
+  TEST_ASSERT_STREQ("0x1234 0x2000 0x900000 ", line);
+
+  /* Self-referential / cyclic frame with addr == 0 must not loop forever. */
+  chain[0].next = &chain[1];
+  chain[0].addr = 0x401111u;
+  chain[1].next = &chain[1];
+  chain[1].addr = 0;
+  (void)onion_format_backtrace_frames(&chain[0], 0x400000u, 0x500000u, line,
+                                      sizeof(line));
+  TEST_ASSERT_STREQ("0x1111 ", line);
+
+  /* Backward frame jump (corrupted %rbp) stops immediately. */
+  chain[1].next = &chain[0];
+  chain[1].addr = 0x402222u;
+  (void)onion_format_backtrace_frames(&chain[0], 0x400000u, 0x500000u, line,
+                                      sizeof(line));
+  TEST_ASSERT_STREQ("0x1111 0x2222 ", line);
+
+  /* Oversized >1 MiB frame span is rejected. */
+  const onion_frame_t *far =
+      (const onion_frame_t *)((uintptr_t)&chain[0] +
+                              ONION_BACKTRACE_MAX_FRAME_SPAN +
+                              sizeof(uintptr_t));
+  TEST_ASSERT_TRUE(!onion_backtrace_frame_valid(far, &chain[0]));
+
+  /* Depth is capped at ONION_BACKTRACE_MAX_FRAMES (32) even for longer chains. */
+  for (size_t i = 0; i < 40; ++i) {
+    chain[i].next = (i + 1 < 40) ? &chain[i + 1] : NULL;
+    chain[i].addr = 0x400100u;
+  }
+  (void)onion_format_backtrace_frames(&chain[0], 0x400000u, 0x500000u, line,
+                                      sizeof(line));
+  size_t spaces = 0;
+  for (size_t i = 0; line[i] != '\0'; ++i) {
+    if (line[i] == ' ') {
+      ++spaces;
+    }
+  }
+  TEST_ASSERT_EQ_INT((int)ONION_BACKTRACE_MAX_FRAMES, (int)spaces);
+  return 0;
+}
+
+static void real_util_fault_cleanup(void) {
+  onion_notify_emergency(1, "notify.util.crash_recovering");
+  (void)onion_ready_clear("fault_cleanup_marker");
+}
+
+static int test_real_faulthandler_runs_cleanup_on_sigsegv(void) {
+  const char *marker = "fault_cleanup_marker";
+  TEST_ASSERT_TRUE(onion_ready_signal(marker));
+  TEST_ASSERT_TRUE(onion_ready_is_set(marker));
+
+  const pid_t pid = fork();
+  TEST_ASSERT_TRUE(pid >= 0);
+  if (pid == 0) {
+    fault_handler_init(real_util_fault_cleanup);
+    raise(SIGSEGV);
+    _exit(99);
+  }
+
+  int status = 0;
+  TEST_ASSERT_EQ_INT((int)pid, (int)waitpid(pid, &status, 0));
+  TEST_ASSERT_TRUE(WIFEXITED(status));
+  TEST_ASSERT_EQ_INT(128 + SIGSEGV, WEXITSTATUS(status));
+  TEST_ASSERT_TRUE(!onion_ready_is_set(marker));
+  return 0;
+}
+
 int test_fault_policy_suite(void) {
   int failures = 0;
   failures += onion_test_run("fault_policy.fatal_signal_list",
@@ -115,5 +210,9 @@ int test_fault_policy_suite(void) {
                              test_fault_state_disarms_and_prevents_cleanup_recursion);
   failures += onion_test_run("fault_policy.disabled_sigsegv_exits",
                              test_disabled_handler_exits_instead_of_spinning);
+  failures += onion_test_run("fault_policy.backtrace_bounds_and_cycles",
+                             test_backtrace_frame_validation_and_bounds);
+  failures += onion_test_run("fault_policy.real_faulthandler_cleanup",
+                             test_real_faulthandler_runs_cleanup_on_sigsegv);
   return failures;
 }

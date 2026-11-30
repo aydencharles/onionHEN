@@ -14,12 +14,17 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#define ONION_BACKTRACE_MAX_FRAMES 32u
+#define ONION_BACKTRACE_MIN_FRAME_ADDR ((uintptr_t)0x1000u)
+#define ONION_BACKTRACE_MAX_FRAME_SPAN ((uintptr_t)1024u * 1024u)
 
 typedef struct onion_frame onion_frame_t;
 
@@ -28,17 +33,68 @@ struct onion_frame {
   uintptr_t addr;
 };
 
+/**
+ * Guard frame-chain traversal in signal handlers against null-page pointers,
+ * unaligned %rbp corruption, cyclic frame links, and wild cross-heap jumps.
+ */
+static inline bool onion_backtrace_frame_valid(const onion_frame_t *frame,
+                                               const onion_frame_t *prev) {
+  const uintptr_t addr = (uintptr_t)frame;
+  if (frame == NULL || (addr & (sizeof(uintptr_t) - 1u)) != 0 ||
+      addr < ONION_BACKTRACE_MIN_FRAME_ADDR) {
+    return false;
+  }
+  if (prev != NULL) {
+    const uintptr_t prev_addr = (uintptr_t)prev;
+    if (addr <= prev_addr ||
+        (addr - prev_addr) > ONION_BACKTRACE_MAX_FRAME_SPAN) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static inline size_t onion_format_backtrace_frames(
+    const onion_frame_t *first_frame, uintptr_t start, uintptr_t stop,
+    char *line, size_t line_size) {
+  size_t used = 0;
+  size_t depth = 0;
+
+  if (line == NULL || line_size == 0) {
+    return 0;
+  }
+  line[0] = '\0';
+
+  const onion_frame_t *prev = NULL;
+  for (const onion_frame_t *frame = first_frame;
+       depth < ONION_BACKTRACE_MAX_FRAMES &&
+       onion_backtrace_frame_valid(frame, prev);
+       prev = frame, frame = frame->next, ++depth) {
+    if (frame->addr == 0) {
+      continue;
+    }
+
+    const int n =
+        (start != 0 && stop > start && frame->addr >= start &&
+         frame->addr <= stop)
+            ? __builtin_snprintf(line + used, line_size - used, "0x%llx ",
+                                 (unsigned long long)(frame->addr - start))
+            : __builtin_snprintf(line + used, line_size - used, "0x%lx ",
+                                 (unsigned long)frame->addr);
+    if (n <= 0 || (size_t)n >= line_size - used) {
+      break;
+    }
+    used += (size_t)n;
+  }
+  return used;
+}
+
+#if defined(__x86_64__) || defined(_M_X64)
 /** Raw %rbp of the caller. Naked: it must not touch the frame it reads. */
 static onion_frame_t *__attribute__((naked, unused)) onion_frame_head(void) {
   __asm__ volatile("push %rbp\n"
                    "pop %rax\n"
                    "ret\n");
-}
-
-/** Frame of the function calling this — skips onion_frame_head's own frame. */
-static inline onion_frame_t *onion_current_frame(void) {
-  onion_frame_t *head = onion_frame_head();
-  return head != NULL ? head->next : NULL;
 }
 
 static uintptr_t __attribute__((naked, noinline, unused)) onion_text_start(void) {
@@ -49,6 +105,17 @@ static uintptr_t __attribute__((naked, noinline, unused)) onion_text_start(void)
 static uintptr_t __attribute__((naked, noinline, unused)) onion_text_end(void) {
   __asm__ volatile("lea __text_end(%rip), %rax\n"
                    "ret\n");
+}
+#else
+static inline onion_frame_t *onion_frame_head(void) { return NULL; }
+static inline uintptr_t onion_text_start(void) { return 0; }
+static inline uintptr_t onion_text_end(void) { return 0; }
+#endif
+
+/** Frame of the function calling this — skips onion_frame_head's own frame. */
+static inline onion_frame_t *onion_current_frame(void) {
+  onion_frame_t *head = onion_frame_head();
+  return onion_backtrace_frame_valid(head, NULL) ? head->next : NULL;
 }
 
 /**
@@ -70,27 +137,12 @@ onion_print_backtrace(void (*log)(const char *fmt, ...)) {
   const uintptr_t start = onion_text_start();
   const uintptr_t stop = onion_text_end();
   char line[0x400];
-  size_t used = 0;
 
   log(".text: 0x%08llx", (unsigned long long)start);
   log("---backtrace start---");
 
-  line[0] = '\0';
-  for (const onion_frame_t *__restrict frame = onion_current_frame();
-       frame != NULL; frame = frame->next) {
-    if (frame->addr == 0)
-      continue;
-
-    const int n =
-        (frame->addr >= start && frame->addr <= stop)
-            ? __builtin_snprintf(line + used, sizeof(line) - used, "0x%llx ",
-                                 (unsigned long long)(frame->addr - start))
-            : __builtin_snprintf(line + used, sizeof(line) - used, "0x%lx ",
-                                 (unsigned long)frame->addr);
-    if (n <= 0 || (size_t)n >= sizeof(line) - used)
-      break; /* out of room — emit what we have */
-    used += (size_t)n;
-  }
+  (void)onion_format_backtrace_frames(onion_current_frame(), start, stop, line,
+                                      sizeof(line));
 
   log("%s", line);
   log("---backtrace end---");

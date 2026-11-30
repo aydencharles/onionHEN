@@ -541,12 +541,15 @@ onion::sprx::SprxOperationResult remove(std::string_view id) {
   return current.manager.remove(id);
 }
 
-bool wait_for_target_ready(pid_t pid, std::string_view title_id) {
+bool wait_for_target_ready(const onion::sprx::SprxLifecycleContext &ctx) {
+  const pid_t pid = ctx.pid();
+  const std::string &title_id = ctx.title_id();
   const auto deadline = std::chrono::steady_clock::now() +
                         std::chrono::milliseconds(kBigAppReadyTimeoutMs);
   bool resolved = false;
   while (std::chrono::steady_clock::now() < deadline) {
-    if (g_stack_shutting_down.load(std::memory_order_acquire) ||
+    if (ctx.cancelled() ||
+        g_stack_shutting_down.load(std::memory_order_acquire) ||
         !onion_proc_is_alive(pid))
       return false;
     if (pt_resolve(pid, kLoadStartModuleNid) != 0 &&
@@ -554,25 +557,73 @@ bool wait_for_target_ready(pid_t pid, std::string_view title_id) {
       resolved = true;
       break;
     }
-    usleep(static_cast<useconds_t>(kBigAppReadyPollMs) * 1000U);
+    if (!ctx.sleep_ms(kBigAppReadyPollMs))
+      return false;
   }
   if (!resolved) {
-    LOG_WARN("[sprx-manager] timed out waiting for libkernel NIDs pid=%d tid=%.*s",
-             static_cast<int>(pid), static_cast<int>(title_id.size()),
-             title_id.data());
-    return !g_stack_shutting_down.load(std::memory_order_acquire) &&
+    LOG_WARN("[sprx-manager] timed out waiting for libkernel NIDs pid=%d tid=%s",
+             static_cast<int>(pid), title_id.c_str());
+    return !ctx.cancelled() &&
+           !g_stack_shutting_down.load(std::memory_order_acquire) &&
            onion_proc_is_alive(pid);
   }
 
   for (uint32_t elapsed = 0; elapsed < kBigAppSettleMs;
        elapsed += kBigAppReadyPollMs) {
-    if (g_stack_shutting_down.load(std::memory_order_acquire) ||
+    if (ctx.cancelled() ||
+        g_stack_shutting_down.load(std::memory_order_acquire) ||
         !onion_proc_is_alive(pid))
       return false;
-    usleep(static_cast<useconds_t>(kBigAppReadyPollMs) * 1000U);
+    if (!ctx.sleep_ms(kBigAppReadyPollMs))
+      return false;
   }
-  return !g_stack_shutting_down.load(std::memory_order_acquire) &&
+  return !ctx.cancelled() &&
+         !g_stack_shutting_down.load(std::memory_order_acquire) &&
          onion_proc_is_alive(pid);
+}
+
+void execute_big_app_started(const onion::sprx::SprxLifecycleContext &ctx) {
+  const pid_t pid = ctx.pid();
+  const std::string &title_id = ctx.title_id();
+  if (!wait_for_target_ready(ctx))
+    return;
+
+  Runtime &current = runtime();
+  for (uint32_t waited = 0; waited <= kBigAppRegisterWaitMs;
+       waited += kBigAppReadyPollMs) {
+    if (ctx.cancelled() ||
+        g_stack_shutting_down.load(std::memory_order_acquire))
+      return;
+    {
+      std::lock_guard<std::mutex> lock(current.mutex);
+      if (ctx.cancelled())
+        return;
+      onion::sprx::SprxTarget observed;
+      const auto check =
+          check_lifecycle_target(current, pid, title_id, &observed);
+      if (check == onion::sprx::LifecycleTargetCheck::MatchesCurrent) {
+        log_report("big-app-start", current.manager.reconcile());
+        return;
+      }
+      if (check == onion::sprx::LifecycleTargetCheck::Dead ||
+          check == onion::sprx::LifecycleTargetCheck::Superseded) {
+        LOG_DEBUG("[sprx-manager] skipping SPRX reconcile pid=%d tid=%s "
+                  "current_pid=%d current_tid=%s",
+                  static_cast<int>(pid), title_id.c_str(),
+                  static_cast<int>(observed.pid), observed.title_id.c_str());
+        return;
+      }
+    }
+    if (waited < kBigAppRegisterWaitMs && !ctx.sleep_ms(kBigAppReadyPollMs))
+      return;
+  }
+  LOG_DEBUG("[sprx-manager] lifecycle target stayed unavailable pid=%d tid=%s",
+            static_cast<int>(pid), title_id.c_str());
+}
+
+onion::sprx::SprxLifecycleWorker &lifecycle_worker() {
+  static onion::sprx::SprxLifecycleWorker worker(execute_big_app_started);
+  return worker;
 }
 
 void on_big_app_started(pid_t pid, uint32_t app_id,
@@ -600,7 +651,7 @@ void on_big_app_started(pid_t pid, uint32_t app_id,
     }
     if (pre_check == onion::sprx::LifecycleTargetCheck::PendingRegistration) {
       LOG_DEBUG("[sprx-manager] Big App pid=%d tid=%.*s not yet registered by "
-                "ResArbitrator; waiting before SPRX reconcile",
+                "ResArbitrator; scheduling async SPRX settle/reconcile",
                 static_cast<int>(pid), static_cast<int>(title_id.size()),
                 title_id.data());
     }
@@ -608,51 +659,28 @@ void on_big_app_started(pid_t pid, uint32_t app_id,
     const auto catalog = current.manager.catalog();
     has_auto_start = !catalog.startup_order(title_id).empty();
   }
-  if (!has_auto_start)
+  if (!has_auto_start) {
+    lifecycle_worker().cancel_all();
     return;
-
-  if (!wait_for_target_ready(pid, title_id))
-    return;
-
-  for (uint32_t waited = 0; waited <= kBigAppRegisterWaitMs;
-       waited += kBigAppReadyPollMs) {
-    if (g_stack_shutting_down.load(std::memory_order_acquire))
-      return;
-    {
-      std::lock_guard<std::mutex> lock(current.mutex);
-      onion::sprx::SprxTarget observed;
-      const auto check =
-          check_lifecycle_target(current, pid, title_id, &observed);
-      if (check == onion::sprx::LifecycleTargetCheck::MatchesCurrent) {
-        log_report("big-app-start", current.manager.reconcile());
-        return;
-      }
-      if (check == onion::sprx::LifecycleTargetCheck::Dead ||
-          check == onion::sprx::LifecycleTargetCheck::Superseded) {
-        LOG_DEBUG("[sprx-manager] skipping SPRX reconcile pid=%d tid=%.*s "
-                  "current_pid=%d current_tid=%s",
-                  static_cast<int>(pid), static_cast<int>(title_id.size()),
-                  title_id.data(), static_cast<int>(observed.pid),
-                  observed.title_id.c_str());
-        return;
-      }
-    }
-    if (waited < kBigAppRegisterWaitMs)
-      usleep(static_cast<useconds_t>(kBigAppReadyPollMs) * 1000U);
   }
-  LOG_DEBUG("[sprx-manager] lifecycle target stayed unavailable pid=%d tid=%.*s",
-            static_cast<int>(pid), static_cast<int>(title_id.size()),
-            title_id.data());
+  if (!lifecycle_worker().schedule_start(pid, title_id)) {
+    LOG_ERROR("[sprx-manager] failed to schedule async SPRX start pid=%d tid=%.*s",
+              static_cast<int>(pid), static_cast<int>(title_id.size()),
+              title_id.data());
+  }
 }
 
 void on_big_app_exited(pid_t pid, uint32_t app_id,
                        std::string_view title_id) {
-  LOG_INFO("[sprx-manager] target exited pid=%d appid=%u tid=%.*s; no daemon-owned SPRX runtime or UI session to release",
+  lifecycle_worker().cancel_target(pid);
+  LOG_INFO("[sprx-manager] target exited pid=%d appid=%u tid=%.*s; cancelled pending SPRX start if active",
            static_cast<int>(pid), app_id, static_cast<int>(title_id.size()),
            title_id.data());
 }
 
 void stop() {
+  /* Join async lifecycle worker before acquiring Runtime::mutex to avoid lock inversion. */
+  lifecycle_worker().stop();
   Runtime &current = runtime();
   std::lock_guard<std::mutex> lock(current.mutex);
   current.manager.stop();

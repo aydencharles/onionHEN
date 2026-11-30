@@ -70,6 +70,8 @@ bool cmd_enable_toolbox();
 void toolbox_on_new_shellui(pid_t pid);
 /** Reconcile the current ShellUI after the WORKING power-state transition. */
 void toolbox_on_resume();
+/** Poll power-state transition + deferred NOTE_EXEC flag for resume recovery. */
+bool toolbox_poll_resume_recovery(bool is_sleeping, bool is_working) noexcept;
 
 void *ipc_loop(void *args);
 /** LAN TCP :9048 — PC can trigger BREW_SHUTDOWN_STACK without Unix socket. */
@@ -80,6 +82,8 @@ void control_tcp_restart();
 bool control_tcp_is_listening();
 /** Re-bind the crit Unix IPC listener after resume or accept failure. */
 void restart_crit_ipc_server();
+/** Permanently stop and unlink the crit Unix IPC listener during teardown. */
+void stop_crit_ipc_server();
 /** True while the crit Unix IPC accept loop holds a live listen fd. */
 bool crit_ipc_is_listening();
 void handle_ipc(clientArgs *client, std::string &input_str, DaemonCommands command);

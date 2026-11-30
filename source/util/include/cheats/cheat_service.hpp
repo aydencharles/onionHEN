@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -27,6 +28,12 @@ struct LoadedCheatFile {
 /** Routes explicit read-only browse requests and one writable runtime session. */
 class CheatService {
 public:
+  using PidAliveFn = std::function<bool(pid_t)>;
+
+  explicit CheatService(const ICheatRuntime *runtime = nullptr,
+                        PidAliveFn pid_alive = nullptr);
+  ~CheatService();
+
   static CheatService &instance();
 
   void ensure_dir();
@@ -34,12 +41,15 @@ public:
 
   int toggle(const std::string &session_id, const std::string &cheat_key,
              bool enabled, std::string &status);
+  void on_app_exited(pid_t pid, const std::string &title_id);
 
   CheatService(const CheatService &) = delete;
   CheatService &operator=(const CheatService &) = delete;
 
 private:
   struct RuntimeState {
+    explicit RuntimeState(const ICheatRuntime *rt = nullptr) : applier(rt) {}
+
     GameKey game;
     ProcessIdentity process;
     std::string session_id;
@@ -48,16 +58,16 @@ private:
     CheatApplier applier;
   };
 
-  CheatService();
-  ~CheatService();
-
+  bool is_pid_alive(pid_t pid) const;
   int write_list_json(const CheatListMetadata &metadata,
                     const std::vector<std::unique_ptr<LoadedCheatFile>> &files,
                     const std::string &out_path) const;
   int ensure_runtime_locked(const CheatRequest &request);
   bool disable_runtime_locked(const char *reason);
-  void clear_runtime_locked();
+  void clear_runtime_locked(bool restore_memory);
 
+  const ICheatRuntime *runtime_backend_ = nullptr;
+  PidAliveFn pid_alive_;
   mutable std::mutex mu_;
   std::unique_ptr<RuntimeState> runtime_;
   uint64_t next_session_id_ = 1;

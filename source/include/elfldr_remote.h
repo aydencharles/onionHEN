@@ -50,6 +50,12 @@ bool elfldr_remote_send_bytes_to(uint16_t port, const uint8_t *elf,
                                  size_t size);
 
 /**
+ * Send raw ELF bytes directly to OnionHEN's private loader (:9020) and read
+ * back the exact spawned PID ("OK <pid>\n"). Returns PID (>1), or -1 on error.
+ */
+pid_t elfldr_remote_onion_send_bytes_get_pid(const uint8_t *elf, size_t size);
+
+/**
  * Stage @elf at @abs_path, launch it exclusively through OnionHEN :9020, and
  * wait for its exact PID. Returns the loader-reported PID (>1), or -1 for any
  * staging, transport, protocol, timeout, spawn, or invalid-PID failure.

@@ -196,6 +196,31 @@ extern "C" bool onion_proc_is_alive(pid_t pid) {
   return sysctl(mib, 4, nullptr, nullptr, nullptr, 0) == 0;
 }
 
+extern "C" uint64_t onion_proc_generation(pid_t pid) {
+  if (pid <= 0) {
+    return 0;
+  }
+  int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, static_cast<int>(pid)};
+  size_t buf_size = 0;
+  if (sysctl(mib, 4, nullptr, &buf_size, nullptr, 0) != 0 ||
+      buf_size < sizeof(struct kinfo_proc)) {
+    return 0;
+  }
+  void *buf = std::malloc(buf_size);
+  if (!buf) {
+    return 0;
+  }
+  if (sysctl(mib, 4, buf, &buf_size, nullptr, 0) != 0 ||
+      buf_size < sizeof(struct kinfo_proc)) {
+    std::free(buf);
+    return 0;
+  }
+  const auto *ki = reinterpret_cast<const struct kinfo_proc *>(buf);
+  const uint64_t gen = process_generation(ki);
+  std::free(buf);
+  return gen;
+}
+
 extern "C" pid_t onion_find_pid_ex(const char *name, bool needle,
                                    bool for_bigapp) {
   if (!name) {

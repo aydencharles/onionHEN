@@ -50,9 +50,19 @@ static void stop_owned_service(const char *ready_name,
   }
 
   LOG_INFO("Stopping owned %s pid=%d", ready_name, (int)pid);
-  if (kill(pid, SIGKILL) != 0 && errno != ESRCH)
+  if (kill(pid, SIGKILL) != 0 && errno != ESRCH) {
     LOG_ERROR("Failed to stop owned %s pid=%d: %s", ready_name, (int)pid,
               strerror(errno));
+  } else {
+    for (int waited = 0; waited < 3000 && onion_proc_is_alive(pid);
+         waited += 100) {
+      usleep(100 * 1000);
+    }
+    if (onion_proc_is_alive(pid)) {
+      LOG_WARN("Owned %s pid=%d still alive after 3s SIGKILL wait", ready_name,
+               (int)pid);
+    }
+  }
   onion_ready_clear(ready_name);
 }
 

@@ -270,6 +270,24 @@ pid_t elfldr_remote_onion_launch_file_get_pid(const char *abs_path,
   return pid;
 }
 
+pid_t elfldr_remote_onion_send_bytes_get_pid(const uint8_t *elf, size_t size) {
+  if (!elf || size < 4)
+    return -1;
+
+  int fd = connect_port(ONION_ELFLDR_PORT);
+  if (fd < 0)
+    return -1;
+
+  if (!send_all(fd, elf, size)) {
+    close(fd);
+    return -1;
+  }
+
+  const pid_t pid = read_pid_response(fd);
+  close(fd);
+  return pid;
+}
+
 pid_t elfldr_remote_onion_write_and_launch_get_pid_with_args(
     const char *abs_path, const uint8_t *elf, size_t size, const char *args) {
   if (!abs_path || !elf || size < 4)

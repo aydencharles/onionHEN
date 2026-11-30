@@ -3,6 +3,8 @@
 
 #include <onion/sprx_plugin_manager.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -323,6 +325,67 @@ int test_lifecycle_target_classification_allows_early_exec() {
   return 0;
 }
 
+int test_sprx_lifecycle_worker_cancel_and_supersede() {
+  using onion::sprx::SprxLifecycleContext;
+  using onion::sprx::SprxLifecycleWorker;
+
+  /* 1. BigAppExited cancels an in-flight 5-second settle sleep immediately. */
+  std::atomic<bool> entered{false};
+  std::atomic<int> completed{0};
+  SprxLifecycleWorker worker([&](const SprxLifecycleContext &ctx) {
+    entered.store(true, std::memory_order_release);
+    if (ctx.sleep_ms(5000)) {
+      completed.fetch_add(1, std::memory_order_acq_rel);
+    }
+  });
+
+  const auto start_t = std::chrono::steady_clock::now();
+  TEST_ASSERT_TRUE(worker.schedule_start(700, "PPSA01234"));
+  const auto schedule_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now() - start_t)
+          .count();
+  TEST_ASSERT_TRUE(schedule_ms < 100);
+
+  for (int i = 0; i < 100 && !entered.load(std::memory_order_acquire); ++i) {
+    usleep(2 * 1000);
+  }
+  TEST_ASSERT_TRUE(entered.load(std::memory_order_acquire));
+
+  worker.cancel_target(700);
+  worker.stop();
+  const auto total_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - start_t)
+                            .count();
+  TEST_ASSERT_TRUE(total_ms < 500);
+  TEST_ASSERT_EQ_INT(0, completed.load(std::memory_order_acquire));
+
+  /* 2. Newer BigAppStarted supersedes an older wait and executes latest PID. */
+  std::atomic<pid_t> finished_pid{-1};
+  SprxLifecycleWorker latest_worker([&](const SprxLifecycleContext &ctx) {
+    if (ctx.pid() == 701) {
+      if (ctx.sleep_ms(5000)) {
+        finished_pid.store(701, std::memory_order_release);
+      }
+      return;
+    }
+    if (ctx.sleep_ms(10)) {
+      finished_pid.store(ctx.pid(), std::memory_order_release);
+    }
+  });
+
+  TEST_ASSERT_TRUE(latest_worker.schedule_start(701, "PPSA00001"));
+  usleep(10 * 1000);
+  TEST_ASSERT_TRUE(latest_worker.schedule_start(702, "PPSA00002"));
+  for (int i = 0; i < 100 && finished_pid.load(std::memory_order_acquire) != 702;
+       ++i) {
+    usleep(5 * 1000);
+  }
+  latest_worker.stop();
+  TEST_ASSERT_EQ_INT(702, static_cast<int>(finished_pid.load()));
+  return 0;
+}
+
 } // namespace
 
 extern "C" int test_sprx_plugin_manager_suite(void) {
@@ -337,5 +400,7 @@ extern "C" int test_sprx_plugin_manager_suite(void) {
                              test_load_now_propagates_remote_error_code);
   failures += onion_test_run("sprx_manager_early_exec_target_classification",
                              test_lifecycle_target_classification_allows_early_exec);
+  failures += onion_test_run("sprx_manager_async_worker_cancel_and_supersede",
+                             test_sprx_lifecycle_worker_cancel_and_supersede);
   return failures;
 }

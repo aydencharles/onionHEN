@@ -20,6 +20,9 @@ along with this program; see the file COPYING. If not, see
 #include <onion/ipc_server.hpp>
 // clientArgs = onion::IpcClientArgs (see ipc_server.hpp)
 extern bool show_notification;
+void restart_util_ipc_server();
+void stop_util_ipc_server();
+bool util_ipc_is_listening();
 #ifdef __cplusplus
 #define restrict // Define restrict as empty for C++
 #endif

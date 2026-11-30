@@ -224,6 +224,10 @@ bool start_worker_threads(pthread_t *app_jailbreak_thr, pthread_t *msg_thr) {
 [[noreturn]] void ipc_supervisor_loop(pthread_t* msg_thr) {
   while (true) {
     const int join_error = pthread_join(*msg_thr, nullptr);
+    if (g_stack_shutting_down.load(std::memory_order_acquire)) {
+      sleep(1);
+      continue;
+    }
     if (join_error != 0) {
       LOG_ERROR("[daemon] IPC worker join failed: rc=%d; retrying", join_error);
       sleep(1);
@@ -290,7 +294,8 @@ void sig_handler(int signo) {
     }
     onion_log_emergency("signal %d received; main OnionHEN has crashed", signo);
     onion_print_backtrace(onion_log_emergency);
-    onion_notify(true, "notify.crash.main");
+    (void)onion_ready_clear(ONION_READY_DAEMON);
+    onion_notify_emergency(1, "notify.crash.main");
     _exit(onion_fault_exit_code(signo));
 }
 
@@ -316,6 +321,13 @@ int main() {
   sceNetCtlInit();
   sceUserServiceInitialize(&DEFAULT_PRIORITY);
   LOG_DEBUG("daemon entered");
+
+  const int instance_lock_fd = onion_instance_lock_acquire(ONION_READY_DAEMON);
+  if (instance_lock_fd < 0) {
+    LOG_WARN("[daemon] instance lock already held; exiting duplicate pid=%d",
+             (int)getpid());
+    return 0;
+  }
 
   /* Settings (incl. notify i18n language) before any user-facing toast. */
   load_settings();
@@ -364,7 +376,10 @@ int main() {
     return 1;
   }
   for (int attempt = 0;
-       attempt < 20 && !onion::daemon::plugin_ipc::is_listening(); ++attempt)
+       attempt < 40 && !crit_ipc_is_listening(); ++attempt)
+    usleep(50 * 1000);
+  for (int attempt = 0;
+       attempt < 100 && !onion::daemon::plugin_ipc::is_listening(); ++attempt)
     usleep(50 * 1000);
   if (onion::daemon::plugin_ipc::is_listening())
     onion::daemon::plugins::start();

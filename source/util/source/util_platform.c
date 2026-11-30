@@ -15,6 +15,7 @@
 #include <sys/syscall.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <ps5/kernel.h>
@@ -311,18 +312,56 @@ static int resolve_game_version_body(const char *title_id, char *out,
 }
 
 int util_resolve_game_version(const char *title_id, char *out, size_t out_size) {
-  /* One lookup at a time. A param.json open that blocks in the kernel must
-   * not stack more blocked threads behind the ShellUI menu. */
+  /* Serialize lookups with a bounded 1.5s wait and a 2s result cache so
+   * concurrent BigAppStarted auto-apply and ShellUI GET_GAME_VER / CHEAT calls
+   * do not spuriously fail, while a wedged kernel open() still fails fast
+   * without stacking blocked worker threads indefinitely. */
   static atomic_int busy = 0;
-  int expected = 0;
+  static char cached_tid[32] = {0};
+  static char cached_ver[32] = {0};
+  static int64_t cached_ms = 0;
+  struct timespec ts;
+  int64_t now_ms = 0;
+  int waited_ms = 0;
+  int expected;
   int rc;
 
-  if (!atomic_compare_exchange_strong(&busy, &expected, 1)) {
-    LOG_WARN("[cheats] version lookup still busy; skipping %s",
-             title_id != NULL ? title_id : "");
+  if (title_id == NULL || title_id[0] == '\0' || out == NULL || out_size == 0) {
     return -1;
   }
+  out[0] = '\0';
+
+  for (;;) {
+    expected = 0;
+    if (atomic_compare_exchange_strong(&busy, &expected, 1)) {
+      break;
+    }
+    if (waited_ms >= 1500) {
+      LOG_WARN("[cheats] version lookup still busy after %dms; skipping %s",
+               waited_ms, title_id);
+      return -1;
+    }
+    usleep(10 * 1000);
+    waited_ms += 10;
+  }
+
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+    now_ms = (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+  }
+  if (now_ms > 0 && cached_ms > 0 && (now_ms - cached_ms) >= 0 &&
+      (now_ms - cached_ms) <= 2000 && strcmp(cached_tid, title_id) == 0 &&
+      cached_ver[0] != '\0') {
+    snprintf(out, out_size, "%s", cached_ver);
+    atomic_store(&busy, 0);
+    return 0;
+  }
+
   rc = resolve_game_version_body(title_id, out, out_size);
+  if (rc == 0 && out[0] != '\0' && now_ms > 0) {
+    snprintf(cached_tid, sizeof(cached_tid), "%s", title_id);
+    snprintf(cached_ver, sizeof(cached_ver), "%s", out);
+    cached_ms = now_ms;
+  }
   atomic_store(&busy, 0);
   return rc;
 }

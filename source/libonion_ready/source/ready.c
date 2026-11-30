@@ -11,6 +11,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if defined(__APPLE__) || defined(__linux__)
+#include <sys/file.h>
+#endif
+
 static bool valid_name(const char *name) {
   if (!name || !*name) {
     return false;
@@ -188,4 +192,45 @@ bool onion_ready_wait_pid(const char *name, pid_t pid, int timeout_ms,
     waited += poll_ms;
   }
   return onion_ready_matches_pid(name, pid);
+}
+
+int onion_instance_lock_acquire(const char *name) {
+  char path[256];
+  char pid_buf[32];
+
+  if (!valid_name(name)) {
+    return -1;
+  }
+  int n = snprintf(path, sizeof(path), "%s/%s.lock", ONION_SYSTEM_TMP_PID_ROOT,
+                   name);
+  if (n <= 0 || (size_t)n >= sizeof(path)) {
+    return -1;
+  }
+
+  mkdir(ONION_SYSTEM_TMP_ROOT, 0777);
+  mkdir(ONION_SYSTEM_TMP_PID_ROOT, 0777);
+
+  int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+  if (fd < 0) {
+    return -1;
+  }
+  if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+    close(fd);
+    return -1;
+  }
+
+  (void)ftruncate(fd, 0);
+  (void)lseek(fd, 0, SEEK_SET);
+  int len = snprintf(pid_buf, sizeof(pid_buf), "%ld\n", (long)getpid());
+  if (len > 0 && (size_t)len < sizeof(pid_buf)) {
+    (void)write(fd, pid_buf, (size_t)len);
+  }
+  return fd;
+}
+
+void onion_instance_lock_release(int lock_fd) {
+  if (lock_fd >= 0) {
+    (void)flock(lock_fd, LOCK_UN);
+    close(lock_fd);
+  }
 }

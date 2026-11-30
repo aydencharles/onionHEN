@@ -65,6 +65,13 @@ void onion_notify_rich(const char *message, const char *sub_message,
 void onion_notify_try_rich(const char *payload, const char *plain_key);
 
 /**
+ * Async-signal-safe crash toast: formats a stable notify.* key onto the stack
+ * without acquiring the logger mutex, logs via onion_log_emergency, and sends
+ * through the registered notification callback.
+ */
+void onion_notify_emergency(int show_watermark, const char *key);
+
+/**
  * Format a notification body: onion_notify_tr(key) then vsnprintf.
  * show_watermark non-zero prefixes "[OnionHEN] ".
  */

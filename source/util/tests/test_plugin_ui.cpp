@@ -1005,6 +1005,70 @@ int test_plugin_ui_bridge_concurrent_publish_and_restart(void) {
   return 0;
 }
 
+int test_plugin_ipc_disconnect_owner_unblocks_fast_reload(void) {
+  onion::plugin_ui::Registry registry;
+  onion::plugin_ui::ProtocolBroker broker(registry);
+  onion::plugin_session::SessionDirectory directory;
+
+  int old_sockets[2] = {-1, -1};
+  TEST_ASSERT_EQ_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, old_sockets));
+  std::jthread server1([&] {
+    onion::daemon::plugin_ipc::serve_connection(old_sockets[1], directory,
+                                                broker);
+    close(old_sockets[1]);
+  });
+
+  auto response = round_trip(
+      old_sockets[0], 1, onion::plugin_session::kHelloCommand,
+      make_hello("TEST00001", onion::plugin_session::Ui));
+  TEST_ASSERT_EQ_INT(0, response_status(response));
+  TEST_ASSERT_TRUE(directory.contains("TEST00001"));
+
+  /* Before disconnect_owner, a reloaded instance gets Status::Busy. */
+  int busy_sockets[2] = {-1, -1};
+  TEST_ASSERT_EQ_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, busy_sockets));
+  std::jthread server_busy([&] {
+    onion::daemon::plugin_ipc::serve_connection(busy_sockets[1], directory,
+                                                broker);
+    close(busy_sockets[1]);
+  });
+  auto busy_resp = round_trip(
+      busy_sockets[0], 1, onion::plugin_session::kHelloCommand,
+      make_hello("TEST00001", onion::plugin_session::Ui));
+  TEST_ASSERT_EQ_INT(
+      onion::plugin_session::wire_status(onion::plugin_ui::Status::Busy),
+      response_status(busy_resp));
+  shutdown(busy_sockets[0], SHUT_RDWR);
+  close(busy_sockets[0]);
+  server_busy.join();
+
+  /* Evict dying owner synchronously while old_sockets[0] is still open. */
+  TEST_ASSERT_EQ_U64(1, onion::daemon::plugin_ipc::disconnect_owner("TEST00001"));
+  TEST_ASSERT_TRUE(!directory.contains("TEST00001"));
+
+  /* Reloaded instance can immediately claim TEST00001 without Status::Busy. */
+  int new_sockets[2] = {-1, -1};
+  TEST_ASSERT_EQ_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, new_sockets));
+  std::jthread server2([&] {
+    onion::daemon::plugin_ipc::serve_connection(new_sockets[1], directory,
+                                                broker);
+    close(new_sockets[1]);
+  });
+  auto ok_resp = round_trip(
+      new_sockets[0], 1, onion::plugin_session::kHelloCommand,
+      make_hello("TEST00001", onion::plugin_session::Ui));
+  TEST_ASSERT_EQ_INT(0, response_status(ok_resp));
+
+  server1.join();
+  close(old_sockets[0]);
+
+  shutdown(new_sockets[0], SHUT_RDWR);
+  close(new_sockets[0]);
+  server2.join();
+  TEST_ASSERT_EQ_U64(0, directory.size());
+  return 0;
+}
+
 } // namespace
 
 extern "C" int test_plugin_ui_suite(void) {
@@ -1034,5 +1098,8 @@ extern "C" int test_plugin_ui_suite(void) {
   failures += onion_test_run(
       "plugin_ui_bridge_concurrent_publish_restart",
       test_plugin_ui_bridge_concurrent_publish_and_restart);
+  failures += onion_test_run(
+      "plugin_ui_disconnect_owner_fast_reload",
+      test_plugin_ipc_disconnect_owner_unblocks_fast_reload);
   return failures;
 }

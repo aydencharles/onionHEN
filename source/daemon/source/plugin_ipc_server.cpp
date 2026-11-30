@@ -6,6 +6,7 @@
 #include <onion/log.h>
 #include <onion/system_tmp.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <unordered_set>
+#include <vector>
 
 namespace onion::daemon::plugin_ipc {
 namespace {
@@ -26,15 +28,49 @@ struct ClientArgs {
   unsigned number = 0;
 };
 
+struct ActiveSessionEntry {
+  int socket = -1;
+  plugin_session::ConnectionSession *session = nullptr;
+};
+
 std::atomic_bool g_running{false};
 std::atomic_bool g_started{false};
 std::atomic<int> g_listener{-1};
 std::atomic<unsigned> g_next_client{0};
 std::mutex g_clients_mutex;
 std::unordered_set<int> g_clients;
+std::mutex g_active_sessions_mutex;
+std::vector<ActiveSessionEntry> g_active_sessions;
 plugin_ui::Registry g_registry;
 plugin_ui::ProtocolBroker g_ui_broker(g_registry);
 plugin_session::SessionDirectory g_sessions;
+
+class ActiveSessionGuard final {
+public:
+  ActiveSessionGuard(int socket,
+                     plugin_session::ConnectionSession *session) noexcept
+      : socket_(socket), session_(session) {
+    std::lock_guard<std::mutex> lock(g_active_sessions_mutex);
+    g_active_sessions.push_back({socket_, session_});
+  }
+
+  ~ActiveSessionGuard() {
+    std::lock_guard<std::mutex> lock(g_active_sessions_mutex);
+    const auto it = std::remove_if(
+        g_active_sessions.begin(), g_active_sessions.end(),
+        [this](const ActiveSessionEntry &entry) {
+          return entry.socket == socket_ && entry.session == session_;
+        });
+    g_active_sessions.erase(it, g_active_sessions.end());
+  }
+
+  ActiveSessionGuard(const ActiveSessionGuard &) = delete;
+  ActiveSessionGuard &operator=(const ActiveSessionGuard &) = delete;
+
+private:
+  int socket_;
+  plugin_session::ConnectionSession *session_;
+};
 
 void forget_client(int socket) {
   std::lock_guard<std::mutex> lock(g_clients_mutex);
@@ -131,6 +167,7 @@ void serve_connection(int socket, plugin_session::SessionDirectory &directory,
                       plugin_session::HostServices *host) {
   plugin_session::ConnectionProtocol protocol(directory, ui_broker, events,
                                               host);
+  ActiveSessionGuard active_guard(socket, &protocol.session());
   while (true) {
     plugin_session::Frame request;
     const int received = ipc_network_recv_full(
@@ -184,6 +221,20 @@ void restart() {
 bool is_listening() {
   return g_listener.load(std::memory_order_acquire) >= 0 &&
          plugin_ui_bridge::is_listening();
+}
+
+size_t disconnect_owner(std::string_view owner) {
+  if (owner.empty()) return 0;
+  size_t disconnected = 0;
+  std::lock_guard<std::mutex> lock(g_active_sessions_mutex);
+  for (const ActiveSessionEntry &entry : g_active_sessions) {
+    if (entry.session && entry.session->owner() == owner) {
+      entry.session->disconnect();
+      if (entry.socket >= 0) (void)shutdown(entry.socket, SHUT_RDWR);
+      ++disconnected;
+    }
+  }
+  return disconnected;
 }
 
 } // namespace onion::daemon::plugin_ipc

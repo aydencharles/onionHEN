@@ -433,15 +433,30 @@ bool XmlPatchService::ensure_runtime_locked(const GameKey &game,
     return false;
   }
   const std::string tid = upper_ascii(game.title_id);
+  const bool same_gen = runtime_ &&
+                        (runtime_->process.session_generation == 0 ||
+                         process.session_generation == 0 ||
+                         runtime_->process.session_generation ==
+                             process.session_generation);
+  const bool same_elf = runtime_ &&
+                        (runtime_->process.process_name.empty() ||
+                         process.process_name.empty() ||
+                         runtime_->process.process_name ==
+                             process.process_name);
   if (runtime_ && upper_ascii(runtime_->game.title_id) == tid &&
-      runtime_->process.pid == process.pid &&
+      runtime_->game.version == game.version &&
+      runtime_->process.pid == process.pid && same_gen && same_elf &&
       is_pid_alive(runtime_->process.pid)) {
-    /* Refresh context if process name became available. */
+    /* Refresh context if process name or generation became available. */
     if (!process.process_name.empty()) {
       runtime_->process.process_name = process.process_name;
       std::snprintf(runtime_->context.process_name,
                     sizeof(runtime_->context.process_name), "%s",
                     process.process_name.c_str());
+    }
+    if (runtime_->process.session_generation == 0 &&
+        process.session_generation != 0) {
+      runtime_->process.session_generation = process.session_generation;
     }
     return true;
   }

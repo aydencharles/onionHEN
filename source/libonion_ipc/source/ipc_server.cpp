@@ -24,17 +24,61 @@ along with this program; see the file COPYING. If not, see
 #include <cstdio>
 #include <cstring>
 #include <errno.h>
+#include <map>
+#include <mutex>
 #include <pthread.h>
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <unordered_set>
 
 namespace onion {
 namespace {
 
+constexpr size_t kMaxIpcClients = 64;
+
+std::mutex g_active_clients_mutex;
+std::map<const IpcServerOptions *, std::unordered_set<int>> g_active_clients;
+
+bool register_active_client(const IpcServerOptions *opts, int socket_fd) {
+  std::lock_guard<std::mutex> lock(g_active_clients_mutex);
+  auto &set = g_active_clients[opts];
+  if (set.size() >= kMaxIpcClients) {
+    return false;
+  }
+  set.insert(socket_fd);
+  return true;
+}
+
+void unregister_active_client(const IpcServerOptions *opts, int socket_fd) {
+  std::lock_guard<std::mutex> lock(g_active_clients_mutex);
+  auto it = g_active_clients.find(opts);
+  if (it == g_active_clients.end()) {
+    return;
+  }
+  it->second.erase(socket_fd);
+  if (it->second.empty()) {
+    g_active_clients.erase(it);
+  }
+}
+
+void shutdown_active_clients(const IpcServerOptions *opts) {
+  std::lock_guard<std::mutex> lock(g_active_clients_mutex);
+  const auto it = g_active_clients.find(opts);
+  if (it == g_active_clients.end()) {
+    return;
+  }
+  /* Shutdown only; client_thread remains the sole owner of close() so FD reuse
+   * cannot race with an in-flight recv()/send(). */
+  for (int fd : it->second) {
+    (void)shutdown(fd, SHUT_RDWR);
+  }
+}
+
 struct ClientThreadArgs {
+  const IpcServerOptions *opts;
   IpcClientArgs *client;
   IpcCommandHandler handler;
   const char *tag;
@@ -42,6 +86,7 @@ struct ClientThreadArgs {
 
 void *client_thread(void *arg) {
   auto *pack = static_cast<ClientThreadArgs *>(arg);
+  const IpcServerOptions *opts = pack->opts;
   IpcClientArgs *client = pack->client;
   IpcCommandHandler handler = pack->handler;
   const char *tag = pack->tag ? pack->tag : "ipc";
@@ -78,6 +123,7 @@ void *client_thread(void *arg) {
 
   LOG_DEBUG("[%s][client %i] IPC Connection disconnected, Shutting down ...", tag,
        client->cl_nmb);
+  unregister_active_client(opts, client->socket);
   ipc_network_close(client->socket);
   delete client;
   return nullptr;
@@ -275,6 +321,16 @@ void *ipc_server_loop(void *options_ptr) {
 
     int clientSocket;
     while ((clientSocket = ipc_network_accept(serverSocket)) >= 0) {
+      if (stoppable && !opts->running->load()) {
+        ipc_network_close(clientSocket);
+        break;
+      }
+      if (!register_active_client(opts, clientSocket)) {
+        LOG_WARN("[%s] IPC client limit (%zu) reached; dropping connection",
+                 tag, kMaxIpcClients);
+        ipc_network_close(clientSocket);
+        continue;
+      }
       LOG_DEBUG("[%s] Connection Accepted cl_nmb %i", tag, cli_new);
 
       auto *client = new IpcClientArgs();
@@ -282,10 +338,11 @@ void *ipc_server_loop(void *options_ptr) {
       client->socket = clientSocket;
       client->cl_nmb = cli_new;
 
-      auto *pack = new ClientThreadArgs{client, opts->handler, tag};
+      auto *pack = new ClientThreadArgs{opts, client, opts->handler, tag};
       pthread_t thr{};
       if (pthread_create(&thr, nullptr, client_thread, pack) != 0) {
         LOG_ERROR("[%s] pthread_create failed", tag);
+        unregister_active_client(opts, clientSocket);
         ipc_network_close(clientSocket);
         delete client;
         delete pack;
@@ -322,6 +379,8 @@ void ipc_server_stop(IpcServerOptions *opts) {
   if (opts->running)
     opts->running->store(false);
   ipc_server_restart(opts);
+  if (opts->socket_path)
+    (void)unlink(opts->socket_path);
 }
 
 void ipc_release_fd(std::atomic<int> *fd) {
@@ -343,6 +402,7 @@ void ipc_server_restart(IpcServerOptions *opts) {
   const char *tag = opts->tag ? opts->tag : "ipc";
   LOG_DEBUG("rest: [%s] ipc_server_restart", tag);
   ipc_release_listen_fd(opts->server_fd);
+  shutdown_active_clients(opts);
 }
 
 } // namespace onion

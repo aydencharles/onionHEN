@@ -66,6 +66,11 @@ struct SprxInventoryItem {
 
 class IPC_Client {
 public:
+  /** Dedicated client targeting an explicit socket path (used by tests/probes). */
+  IPC_Client(const char *custom_socket_path, bool util_daemon,
+             int recv_timeout_ms = 25 * 1000);
+  ~IPC_Client();
+
   IPC_Client(const IPC_Client &) = delete;
   IPC_Client &operator=(const IPC_Client &) = delete;
 
@@ -158,11 +163,13 @@ private:
   explicit IPC_Client(bool util_daemon, int recv_timeout_ms);
 
   bool util_daemon_;
+  std::string socket_path_override_;
   int socket_fd_;
   std::atomic<int> recv_timeout_ms_;
   mutable std::mutex mu_;
 
   const char *socket_path() const;
+  bool idle_socket_healthy_unlocked() const;
   bool require_util(const char *what) const;
   bool require_crit(const char *what) const;
   bool plugin_operation(DaemonCommands command,

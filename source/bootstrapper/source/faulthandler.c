@@ -15,62 +15,47 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include "faulthandler.h"
-#include "bootstrap_notify.h"
 
 #include <onion/fault_frame.h>
+#include <onion/fault_policy.h>
 #include <onion/log.h>
 
 #include <signal.h>
-#include <stdarg.h>
 #include <stdbool.h>
-#include <stdint.h>
-#include <stdio.h>
+#include <stddef.h>
+#include <string.h>
+#include <unistd.h>
 
-static void (*g_cleanup_handler)(void) = NULL;
-
+static onion_fault_state_t g_fault_state = ONION_FAULT_STATE_INIT;
 
 // NOLINTBEGIN(bugprone-signal-handler)
 
-extern void shutdown_ipc(void);
-extern void kill_loading_app(void);
-
-void cleanup_and_throw(void) {
-	//notify("Fatal error occured. Cleaning up, catching and exiting...");
-	if (g_cleanup_handler != NULL) {
-		g_cleanup_handler();
-		g_cleanup_handler = NULL;
-	}
-	longjmp(g_catch_buf, 1);
-	// TODO longjump here
-}
-
-static uintptr_t __attribute__((naked, noinline)) get_cleanup_function(void) {
-	__asm__ volatile(
-		"lea cleanup_and_throw(%rip), %rax\n"
-		"ret\n"
-	);
-}
-
 static void fault_handler(int sig) {
-	onion_log_emergency("signal %d received", sig);
-	if (sig == SIGSEGV || sig == SIGILL) {
-		onion_print_backtrace(onion_log_emergency);
-		/* Must read this frame directly — see onion/fault_frame.h. */
-		onion_frame_t *frame = onion_current_frame();
-		frame->addr = get_cleanup_function();
+	if (!onion_fault_state_begin_fault(&g_fault_state)) {
+		onion_log_emergency("signal handler disabled, exiting on signal %d", sig);
+		_exit(onion_fault_exit_code(sig));
 	}
+	onion_log_emergency("signal %d received", sig);
+	onion_print_backtrace(onion_log_emergency);
+	onion_fault_cleanup_fn fn = onion_fault_state_take_cleanup(&g_fault_state);
+	if (fn != NULL) {
+		fn();
+	}
+	_exit(onion_fault_exit_code(sig));
 }
 
 // NOLINTEND(bugprone-signal-handler)
 
 void fault_handler_init(void (*cleanup_handler)(void)) {
-
-	if (setjmp(g_catch_buf) != 0) {
-		bootstrap_notify("notify.crash.resolved");
+	onion_fault_state_init(&g_fault_state, cleanup_handler);
+	struct sigaction action;
+	memset(&action, 0, sizeof(action));
+	action.sa_handler = fault_handler;
+	sigemptyset(&action.sa_mask);
+	int signals[16] = {0};
+	const size_t count =
+		onion_fault_fatal_signals(signals, sizeof(signals) / sizeof(signals[0]));
+	for (size_t i = 0; i < count; ++i) {
+		sigaction(signals[i], &action, NULL);
 	}
-	g_cleanup_handler = cleanup_handler;
-	signal(SIGSEGV, fault_handler);
-	//signal(10, fault_handler);
-	signal(9, fault_handler);
-	signal(SIGILL, fault_handler);
 }

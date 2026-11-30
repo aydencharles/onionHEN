@@ -8,8 +8,11 @@
  */
 
 #include "daemon_ops.hpp"
+#include "daemon_power_state.hpp"
 
 #include <elfldr_remote.h>
+#include <msg.hpp>
+#include <onion/ipc_client.hpp>
 #include <onion/log.h>
 #include <onion/notify.h>
 #include <onion/proc_query.h>
@@ -40,8 +43,10 @@ int sceKernelGetProcessName(int pid, char *name);
 namespace {
 
 constexpr int kLoaderFailureThreshold = 2;
+constexpr int kUtilIpcFailureThreshold = 3;
 constexpr int kLoaderReadyWaitMs = 10000;
 constexpr int kUtilReadyWaitMs = 15000;
+constexpr int kUtilIpcProbeTimeoutMs = 2000;
 /* A normal launch gets the full 120-second client response window. If the
  * loader remains busy beyond this grace period, treat payload_spawn as wedged
  * so :9020 can actually recover instead of deferring forever. */
@@ -198,23 +203,64 @@ bool util_running() {
   return owned_ready_process_pid(ONION_READY_UTIL, "onion_util.elf") > 1;
 }
 
+bool probe_util_ipc_alive() {
+  IPC_Client probe(UTIL_IPC_SOC, /*util_daemon=*/true, kUtilIpcProbeTimeoutMs);
+  std::string out;
+  return probe.ipc_send_command(BREW_UTIL_TEST_CONNECTION, out, "",
+                                kUtilIpcProbeTimeoutMs);
+}
+
+void terminate_util_pid(pid_t pid, const char *reason) {
+  if (pid <= 1)
+    return;
+  LOG_WARN("runtime supervisor: stopping util pid=%d (%s)", static_cast<int>(pid),
+           reason ? reason : "cleanup");
+  if (kill(pid, SIGKILL) != 0 && errno != ESRCH) {
+    LOG_ERROR("runtime supervisor: kill(util=%d) failed: %s",
+              static_cast<int>(pid), strerror(errno));
+  } else {
+    (void)wait_process_exit(pid, 3000);
+  }
+  if (onion_ready_matches_pid(ONION_READY_UTIL, pid))
+    onion_ready_clear(ONION_READY_UTIL);
+}
+
 bool restart_util_via_private_loader() {
   if (!elfldr_remote_onion_available())
     return false;
 
+  const pid_t stale_pid = runtime_owned_util_pid();
+  if (stale_pid > 1)
+    terminate_util_pid(stale_pid, "replace before restart");
+
   onion_ready_clear(ONION_READY_UTIL);
-  if (!elfldr_remote_send_bytes_to(ONION_ELFLDR_PORT, util_elf_start,
-                                   util_elf_size)) {
+  const pid_t spawned_pid =
+      elfldr_remote_onion_send_bytes_get_pid(util_elf_start, util_elf_size);
+  if (spawned_pid <= 1) {
+    LOG_ERROR("runtime supervisor: private :9020 returned invalid util pid=%d",
+              static_cast<int>(spawned_pid));
     return false;
   }
 
   for (int waited = 0; waited < kUtilReadyWaitMs; waited += 200) {
-    if (g_stack_shutting_down.load(std::memory_order_acquire))
+    if (g_stack_shutting_down.load(std::memory_order_acquire)) {
+      terminate_util_pid(spawned_pid, "stack shutdown during start");
       return false;
-    if (util_running() && onion_ready_is_set(ONION_READY_UTIL))
+    }
+    if (!onion_proc_is_alive(spawned_pid)) {
+      LOG_WARN("runtime supervisor: spawned util pid=%d exited before ready",
+               static_cast<int>(spawned_pid));
+      return false;
+    }
+    if (onion_ready_matches_pid(ONION_READY_UTIL, spawned_pid) &&
+        process_has_name(spawned_pid, "onion_util.elf"))
       return true;
     usleep(kPollUs);
   }
+
+  /* Prevent split-brain: reap the slow/wedged spawn before a later retry can
+   * launch a second util instance. */
+  terminate_util_pid(spawned_pid, "ready timeout");
   return false;
 }
 
@@ -237,6 +283,7 @@ void *runtime_supervisor_thread(void *args) noexcept {
   int loader_check_failures = 0;
   int loader_recovery_failures = 0;
   int util_recovery_failures = 0;
+  int util_ipc_failures = 0;
   bool loader_outage_notified = false;
   bool util_outage_notified = false;
   uint64_t loader_busy_since = 0;
@@ -309,7 +356,28 @@ void *runtime_supervisor_thread(void *args) noexcept {
       loader_busy_since = 0;
     }
 
-    if (!util_running()) {
+    bool util_healthy = util_running();
+    if (util_healthy && !daemon_power_state_is_sleeping()) {
+      if (probe_util_ipc_alive()) {
+        util_ipc_failures = 0;
+      } else {
+        const pid_t util_pid = runtime_owned_util_pid();
+        ++util_ipc_failures;
+        LOG_WARN("runtime supervisor: util pid=%d IPC probe failed (%d/%d)",
+                 static_cast<int>(util_pid), util_ipc_failures,
+                 kUtilIpcFailureThreshold);
+        if (util_ipc_failures == 1 && util_pid > 1) {
+          (void)kill(util_pid, SIGUSR1);
+        }
+        if (util_ipc_failures >= kUtilIpcFailureThreshold) {
+          terminate_util_pid(util_pid, "IPC unresponsive");
+          util_ipc_failures = 0;
+          util_healthy = false;
+        }
+      }
+    }
+
+    if (!util_healthy) {
       if (!util_outage_notified) {
         onion_notify(true, "notify.util.restarting");
         util_outage_notified = true;
@@ -319,6 +387,7 @@ void *runtime_supervisor_thread(void *args) noexcept {
         LOG_INFO("runtime supervisor: util recovered through private :9020");
         onion_notify(true, "notify.util.restarted");
         util_recovery_failures = 0;
+        util_ipc_failures = 0;
         util_outage_notified = false;
       } else {
         ++util_recovery_failures;

@@ -25,6 +25,7 @@ extern uint8_t shellui_elf_start[];
 namespace {
 
 onion::ToolboxInject g_toolbox_inject;
+onion::ToolboxResumeTracker g_toolbox_resume_tracker;
 std::atomic<pid_t> g_last_shellui{0};
 std::atomic<uint32_t> g_rest_gen{0};
 
@@ -273,6 +274,7 @@ void *toolbox_rest_worker(void *arg) {
 void start_rest_inject(pid_t exec_pid) {
   if (exec_pid > 1 && daemon_power_state_is_sleeping()) {
     toolbox_remember_pid(exec_pid);
+    g_toolbox_resume_tracker.note_deferred();
     LOG_INFO("rest: defer ShellUI injection during standby pid=%d",
              static_cast<int>(exec_pid));
     return;
@@ -306,6 +308,7 @@ void toolbox_on_new_shellui(pid_t pid) {
   onion_ready_clear(ONION_READY_TOOLBOX);
   if (daemon_power_state_is_sleeping()) {
     toolbox_remember_pid(pid);
+    g_toolbox_resume_tracker.note_deferred();
     LOG_INFO("rest: NOTE_EXEC during standby; defer ShellUI injection pid=%d",
              static_cast<int>(pid));
     return;
@@ -315,6 +318,7 @@ void toolbox_on_new_shellui(pid_t pid) {
 
 void toolbox_on_resume() {
   if (daemon_power_state_is_sleeping()) {
+    g_toolbox_resume_tracker.note_deferred();
     LOG_DEBUG("rest: resume compensation still in standby; defer");
     return;
   }
@@ -332,6 +336,10 @@ void toolbox_on_resume() {
   LOG_INFO("rest: resume compensation scheduling ShellUI pid=%d",
            static_cast<int>(pid));
   start_rest_inject(pid);
+}
+
+bool toolbox_poll_resume_recovery(bool is_sleeping, bool is_working) noexcept {
+  return g_toolbox_resume_tracker.poll_should_recover(is_sleeping, is_working);
 }
 
 bool cmd_enable_toolbox() {

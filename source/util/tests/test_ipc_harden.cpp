@@ -2,10 +2,16 @@
 #include "test_harness.h"
 
 #include <msg.hpp>
+#include <onion/ipc_client.hpp>
 #include <onion/ipc_server.hpp>
 
+#include <atomic>
+#include <cstdio>
 #include <cstring>
+#include <pthread.h>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static int test_frame_complete(void) {
   TEST_ASSERT_TRUE(onion::ipc_frame_is_complete(static_cast<int>(sizeof(IPCMessage))));
@@ -57,6 +63,77 @@ static int test_null_path_policy(void) {
   return 0;
 }
 
+static std::atomic<int> g_echo_seq{0};
+
+static void echo_ipc_handler(onion::IpcClientArgs *client, std::string &msg,
+                             DaemonCommands cmd) {
+  (void)msg;
+  if (cmd == BREW_UTIL_TEST_CONNECTION) {
+    const int seq = g_echo_seq.fetch_add(1) + 1;
+    onion::ipc_reply(client->socket, BREW_UTIL_RETURN_VALUE, false,
+                     "pong:" + std::to_string(seq));
+    return;
+  }
+  onion::ipc_reply(client->socket, BREW_UTIL_RETURN_VALUE, true, "unsupported");
+}
+
+static int test_ipc_server_restart_and_client_auto_reconnect(void) {
+  g_echo_seq.store(0);
+  char sock_path[96] = {};
+  std::snprintf(sock_path, sizeof(sock_path), "/tmp/oh_ipc_%d.sock",
+                static_cast<int>(getpid()));
+  (void)unlink(sock_path);
+
+  std::atomic_bool running{true};
+  std::atomic<int> server_fd{-1};
+  onion::IpcServerOptions opts{};
+  opts.socket_path = sock_path;
+  opts.handler = echo_ipc_handler;
+  opts.reply_cmd = BREW_UTIL_RETURN_VALUE;
+  opts.detach_clients = true;
+  opts.tag = "test-util-ipc";
+  opts.running = &running;
+  opts.server_fd = &server_fd;
+
+  pthread_t server_thread{};
+  TEST_ASSERT_EQ_INT(0, pthread_create(&server_thread, nullptr,
+                                       onion::ipc_server_loop, &opts));
+
+  for (int i = 0; i < 100 && server_fd.load(std::memory_order_acquire) < 0; ++i) {
+    usleep(10 * 1000);
+  }
+  TEST_ASSERT_TRUE(server_fd.load(std::memory_order_acquire) >= 0);
+
+  IPC_Client client(sock_path, /*util_daemon=*/true, /*recv_timeout_ms=*/2000);
+  std::string reply;
+  TEST_ASSERT_TRUE(client.ipc_send_command(BREW_UTIL_TEST_CONNECTION, reply));
+  TEST_ASSERT_STREQ("pong:1", reply.c_str());
+
+  /* Simulate Rest Mode resume rebind: shuts down active client FDs and re-listens. */
+  onion::ipc_server_restart(&opts);
+  for (int i = 0; i < 100; ++i) {
+    struct stat st {};
+    if (server_fd.load(std::memory_order_acquire) >= 0 &&
+        stat(sock_path, &st) == 0) {
+      break;
+    }
+    usleep(10 * 1000);
+  }
+  /* Give peer FIN a moment to land so idle-socket health check + reconnect run. */
+  usleep(20 * 1000);
+
+  reply.clear();
+  TEST_ASSERT_TRUE(client.ipc_send_command(BREW_UTIL_TEST_CONNECTION, reply));
+  TEST_ASSERT_STREQ("pong:2", reply.c_str());
+
+  onion::ipc_server_stop(&opts);
+  TEST_ASSERT_EQ_INT(0, pthread_join(server_thread, nullptr));
+
+  struct stat st {};
+  TEST_ASSERT_TRUE(stat(sock_path, &st) != 0);
+  return 0;
+}
+
 extern "C" int test_ipc_harden_suite(void) {
   int failures = 0;
   failures += onion_test_run("ipc_frame_complete", test_frame_complete);
@@ -64,5 +141,7 @@ extern "C" int test_ipc_harden_suite(void) {
   failures += onion_test_run("ipc_json_escape", test_json_escape_quotes_and_slash);
   failures += onion_test_run("ipc_format_reply_escape", test_format_reply_escapes_var);
   failures += onion_test_run("ipc_null_path_policy", test_null_path_policy);
+  failures += onion_test_run("ipc_restart_client_auto_reconnect",
+                             test_ipc_server_restart_and_client_auto_reconnect);
   return failures;
 }

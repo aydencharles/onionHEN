@@ -41,10 +41,12 @@ _Static_assert(sizeof(OrbisNotificationRequest) == 0xC30,
 static onion_notify_send_fn g_send = NULL;
 static onion_notify_rich_send_fn g_rich_send = NULL;
 
-void onion_notify_set_send(onion_notify_send_fn fn) { g_send = fn; }
+void onion_notify_set_send(onion_notify_send_fn fn) {
+  __atomic_store_n(&g_send, fn, __ATOMIC_RELEASE);
+}
 
 void onion_notify_set_rich_send(onion_notify_rich_send_fn fn) {
-  g_rich_send = fn;
+  __atomic_store_n(&g_rich_send, fn, __ATOMIC_RELEASE);
 }
 
 void onion_notify_format(char *out, size_t out_sz, int show_watermark,
@@ -82,13 +84,38 @@ static void onion_notify_send_request(OrbisNotificationRequest *req,
   LOG_DEBUG("Notify%s: %s", with_system_icon ? "" : "(debug)",
             req->message);
 
-  if (!g_send) {
+  onion_notify_send_fn send_fn = __atomic_load_n(&g_send, __ATOMIC_ACQUIRE);
+  if (!send_fn) {
     /* Never fall back to a direct CALL of sceKernelSendNotificationRequest —
      * that symbol is a data pointer in shellui/fps injectees. */
     LOG_ERROR("Notify: send fn not registered (onion_notify_set_send)");
     return;
   }
-  (void)g_send(0, req, sizeof(*req), 0);
+  (void)send_fn(0, req, sizeof(*req), 0);
+}
+
+void onion_notify_emergency(int show_watermark, const char *key) {
+  OrbisNotificationRequest req;
+  const char *msg = onion_notify_tr(key ? key : "");
+
+  memset(&req, 0, sizeof(req));
+  if (show_watermark) {
+    snprintf(req.message, sizeof(req.message), "[OnionHEN] %s", msg);
+  } else {
+    snprintf(req.message, sizeof(req.message), "%s", msg);
+  }
+  req.type = 0;
+  req.unk3 = 0;
+  req.target_id = -1;
+  req.use_icon_image_uri = 1;
+  strncpy(req.uri, "cxml://psnotification/tex_icon_system",
+          sizeof(req.uri) - 1);
+
+  onion_log_emergency("Notify(emergency): %s", req.message);
+  onion_notify_send_fn send_fn = __atomic_load_n(&g_send, __ATOMIC_ACQUIRE);
+  if (send_fn) {
+    (void)send_fn(0, &req, sizeof(req), 0);
+  }
 }
 
 void onion_notify_v(int show_watermark, const char *fmt, va_list ap) {

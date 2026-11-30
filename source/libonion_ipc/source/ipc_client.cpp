@@ -21,15 +21,12 @@ along with this program; see the file COPYING. If not, see
 #include <cstdio>
 #include <cstring>
 #include <errno.h>
+#include <poll.h>
 #include <strings.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include "onion_cjson.hpp"
-
-extern "C" {
-#include <ps5/klog.h>
-}
 
 namespace {
 
@@ -76,6 +73,14 @@ IPC_Client::IPC_Client(bool util_daemon, int recv_timeout_ms)
     : util_daemon(util_daemon), util_daemon_(util_daemon), socket_fd_(-1),
       recv_timeout_ms_(recv_timeout_ms) {}
 
+IPC_Client::IPC_Client(const char *custom_socket_path, bool util_daemon,
+                       int recv_timeout_ms)
+    : util_daemon(util_daemon), util_daemon_(util_daemon),
+      socket_path_override_(custom_socket_path ? custom_socket_path : ""),
+      socket_fd_(-1), recv_timeout_ms_(recv_timeout_ms) {}
+
+IPC_Client::~IPC_Client() { ipc_close_connection(); }
+
 IPC_Client &IPC_Client::get_instance(bool is_util_daemon) {
   // Independent lifetimes and sockets — never share one object and flip flags.
   static IPC_Client crit(/*util=*/false, /*timeout_ms=*/25 * 1000);
@@ -84,7 +89,28 @@ IPC_Client &IPC_Client::get_instance(bool is_util_daemon) {
 }
 
 const char *IPC_Client::socket_path() const {
+  if (!socket_path_override_.empty()) {
+    return socket_path_override_.c_str();
+  }
   return util_daemon_ ? UTIL_IPC_SOC : CRIT_IPC_SOC;
+}
+
+bool IPC_Client::idle_socket_healthy_unlocked() const {
+  if (socket_fd_ < 0) {
+    return false;
+  }
+  struct pollfd pfd {};
+  pfd.fd = socket_fd_;
+  pfd.events = POLLIN;
+  for (;;) {
+    const int rc = poll(&pfd, 1, 0);
+    if (rc < 0 && errno == EINTR) {
+      continue;
+    }
+    /* On an idle synchronous request-response connection, any pending POLLIN,
+     * POLLHUP, POLLERR, or POLLNVAL means peer EOF/disconnect or desynced bytes. */
+    return rc == 0 && (pfd.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) == 0;
+  }
 }
 
 bool IPC_Client::require_util(const char *what) const {
@@ -253,6 +279,14 @@ bool IPC_Client::ipc_send_command(DaemonCommands cmd, std::string &ipc_msg1,
     json = std::move(ipc_msg2);
   }
 
+  bool reused_existing_socket = (socket_fd_ >= 0);
+  if (reused_existing_socket && !idle_socket_healthy_unlocked()) {
+    LOG_DEBUG("Dropping stale/desynchronized %s IPC socket before send",
+              util_daemon_ ? "util" : "crit");
+    ipc_close_connection();
+    reused_existing_socket = false;
+  }
+
   if (!ipc_open_if_not_connected()) {
     LOG_ERROR("Failed to open connection to daemon");
     return false;
@@ -262,10 +296,16 @@ bool IPC_Client::ipc_send_command(DaemonCommands cmd, std::string &ipc_msg1,
   onion::ipc_message_force_nul(msg);
 
   if (send_frame_unlocked(msg) < 0) {
-    LOG_ERROR("Failed to send message to daemon");
-    maybe_notify("Failed to send message to daemon");
     ipc_close_connection();
-    return false;
+    if (!reused_existing_socket || !ipc_open_connection() ||
+        send_frame_unlocked(msg) < 0) {
+      LOG_ERROR("Failed to send message to daemon");
+      maybe_notify("Failed to send message to daemon");
+      ipc_close_connection();
+      return false;
+    }
+    LOG_DEBUG("Reconnected %s IPC socket after stale send failure",
+              util_daemon_ ? "util" : "crit");
   }
 
   if (cmd == BREW_KILL_DAEMON || cmd == BREW_SHUTDOWN_STACK) {

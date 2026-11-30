@@ -7,19 +7,21 @@
 #include "daemon_power_state.hpp"
 #include "globalconf.hpp"
 #include "toolbox_injection.hpp"
+#include <onion/elfldr.h>
 #include <onion/platform.h>
 #include <onion/proc_query.h>
 #include <onion/ready.h>
+#include <onion/runtime_bins.h>
 #include <onion/settings.hpp>
 #include <ps5/kernel.h>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <pthread.h>
 #include <unistd.h>
 
 extern "C" {
 bool inject_toolbox(int pid, uint8_t *elf);
-extern uint8_t shellui_elf_start[];
 }
 
 namespace {
@@ -193,9 +195,25 @@ bool toolbox_inject_immediate(pid_t expected_pid = 0) {
   const onion::ToolboxInjectionOutcome outcome = g_toolbox_inject.inject(
       []() -> pid_t { return toolbox_live_pid(); },
       [](pid_t pid) -> bool {
-        LOG_DEBUG("Injecting toolbox into SceShellUI pid=%d",
-                  static_cast<int>(pid));
-        return inject_toolbox(static_cast<int>(pid), shellui_elf_start);
+        uint8_t *shellui_elf = nullptr;
+        size_t shellui_size = 0;
+        if (!onion_runtime_bin_load(ONION_RUNTIME_BIN_SHELLUI, &shellui_elf,
+                                    &shellui_size)) {
+          LOG_ERROR("Failed to load verified %s from %s",
+                    ONION_RUNTIME_BIN_SHELLUI, ONION_RUNTIME_BIN_DIR);
+          return false;
+        }
+        if (elfldr_sanity_check(shellui_elf, shellui_size) != 0) {
+          LOG_ERROR("Staged %s failed ELF sanity check (%zu bytes)",
+                    ONION_RUNTIME_BIN_SHELLUI, shellui_size);
+          std::free(shellui_elf);
+          return false;
+        }
+        LOG_DEBUG("Injecting toolbox (%zu bytes) into SceShellUI pid=%d",
+                  shellui_size, static_cast<int>(pid));
+        const bool ok = inject_toolbox(static_cast<int>(pid), shellui_elf);
+        std::free(shellui_elf);
+        return ok;
       },
       /*timeout_ms=*/45 * 1000, /*poll_ms=*/250, expected_pid);
 

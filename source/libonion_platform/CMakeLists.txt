@@ -23,6 +23,8 @@ add_library(${PROJECT_NAME} STATIC
   source/net.c
   source/notify.c
   source/notify_i18n.c
+  source/sha1.c
+  source/runtime_bins.c
   "${ONION_CJSON_SOURCE}"
 )
 set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "${PROJECT_NAME}")

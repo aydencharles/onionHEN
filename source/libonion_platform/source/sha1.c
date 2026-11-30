@@ -3,7 +3,7 @@
  * SHA-1 in C, Steve Reid <steve@edmweb.com>, public domain.
  */
 
-#include "sha1.h"
+#include <onion/sha1.h>
 
 #include <stdint.h>
 #include <string.h>
@@ -225,6 +225,18 @@ bool sha1_parse_hex(const char *hex, uint8_t digest[SHA1_DIGEST_SIZE]) {
     digest[i] = (uint8_t)((hi << 4) | lo);
   }
   return true;
+}
+
+void sha1_format_hex(const uint8_t digest[SHA1_DIGEST_SIZE],
+                     char out_hex[SHA1_HEX_SIZE + 1]) {
+  static const char kHex[] = "0123456789abcdef";
+  if (!digest || !out_hex)
+    return;
+  for (size_t i = 0; i < SHA1_DIGEST_SIZE; ++i) {
+    out_hex[i * 2] = kHex[(digest[i] >> 4) & 0x0f];
+    out_hex[i * 2 + 1] = kHex[digest[i] & 0x0f];
+  }
+  out_hex[SHA1_HEX_SIZE] = '\0';
 }
 
 void sha1_hash(const uint8_t *data, size_t len, uint8_t digest[SHA1_DIGEST_SIZE]) {

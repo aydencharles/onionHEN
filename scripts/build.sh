@@ -334,18 +334,18 @@ main() {
     NineS \
     shellui
 
-  # shellui.elf is a daemon embed input.
+  # shellui.elf is staged by bootstrapper into /data/OnionHEN/bin/shellui.elf.
   if [[ -f "${BIN}/shellui.elf" ]]; then
     ok "built shellui.elf"
   else
     die "expected ${BIN}/shellui.elf after phase 1"
   fi
 
-  # Phase 2 — daemons
-  log "Phase 2/5: util + daemon"
-  build_targets util daemon
+  # Phase 2 — private loader + daemons (no cross-ELF .incbin coupling)
+  log "Phase 2/5: onion_elfldr_server + util + daemon"
+  build_targets onion_elfldr_server util daemon
 
-  for f in daemon.elf util.elf; do
+  for f in onion_elfldr.elf daemon.elf util.elf; do
     [[ -f "${BIN}/${f}" ]] || die "missing ${BIN}/${f} after phase 2"
     ok "built ${f}"
   done

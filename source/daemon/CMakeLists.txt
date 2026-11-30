@@ -29,25 +29,6 @@ set(CMAKE_C_FLAGS_RELEASE "-Os -DNDEBUG")
 set(CMAKE_CXX_FLAGS_RELEASE "-Os -DNDEBUG")
 
 target_sources(${PROJECT_NAME} PRIVATE ${SrcFiles} "${ONIONHEN_COMMON_DIR}/elfldr_remote.c" "${PROJECT_ROOT}/libonion_detour/source/x64_relocator.cpp")
-# .incbin in embedded_payloads.c is invisible to the compiler dependency scanner.
-# Without OBJECT_DEPENDS, embedded payload rebuilds do not re-embed into daemon.elf.
-if(DEFINED ONIONHEN_OUT_BIN)
-	set(_onion_util_elf "${ONIONHEN_OUT_BIN}/util.elf")
-	set(_onion_elfldr_elf "${ONIONHEN_OUT_BIN}/onion_elfldr.elf")
-else()
-	set(_onion_util_elf "${PROJECT_ROOT}/bin/util.elf")
-	set(_onion_elfldr_elf "${PROJECT_ROOT}/bin/onion_elfldr.elf")
-endif()
-set_source_files_properties(
-	${D_SRC}/embedded_payloads.c
-	PROPERTIES OBJECT_DEPENDS
-		"${ONIONHEN_OUT_BIN}/shellui.elf;${_onion_util_elf};${_onion_elfldr_elf}"
-)
-target_compile_definitions(${PROJECT_NAME} PRIVATE
-		ONIONHEN_SHELLUI_ELF="${ONIONHEN_OUT_BIN}/shellui.elf"
-		ONIONHEN_UTIL_ELF="${_onion_util_elf}"
-		ONIONHEN_ELFLDR_ELF="${_onion_elfldr_elf}"
-)
 onion_target_debug_define(${PROJECT_NAME})
 target_include_directories(${PROJECT_NAME} PRIVATE
 	"${D_CWD}/include"
@@ -67,8 +48,9 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 	"${PROJECT_ROOT}/include"
 )
 target_link_directories	(${PROJECT_NAME} PUBLIC "${ONIONHEN_PS5_STUB_DIR}")
-add_dependencies(${PROJECT_NAME} onion_version util onion_elfldr_server NineS shellui hijacker onion_settings onion_ipc onion_proc onion_fps onion_platform onion_ready onion_lifecycle onion_plugin_session onion_plugin_bridge onion_plugin_manager onion_elfldr onion_sprx)
-# Supervises private :9020 via external :9021, then restarts embedded util via :9020.
+add_dependencies(${PROJECT_NAME} onion_version NineS hijacker onion_settings onion_ipc onion_proc onion_fps onion_platform onion_ready onion_lifecycle onion_plugin_session onion_plugin_bridge onion_plugin_manager onion_elfldr onion_sprx)
+# Supervises private :9020 via external :9021 (raw ELF bytes), then restarts
+# staged /data/OnionHEN/bin/util.elf via private :9020 file: URI.
 target_link_libraries	(${PROJECT_NAME} PUBLIC onion_ipc onion_settings onion_proc onion_fps onion_platform onion_ready onion_lifecycle onion_plugin_session onion_plugin_bridge onion_plugin_manager onion_elfldr onion_sprx hijacker SceSystemService SceNotification SceUserService SceNetCtl SceSysCore kernel_sys NineS)
 
 onion_strip_debug(${PROJECT_NAME})

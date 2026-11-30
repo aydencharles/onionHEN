@@ -16,6 +16,7 @@
 #include "sha1.h"
 
 #include <onion/fs.h>
+#include <onion/runtime_bins.h>
 #include <onion/tree.h>
 
 #include <stdio.h>
@@ -222,6 +223,98 @@ static int test_store_if_valid_size_gate(void) {
   return 0;
 }
 
+static void make_fake_elf(uint8_t *buf, size_t size, uint8_t tag) {
+  memset(buf, tag, size);
+  buf[0] = 0x7f;
+  buf[1] = 'E';
+  buf[2] = 'L';
+  buf[3] = 'F';
+}
+
+static int test_runtime_bins_stage_dedup_and_verify(void) {
+  char dir[64];
+  char bin_dir[128];
+  char manifest_path[128];
+  uint8_t elfldr_img[128];
+  uint8_t util_img[256];
+  uint8_t shellui_img[192];
+
+  TEST_ASSERT_EQ_INT(0, make_temp_dir(dir, sizeof(dir)));
+  snprintf(bin_dir, sizeof(bin_dir), "%s/bin", dir);
+  snprintf(manifest_path, sizeof(manifest_path), "%s/tmp/runtime_bins.manifest",
+           dir);
+
+  make_fake_elf(elfldr_img, sizeof(elfldr_img), 0x11);
+  make_fake_elf(util_img, sizeof(util_img), 0x22);
+  make_fake_elf(shellui_img, sizeof(shellui_img), 0x33);
+
+  const onion_runtime_bin_spec_t specs[] = {
+      {ONION_RUNTIME_BIN_ELFLDR, elfldr_img, sizeof(elfldr_img)},
+      {ONION_RUNTIME_BIN_UTIL, util_img, sizeof(util_img)},
+      {ONION_RUNTIME_BIN_SHELLUI, shellui_img, sizeof(shellui_img)},
+  };
+
+  /* Initial boot stages all 3 binaries and writes manifest. */
+  size_t written = 99;
+  TEST_ASSERT_TRUE(onion_runtime_bins_stage_ex(bin_dir, manifest_path, specs, 3,
+                                               &written));
+  TEST_ASSERT_EQ_INT(3, (int)written);
+
+  /* Second boot with identical binaries skips SSD rewrites (written == 0). */
+  written = 99;
+  TEST_ASSERT_TRUE(onion_runtime_bins_stage_ex(bin_dir, manifest_path, specs, 3,
+                                               &written));
+  TEST_ASSERT_EQ_INT(0, (int)written);
+
+  /* Updating one binary rewrites only that changed binary (written == 1). */
+  util_img[80] ^= 0xff;
+  TEST_ASSERT_TRUE(onion_runtime_bins_stage_ex(bin_dir, manifest_path, specs, 3,
+                                               &written));
+  TEST_ASSERT_EQ_INT(1, (int)written);
+
+  /* Verify path resolution for :9020 file: URI launch and heap load for 9021/ShellUI. */
+  char util_path[256] = {0};
+  TEST_ASSERT_TRUE(onion_runtime_bin_verify_ex(
+      bin_dir, manifest_path, ONION_RUNTIME_BIN_UTIL, util_path,
+      sizeof(util_path)));
+  TEST_ASSERT_TRUE(strstr(util_path, "/bin/util.elf") != NULL);
+
+  uint8_t *loaded = NULL;
+  size_t loaded_size = 0;
+  TEST_ASSERT_TRUE(onion_runtime_bin_load_ex(
+      bin_dir, manifest_path, ONION_RUNTIME_BIN_SHELLUI, &loaded, &loaded_size));
+  TEST_ASSERT_EQ_INT((int)sizeof(shellui_img), (int)loaded_size);
+  TEST_ASSERT_MEMEQ(shellui_img, loaded, sizeof(shellui_img));
+  free(loaded);
+
+  /* On-disk tampering (1-byte flip) must fail closed on both verify and load. */
+  util_img[80] ^= 0x55;
+  TEST_ASSERT_TRUE(write_file_atomic(util_path, util_img, sizeof(util_img)));
+  TEST_ASSERT_TRUE(!onion_runtime_bin_verify_ex(
+      bin_dir, manifest_path, ONION_RUNTIME_BIN_UTIL, util_path,
+      sizeof(util_path)));
+  TEST_ASSERT_TRUE(!onion_runtime_bin_load_ex(
+      bin_dir, manifest_path, ONION_RUNTIME_BIN_UTIL, &loaded, &loaded_size));
+  TEST_ASSERT_TRUE(loaded == NULL);
+
+  /* Reject path traversal, non-ELF payloads, and missing manifests. */
+  TEST_ASSERT_TRUE(!onion_runtime_bin_verify_ex(
+      bin_dir, manifest_path, "../evil.elf", util_path, sizeof(util_path)));
+  uint8_t bad_magic[128] = {0};
+  const onion_runtime_bin_spec_t bad_spec[] = {
+      {"bad.elf", bad_magic, sizeof(bad_magic)},
+  };
+  TEST_ASSERT_TRUE(!onion_runtime_bins_stage_ex(bin_dir, manifest_path,
+                                                bad_spec, 1, &written));
+
+  unlink(manifest_path);
+  TEST_ASSERT_TRUE(!onion_runtime_bin_load_ex(
+      bin_dir, manifest_path, ONION_RUNTIME_BIN_ELFLDR, &loaded, &loaded_size));
+
+  TEST_ASSERT_TRUE(rmtree(dir));
+  return 0;
+}
+
 int test_bootstrap_cache_suite(void) {
   int failures = 0;
   failures += onion_test_run("bootstrap_cache_load_bad_args",
@@ -238,5 +331,7 @@ int test_bootstrap_cache_suite(void) {
                              test_try_load_hit_and_miss);
   failures += onion_test_run("bootstrap_cache_store_if_valid_size_gate",
                              test_store_if_valid_size_gate);
+  failures += onion_test_run("runtime_bins_stage_dedup_and_verify",
+                             test_runtime_bins_stage_dedup_and_verify);
   return failures;
 }

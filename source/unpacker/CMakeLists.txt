@@ -37,7 +37,6 @@ set(SrcFiles
 	${D_SRC}/bootstrap_acquire.c
 	${D_SRC}/bootstrap_payload.c
 	${D_SRC}/bootstrap_cache.c
-	${D_SRC}/sha1.c
 	${ONIONHEN_COMMON_DIR}/elfldr_remote.c
 	${LZMA_LIB})
 

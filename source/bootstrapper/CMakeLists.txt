@@ -132,20 +132,23 @@ if(DEFINED ONIONHEN_OUT_BIN)
 	set(_onion_daemon_elf "${ONIONHEN_OUT_BIN}/daemon.elf")
 	set(_onion_util_elf "${ONIONHEN_OUT_BIN}/util.elf")
 	set(_onion_elfldr_elf "${ONIONHEN_OUT_BIN}/onion_elfldr.elf")
+	set(_onion_shellui_elf "${ONIONHEN_OUT_BIN}/shellui.elf")
 else()
 	set(_onion_daemon_elf "${PROJECT_ROOT}/bin/daemon.elf")
 	set(_onion_util_elf "${PROJECT_ROOT}/bin/util.elf")
 	set(_onion_elfldr_elf "${PROJECT_ROOT}/bin/onion_elfldr.elf")
+	set(_onion_shellui_elf "${PROJECT_ROOT}/bin/shellui.elf")
 endif()
 set_source_files_properties(
 	${D_SRC}/daemon.c
 	PROPERTIES OBJECT_DEPENDS
-		"${_onion_daemon_elf};${_onion_util_elf};${_onion_elfldr_elf};${D_CWD}/assets/onionhen_sicon.png;${_generated_icon_files}"
+		"${_onion_daemon_elf};${_onion_util_elf};${_onion_elfldr_elf};${_onion_shellui_elf};${D_CWD}/assets/onionhen_sicon.png;${_generated_icon_files}"
 )
 target_compile_definitions(${PROJECT_NAME} PRIVATE
 	ONIONHEN_DAEMON_ELF="${_onion_daemon_elf}"
 	ONIONHEN_UTIL_ELF="${_onion_util_elf}"
 	ONIONHEN_ELFLDR_ELF="${_onion_elfldr_elf}"
+	ONIONHEN_SHELLUI_ELF="${_onion_shellui_elf}"
 	ONIONHEN_ICON_ASSET_DIR="${_icon_output_dir}"
 )
 # elfldr_raise_privileges from libonion_elfldr; launches go via elfldr_remote.c.

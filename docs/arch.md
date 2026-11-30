@@ -58,15 +58,15 @@ OnionHEN 是 PS5 的 All-in-One Homebrew Enabler，提供提权、后台服务�
 
 ```
 shellui.elf ───────┐
-util.elf ──────────┼──► 嵌入 daemon.elf ──┐
-onion_elfldr.elf ──┘                       │
-                     util.elf ─────────────┼──► 嵌入 bootstrapper.elf
-                     onion_elfldr.elf ─────┘         ▼ LZMA
-                                               bootstrapper.elf.lzma
-                                              │
-                                              ▼ 嵌入
-                                         OnionHEN.elf  (最终用户 payload)
+util.elf ──────────┼──► 单份嵌入 bootstrapper.elf
+daemon.elf ────────┤         ▼ LZMA
+onion_elfldr.elf ──┘    bootstrapper.elf.lzma
+                            │
+                            ▼ 嵌入
+                       OnionHEN.elf  (最终用户 payload)
 ```
+
+运行时 `bootstrapper.elf` 将 `onion_elfldr.elf`、`util.elf`、`daemon.elf`、`shellui.elf` 校验落盘至 `/data/OnionHEN/bin/` 并在 `/system_tmp/onionhen/runtime_bins.manifest` 发布当次引导权威大小与 SHA-1 清单；`daemon.elf` 不再重复 `.incbin` 大体积 ELF（释放 ~14.5 MB 常驻内存），仅在需要时按清单校验后通过私有 `:9020` `file:` URI 拉起 `util.elf`，或按需读入堆内存完成 `:9021` 裸字节恢复 / `SceShellUI` 注入后立即释放。
 
 构建阶段（`scripts/build.sh`）：
 
@@ -139,9 +139,9 @@ OnionHEN/
 
 ### 2.3 `daemon` → `daemon.elf`（Critical 守护进程）
 
-- 内嵌 `shellui.elf`、`util.elf` 与 `onion_elfldr.elf`
-- 经 **libNineS** 将 Toolbox 注入 `SceShellUI`
-- 按依赖顺序监视私有 9020 与 util：9020 异常时先通过外部 9021 恢复加载器，再通过 9020 恢复 util
+- 依赖 `bootstrapper` 落盘的 `/data/OnionHEN/bin/{shellui,util,onion_elfldr}.elf` 及 `/system_tmp/onionhen/runtime_bins.manifest` SHA-1 清单（不在进程内存中常驻大体积 `.incbin` 副本）
+- 按需读盘校验 `shellui.elf` 后经 **libNineS** 注入 `SceShellUI` 并立即释放缓冲
+- 按依赖顺序监视私有 9020 与 util：9020 异常时读盘校验 `onion_elfldr.elf` 并通过外部 9021 发送裸字节恢复（兼容低于 v0.22 的外部 elfldr），再通过 9020 `file:` URI 恢复 util
 - 9020 在同步加载 Payload 时发布 busy 标记，避免健康检查误杀；超过有界宽限期仍未恢复则按卡死处理
 - Unix socket：`/system_tmp/onionhen/ipc/crit_service`
 - IPC 前缀 `0x9000000`（`BREW_*`）

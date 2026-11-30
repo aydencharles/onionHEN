@@ -7,6 +7,9 @@
 #ifndef ONIONHEN_ELFLDR_ELF
 #define ONIONHEN_ELFLDR_ELF "../../bin/onion_elfldr.elf"
 #endif
+#ifndef ONIONHEN_SHELLUI_ELF
+#define ONIONHEN_SHELLUI_ELF "../../bin/shellui.elf"
+#endif
 #ifndef ONIONHEN_ICON_ASSET_DIR
 #define ONIONHEN_ICON_ASSET_DIR "../assets"
 #endif
@@ -48,6 +51,18 @@ __asm__(".intel_syntax noprefix\n"
         ".align  4\n"
         "onion_elfldr_size:\n"
         ".int    onion_elfldr_end - onion_elfldr_start\n"
+
+        ".global shellui_start\n"
+        ".type   shellui_start, @object\n"
+        ".align  16\n"
+        "shellui_start:\n"
+        ".incbin \"" ONIONHEN_SHELLUI_ELF "\"\n"
+        "shellui_end:\n"
+        ".global shellui_size\n"
+        ".type   shellui_size, @object\n"
+        ".align  4\n"
+        "shellui_size:\n"
+        ".int    shellui_end - shellui_start\n"
 
         ".global sicon_start\n"
         ".type   sicon_start, @object\n"

@@ -12,11 +12,13 @@
 
 #include <elfldr_remote.h>
 #include <msg.hpp>
+#include <onion/elfldr.h>
 #include <onion/ipc_client.hpp>
 #include <onion/log.h>
 #include <onion/notify.h>
 #include <onion/proc_query.h>
 #include <onion/ready.h>
+#include <onion/runtime_bins.h>
 #include <onion/system_tmp.h>
 
 #include <algorithm>
@@ -33,10 +35,6 @@
 #include <unistd.h>
 
 extern "C" {
-extern uint8_t util_elf_start[];
-extern const unsigned int util_elf_size;
-extern uint8_t onion_elfldr_elf_start[];
-extern const unsigned int onion_elfldr_elf_size;
 int sceKernelGetProcessName(int pid, char *name);
 }
 
@@ -188,9 +186,25 @@ RecoveryResult recover_private_loader(bool recover_timed_out_busy_loader) {
     return RecoveryResult::Failed;
   }
 
-  LOG_INFO("runtime supervisor: launching embedded private elfldr via :9021");
-  if (!elfldr_remote_send_bytes_to(ELFLDR_REMOTE_PORT, onion_elfldr_elf_start,
-                                   onion_elfldr_elf_size)) {
+  /* External :9021 may predate elfldr v0.22 and lack file: URI support, so
+   * always read and verify the 130 KB loader on heap and send raw ELF bytes. */
+  uint8_t *loader_elf = nullptr;
+  size_t loader_size = 0;
+  if (!onion_runtime_bin_load(ONION_RUNTIME_BIN_ELFLDR, &loader_elf,
+                              &loader_size) ||
+      elfldr_sanity_check(loader_elf, loader_size) != 0) {
+    std::free(loader_elf);
+    LOG_ERROR("runtime supervisor: verified %s unavailable for :9021 recovery",
+              ONION_RUNTIME_BIN_ELFLDR);
+    return RecoveryResult::Failed;
+  }
+
+  LOG_INFO("runtime supervisor: launching verified private elfldr (%zu B) via :9021",
+           loader_size);
+  const bool sent = elfldr_remote_send_bytes_to(
+      ELFLDR_REMOTE_PORT, loader_elf, loader_size);
+  std::free(loader_elf);
+  if (!sent) {
     LOG_ERROR("runtime supervisor: failed to send private elfldr to :9021");
     return RecoveryResult::Failed;
   }
@@ -229,13 +243,21 @@ bool restart_util_via_private_loader() {
   if (!elfldr_remote_onion_available())
     return false;
 
+  char util_path[256] = {};
+  if (!onion_runtime_bin_verify(ONION_RUNTIME_BIN_UTIL, util_path,
+                                sizeof(util_path))) {
+    LOG_ERROR("runtime supervisor: staged %s failed integrity verification",
+              ONION_RUNTIME_BIN_UTIL);
+    return false;
+  }
+
   const pid_t stale_pid = runtime_owned_util_pid();
   if (stale_pid > 1)
     terminate_util_pid(stale_pid, "replace before restart");
 
   onion_ready_clear(ONION_READY_UTIL);
   const pid_t spawned_pid =
-      elfldr_remote_onion_send_bytes_get_pid(util_elf_start, util_elf_size);
+      elfldr_remote_onion_launch_file_get_pid(util_path, nullptr);
   if (spawned_pid <= 1) {
     LOG_ERROR("runtime supervisor: private :9020 returned invalid util pid=%d",
               static_cast<int>(spawned_pid));

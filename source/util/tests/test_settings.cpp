@@ -87,6 +87,8 @@ static int test_defaults_and_serialize_keys(void) {
   TEST_ASSERT_TRUE(text.find("memory_backend") == std::string::npos);
   TEST_ASSERT_TRUE(text.find("[kstuff]\n") != std::string::npos);
   TEST_ASSERT_TRUE(text.find("autoload=true") != std::string::npos);
+  TEST_ASSERT_TRUE(text.find("[display]\n") != std::string::npos);
+  TEST_ASSERT_TRUE(text.find("force_120hz=false") != std::string::npos);
   return 0;
 }
 
@@ -143,6 +145,7 @@ static int test_full_schema_roundtrip(void) {
   in.debug_app_jb_msg = true;
   in.display_tids = true;
   in.onionhen_game_opts = false;
+  in.force_120hz = true;
   in.rest_mode_delay_seconds = 15;
   in.enable_fan_speed = true;
   in.fan_threshold = 90;
@@ -183,6 +186,7 @@ static int test_full_schema_roundtrip(void) {
   TEST_ASSERT_TRUE(out.debug_app_jb_msg == in.debug_app_jb_msg);
   TEST_ASSERT_TRUE(out.display_tids == in.display_tids);
   TEST_ASSERT_TRUE(out.onionhen_game_opts == in.onionhen_game_opts);
+  TEST_ASSERT_TRUE(out.force_120hz == in.force_120hz);
   TEST_ASSERT_EQ_U64(in.rest_mode_delay_seconds, out.rest_mode_delay_seconds);
   TEST_ASSERT_TRUE(out.enable_fan_speed == in.enable_fan_speed);
   TEST_ASSERT_EQ_INT(in.fan_threshold, out.fan_threshold);
@@ -243,6 +247,7 @@ static int test_partial_ini_keeps_defaults(void) {
   TEST_ASSERT_TRUE(out.overlay_background);
   TEST_ASSERT_TRUE(out.app_jailbreak_enabled);
   TEST_ASSERT_TRUE(out.kstuff_autoload);
+  TEST_ASSERT_TRUE(!out.force_120hz);
   TEST_ASSERT_EQ_U64(10, out.rest_mode_delay_seconds);
   TEST_ASSERT_EQ_INT(onion::kCheatsMirrorAuto, out.cheats_mirror);
   TEST_ASSERT_EQ_U64(5, out.app_jailbreak_allowlist.exact_title_id_count);

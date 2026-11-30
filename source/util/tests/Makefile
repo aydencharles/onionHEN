@@ -88,6 +88,7 @@ PROD_CXX_SRCS := \
 	$(UTIL_ROOT)/source/cheats/cheat_parser_factory.cpp \
 	$(UTIL_ROOT)/source/cheats/cheat_repository.cpp \
 	$(UTIL_ROOT)/source/cheats/cheat_applier.cpp \
+	$(UTIL_ROOT)/source/cheats/xml_patch_service.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/catalog_hen_collection.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/catalog_registry.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/mirror_github.cpp \
@@ -165,12 +166,15 @@ TEST_CXX_SRCS := \
 	test_sprx_plugin_manager.cpp \
 	test_plugin_ui.cpp \
 	test_plugin_sprx_pages.cpp \
+	test_file_browser.cpp \
 	test_plugin_progress.cpp \
 	test_progress_auto_return.cpp \
 	test_settings_page_update.cpp \
 	test_plugin_manager.cpp \
 	test_trampoline_arena.cpp \
 	test_hook_lifecycle.cpp \
+	test_startup_guard.cpp \
+	test_xml_patch_service.cpp \
 	test_hotpatch.cpp \
 	test_x64_relocator.cpp \
 	test_main.cpp
@@ -203,12 +207,15 @@ PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_detour/hotpatch.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_detour/trampoline_arena.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_detour/x64_relocator.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/hook_lifecycle.o
+PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/startup_guard.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/ps5_settings_ui.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/settings_page_update.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/toolbox_route.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/usb_payload_importer.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/toolbox_i18n.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/plugin_sprx_pages.o
+PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/pkg_installer.o
+PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/file_browser.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_fps/fps_formula.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_lifecycle/app_lifecycle.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_sprx/sprx_loader.o
@@ -376,7 +383,19 @@ $(BUILD_DIR)/prod/shellui/plugin_sprx_pages.o: $(REPO_ROOT)/source/shellui/src/p
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 
+$(BUILD_DIR)/prod/shellui/pkg_installer.o: $(REPO_ROOT)/source/shellui/src/pkg_installer.cpp | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/prod/shellui/file_browser.o: $(REPO_ROOT)/source/shellui/src/file_browser.cpp $(I18N_CATALOG) | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
+
 $(BUILD_DIR)/prod/shellui/settings_page_update.o: $(REPO_ROOT)/source/shellui/src/settings_page_update.cpp | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/prod/shellui/startup_guard.o: $(REPO_ROOT)/source/shellui/src/startup_guard.cpp | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 

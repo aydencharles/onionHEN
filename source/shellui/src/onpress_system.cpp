@@ -120,6 +120,17 @@ static OnPressResult id_custom_game_opts(OnPressContext &ctx) {
   return OnPressResult::Handled;
 }
 
+static OnPressResult id_force_120hz(OnPressContext &ctx) {
+  const bool enabled = value_as_int(ctx);
+  if (enabled == g_settings.force_120hz) {
+    return OnPressResult::EarlyReturn;
+  }
+  g_settings.force_120hz = enabled;
+  ctx.reload_main = true;
+  LOG_INFO("Force 120Hz output: %s", enabled ? "enabled" : "disabled");
+  return OnPressResult::Handled;
+}
+
 static OnPressResult id_ui_lang(OnPressContext &ctx) {
   int v = atoi(ctx.value.c_str());
   if (v < onion::kUiLanguageSystem || v > onion::kUiLanguageMax)
@@ -255,6 +266,7 @@ static const OnPressExactEntry kExact[] = {
     {"id_app_jailbreak_enabled", id_app_jailbreak_enabled},
     {"id_debug_jb", id_debug_jb},
     {"id_custom_game_opts", id_custom_game_opts},
+    {"id_force_120hz", id_force_120hz},
     {"id_ui_lang", id_ui_lang},
     {"id_rest_1", id_rest_1},
     {"id_enable_fan_speed", id_enable_fan_speed},

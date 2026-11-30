@@ -69,7 +69,9 @@ OnionHEN 面向已越狱的 PS5，提供一套能日常使用、也方便维护�
 - **远程游玩配对** — 在网络菜单中启用 PS5 原生远程游玩服务、生成配对 PIN 并注册客户端
 - **用户 Payload 管理** — 启动和停止用户添加的普通 `.elf` payload，可选自动启动
 - **游戏监控条** — 游戏中显示 FPS、CPU、GPU、内存、温度和网络信息
-- **金手指** — 本地 JSON、SHN、MC4、ShnExt 和 Illusion PS-Game-Patch XML 文件，运行中即可开关
+- **金手指** — 位于 `/data/OnionHEN/cheats/` 的本地 JSON、SHN、MC4 与 ShnExt 文件，游戏运行中即可开关
+- **游戏补丁 (XML)** — 独立于金手指菜单与生命周期，面向 `/data/OnionHEN/patches/xml/` 的 `PS-Game-Patch` XML 文件，在 `/data/OnionHEN/patches/state/` 持久化开关状态并在启动游戏时自动生效
+- **强制 120Hz 输出** — 可选全局开关（默认关闭），在 `SceShellCore` 解锁 `kHFR`/`kVRR` 应用属性并在游戏启动时强制启用 `120Hz` VideoOut 输出（该技术方案并非 OnionHEN 原创，源自 [illusionyy / ps-patch-system](https://github.com/illusionyy/ps-patch-system)）
 - **主机工具** — 账号激活、外接硬盘、Title ID、风扇、快捷键和游戏选项
 - **DPI v2** — 由可选的外部 `onionHEN-dpiv2-plugin` 提供
 - **应用越狱** — 白名单自制软件可通过守护进程沙盒 FIFO 申请提权
@@ -163,17 +165,26 @@ OnionHEN 插件属于独立类别，应放在 `/data/OnionHEN/plugins/`。
 /data/OnionHEN/cheats/<TITLE_ID>_<VERSION>[_<PROCESS>][_<SOURCE_ID>].shn
 /data/OnionHEN/cheats/<TITLE_ID>_<VERSION>[_<PROCESS>][_<SOURCE_ID>].mc4
 /data/OnionHEN/cheats/<TITLE_ID>_<VERSION>[_<PROCESS>][_<SOURCE_ID>].ShnExt
-/data/OnionHEN/cheats/<TITLE_ID>_<VERSION>.xml
-/data/OnionHEN/cheats/<TITLE_ID>.xml
 ```
 
 `SOURCE_ID` 只用于标识物理来源。没有 `PROCESS` 的文件是通用来源；带进程名的文件只匹配对应进程。相同游戏、版本和进程的多个 JSON、SHN、MC4、ShnExt 来源会同时加载。
 
-Illusion PS-Game-Patch XML 需手动放入上述目录，可保留上游 `<TITLE_ID>.xml` 文件名，也可使用 `<TITLE_ID>_<VERSION>.xml`；内置下载器不会同步 XML。加载时会按当前游戏的 `TitleID` 和 `AppVer` 选择匹配的元数据（支持逗号分隔的版本列表及 `mask` 通配版本）。直接地址类型支持 `byte`、`bytes16/32/64`、`bytes`、`float32/64`、`utf8` 和 `utf16`，其中 `bytes` 最多 255 字节。`mask` 和 `mask_jump32` 支持两位十六进制字节对（字节间可省略空格）、`?`/`??` 通配符及相对匹配起点的有符号 `Offset`。`mask` 必须在可读模块范围内唯一匹配；`mask_jump32` 的源签名和精确 `Target` 代码洞签名必须在可执行范围内唯一匹配，且两个写入范围都必须保持可执行。其 `Size`（至少 5，默认 5）指定跳转和 NOP 填充长度。找不到唯一签名或代码洞时不会应用补丁。关闭单向补丁时会恢复启用前保存的字节；如果游戏内存中的补丁字节已被更改，则会拒绝覆盖。
-
 金手指从磁盘加载。文件有改动时会重新载入，不必重启整套进程。
 
 `DOWNLOAD_CHEATS` 会通过 HTTPS 下载金手指仓库 ZIP，解压 `cheats/` 子树，再把 `json/`、`shn/`、`mc4/` 里的文件按原名拷进上述目录；同步完成后会清理临时 ZIP。镜像由 `[cheats] mirror` 控制：`auto` 时简体中文走 cnb.cool，其它地区走 GitHub。
+
+### 游戏补丁 (XML)
+
+游戏补丁与金手指生命周期不同（金手指仅在游戏运行时生效，而补丁需要按游戏预先配置并在每次启动游戏时自动生效），因此拆分为独立菜单与独立存储目录：
+
+```text
+/data/OnionHEN/patches/xml/<TITLE_ID>.xml
+/data/OnionHEN/patches/xml/<TITLE_ID>_<VERSION>.xml
+```
+
+- **导入与状态持久化**：支持直接将 `PS-Game-Patch` 格式的 `.xml` 放入上述目录或通过内置文件管理器导入（暂不接入在线同步）。每个游戏的开关状态保存在 `/data/OnionHEN/patches/state/<TITLE_ID>.json`。
+- **操作入口**：可在 **工具箱 → 游戏与金手指 → 游戏补丁 (XML)** 查看与预设补丁，或在 PS5 主界面选中游戏图标按 `Options` 进入 **★ OnionHEN 游戏补丁**；未运行游戏时开启的补丁会在下次启动该游戏（`BigAppStarted`）时自动应用，游戏运行中也可实时开关。
+- **格式支持**：按当前游戏的 `TitleID` 和 `AppVer` 匹配元数据（支持逗号分隔的版本列表及 `mask` 通配版本）。直接地址类型支持 `byte`、`bytes16/32/64`、`bytes`（最多 1024 字节）、`float32/64`、`utf8` 与 `utf16`；特征码类型 `mask` 和 `mask_jump32` 支持两位十六进制字节对、`?`/`??` 通配符与有符号 `Offset`，其中 `mask_jump32` 要求源签名与精确 `Target` 代码洞在可执行范围内唯一匹配且 `Size >= 5`。整数值支持十进制、`0x`/`#`/`$` 前缀以及 `PS-Game-Patch` 常见的无前缀十六进制。关闭补丁时会还原启用前保存的原始字节；若内存中目标字节已被其他途径修改，则拒绝覆盖。
 
 <br>
 
@@ -261,16 +272,18 @@ OnionHEN 在下面两处读写同一份配置：
 如果还没有配置文件，OnionHEN 会按 [`config.ini.example`](config.ini.example)
 写出一份带注释的默认文件。
 
-自定义 PKG 安装器把目录记成 `pkg.search_path_0` 到 `pkg.search_path_7`。安装进度由 PS5 系统安装器显示。不同固件对包的支持仍需要在主机上验证。
+自定义 PKG 安装器在 `[pkg]` 段用逗号分隔的 `pkg.search_paths`（扫描目录）和 `pkg.quick_paths`（常用快捷目录）保存配置。安装进度由 PS5 系统安装器显示。不同固件对包的支持仍需要在主机上验证。
 
 | 配置项 | 默认值 | 可用值 |
 | --- | --- | --- |
 | `meta.schema_version` | `1` | `1` |
 | `toolbox.language` | `system` | `system`, `zh-Hans`, `zh-Hant`, `en`, `ja`, `ko`, `fr`, `de`, `it`, `es`, `pt-BR`, `pt-PT`, `pl`, `ru`, `ar`, `th`, `nl`, `fi`, `sv`, `da`, `no`, `tr`, `cs`, `hu`, `el`, `ro`, `vi`, `id`, `uk` |
-| `pkg.search_path_count` / `pkg.search_path_N` | `1` / `/data/OnionHEN/pkgs` | 最多 8 个 `/data` 或 `/mnt` 下的绝对路径 |
+| `pkg.search_paths` | `/data/OnionHEN/pkgs` | 逗号分隔的 `/data` 或 `/mnt` 绝对路径（最多 8 个） |
+| `pkg.quick_paths` | `/data/OnionHEN/pkgs,/data/pkg,/data,/data/downloads` | 逗号分隔的常用快捷目录（最多 8 个；留空禁用） |
 | `startup.open_after_load` | `none` | `none`, `home_menu` |
 | `home_screen.show_title_ids` | `false` | `true`, `false` |
 | `game_menu.show_onionhen_options` | `true` | `true`, `false` |
+| `display.force_120hz` | `false` | `true`, `false` |
 | `rest_mode.resume_reinject_delay_seconds` | `10` | `0` 到 `255` 秒 |
 | `cheats.mirror` | `auto` | `auto`, `github`, `cnb` |
 | `app_jailbreak.debug_notifications` | `false` | `true`, `false` |
@@ -400,6 +413,8 @@ OnionHEN 离不开 PS5 自制软件与逆向工程社区。
 - [ps5-payload-manager](https://github.com/itsplk/ps5-payload-manager) — itsplk；休息后监听套接字重绑定（Unix IPC 与 TCP `accept` 失败自愈）参考了这个项目
 - [HEN-Cheats-Collection](https://github.com/TeeKay87/HEN-Cheats-Collection) — TeeKay87；内置金手指同步下载所用的社区金手指合集
 - [PHU Games Tools](https://github.com/ArkSama) — ArkSama；游戏内 FPS 计数沿用 PHU Games Tools 的 skip-hook 采样（`/dev/dce` scanout 与对 `libSceAgcDriver` 的 DMAP 读取）
+- [PS-Game-Patch](https://github.com/illusionyy/PS-Game-Patch) — **illusionyy** 与贡献者；XML 游戏补丁格式与社区补丁规范
+- [ps-patch-system](https://github.com/illusionyy/ps-patch-system) — **illusionyy**；强制 120Hz 输出功能（包括 `SceShellCore` 的 `kHFR`/`kVRR` 属性解锁、`libSceVideoOut` 120Hz 输出配置及《神秘海域合集》`libSceVideodec2` 过场帧率修复）并非 OnionHEN 原创，完整思路、特征码与实现均源自原作者 illusionyy 的 `ps-patch-system` 项目
 
 ### 实际使用或内嵌
 

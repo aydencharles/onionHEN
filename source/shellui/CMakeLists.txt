@@ -29,15 +29,6 @@ if(NOT ONIONHEN_SHELLUI_HOMEUI_TOP_NAV_PATCH)
 	message(STATUS "shellui: HomeUI top-nav patch DISABLED")
 endif()
 
-# A/B: disable the NPXS40003 Control Center extension host.
-#   cmake -DONIONHEN_SHELLUI_CONTROL_CENTER_PATCH=OFF ...
-option(ONIONHEN_SHELLUI_CONTROL_CENTER_PATCH
-	"Patch the 11.6 Control Center with the registration SDK host" ON)
-if(NOT ONIONHEN_SHELLUI_CONTROL_CENTER_PATCH)
-	target_compile_definitions(${PROJECT_NAME} PRIVATE SHELLUI_CONTROL_CENTER_PATCH=0)
-	message(STATUS "shellui: Control Center SDK patch DISABLED")
-endif()
-
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 set(I18N_DIR "${D_CWD}/../i18n")
@@ -67,7 +58,7 @@ set(CMAKE_C_FLAGS_RELEASE "-Os -DNDEBUG")
 set(CMAKE_CXX_FLAGS_RELEASE "-Os -DNDEBUG")
 
 target_sources(${PROJECT_NAME} PRIVATE ${SrcFiles})
-add_dependencies(${PROJECT_NAME} shellui_i18n_catalog onion_version onion_ipc onion_settings onion_detour onion_proc onion_platform onion_ready onion_plugin_ui onion_plugin_bridge)
+add_dependencies(${PROJECT_NAME} shellui_i18n_catalog onion_version onion_ipc onion_settings onion_detour onion_proc onion_platform onion_ready onion_plugin_ui onion_plugin_bridge onion_plugin_manager)
 onion_target_debug_define(${PROJECT_NAME})
 target_include_directories(${PROJECT_NAME} PRIVATE
 	"${D_CWD}/include"
@@ -82,15 +73,11 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 	"${PROJECT_ROOT}/libonion_fps/include"
 	"${PROJECT_ROOT}/libonion_plugin_ui/include"
 	"${PROJECT_ROOT}/libonion_plugin_bridge/include"
+	"${PROJECT_ROOT}/libonion_plugin_manager/include"
 	"${PROJECT_ROOT}/include"
 )
 target_link_directories	(${PROJECT_NAME} PUBLIC "${ONIONHEN_PS5_STUB_DIR}")
-target_link_libraries	(${PROJECT_NAME} PUBLIC onion_payload onion_detour onion_proc onion_platform onion_ipc onion_settings onion_ready onion_plugin_ui onion_plugin_bridge SceRegMgr SceSystemService SceUserService SceNetCtl)
-# External in-process PRX modules resolve only the narrow Control Center C ABI.
-target_link_options(${PROJECT_NAME} PRIVATE
-	"-Wl,--export-dynamic-symbol=onion_cc_register"
-	"-Wl,--export-dynamic-symbol=onion_cc_unregister"
-)
+target_link_libraries	(${PROJECT_NAME} PUBLIC onion_payload onion_detour onion_proc onion_platform onion_ipc onion_settings onion_ready onion_plugin_ui onion_plugin_bridge onion_plugin_manager SceRegMgr SceSystemService SceUserService SceNetCtl)
 
 # Add post-build command
 onion_strip_debug(${PROJECT_NAME})

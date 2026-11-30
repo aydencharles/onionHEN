@@ -36,7 +36,6 @@
 #include "shellui_payload_state.hpp"
 #include "toolbox_helpers.hpp"
 #include "overlay_metrics.hpp"
-#include "pkg_installer.hpp"
 #include "toolbox_route.hpp"
 
 #include <onion/payload_identity.h>
@@ -606,6 +605,186 @@ void generate_cheats_xml(std::string& new_xml, std::string& not_open_tid,
   new_xml = page.build();
 }
 
+static void render_game_patches_page(std::string& new_xml,
+                                     const std::string& list_id,
+                                     const std::string& target_tid,
+                                     bool show_back_hint) {
+  (void)show_back_hint;
+  int appid = -1;
+  std::string running_tid;
+  const bool game_open = Get_Running_App_TID(running_tid, appid);
+  const bool is_running_target = game_open && running_tid == target_tid;
+
+  onion_bigapp_process_t process{};
+  int process_result = -1;
+  if (is_running_target) {
+    process_result = onion_resolve_running_bigapp(&process);
+  }
+  const bool have_process = process.pid > 0 &&
+                            process.session_generation != 0 &&
+                            process.process_name[0] != '\0';
+  const bool runtime_request =
+      is_running_target && have_process &&
+      (process_result == 0 || process_result == -2);
+
+  IPC_Client& client = IPC_Client::getInstance(true);
+  std::string patch_path;
+  std::string json_string;
+  if (client.GetGamePatches(target_tid, patch_path,
+                            runtime_request ? "runtime" : "browse",
+                            runtime_request ? process.pid : 0,
+                            runtime_request ? process.appid : 0,
+                            runtime_request ? process.process_name : "",
+                            runtime_request ? process.session_generation : 0)) {
+    json_string = read_file_to_string(patch_path.c_str());
+    unlink(patch_path.c_str());
+  }
+
+  onion_cjson::Root res_json(json_string);
+  std::string display_ver = toolbox_i18n::tr("cheats.ver_unknown");
+  if (res_json) {
+    const std::string version =
+        onion_cjson::string_item(res_json.get(), "version", "");
+    if (!version.empty()) {
+      display_ver = version;
+    }
+  }
+
+  ps5ui::Page page(list_id, toolbox_i18n::format("patches.title_fmt",
+                                                 target_tid.c_str(),
+                                                 display_ver.c_str()));
+  if (!res_json) {
+    page.label("id_patch_missing", toolbox_i18n::tr("patches.missing"),
+               ps5ui::Style::Center);
+    new_xml = page.build();
+    return;
+  }
+
+  const std::string game_name =
+      onion_cjson::string_item(res_json.get(), "name", target_tid.c_str());
+  page.label("id_patch_game_title", "★ " + game_name + " ★",
+             ps5ui::Style::Center);
+
+  const std::string authors = join_authors(res_json.get());
+  page.label("id_patch_credits",
+             toolbox_i18n::format("cheats.authors_fmt", authors.c_str()),
+             ps5ui::Style::Center);
+
+  if (!is_running_target) {
+    page.label("id_patch_hint_next_launch",
+               toolbox_i18n::tr("patches.next_launch_hint"),
+               ps5ui::Style::Center);
+  }
+
+  cJSON* patches = cJSON_GetObjectItem(res_json.get(), "patches");
+  if (!cJSON_IsArray(patches) || cJSON_GetArraySize(patches) == 0) {
+    page.label("id_patch_none", toolbox_i18n::tr("patches.missing"),
+               ps5ui::Style::Center);
+    new_xml = page.build();
+    return;
+  }
+
+  const int count = cJSON_GetArraySize(patches);
+  for (int i = 0; i < count; ++i) {
+    cJSON* item = cJSON_GetArrayItem(patches, i);
+    if (!cJSON_IsObject(item))
+      continue;
+    const std::string key = onion_cjson::string_item(item, "key", "");
+    const std::string name = onion_cjson::string_item(item, "name", "");
+    if (key.empty() || name.empty())
+      continue;
+    const std::string desc = onion_cjson::string_item(item, "description", "");
+    const std::string module = onion_cjson::string_item(item, "module", "");
+    const bool enabled = onion_cjson::bool_item(item, "enabled");
+    const bool applied = onion_cjson::bool_item(item, "applied");
+
+    std::string sub;
+    if (is_running_target && applied) {
+      sub = toolbox_i18n::tr("patches.status.applied");
+    } else if (enabled) {
+      sub = toolbox_i18n::tr("patches.status.enabled_next");
+    }
+    if (!module.empty() && module != "eboot.bin") {
+      if (!sub.empty())
+        sub += " · ";
+      sub += module;
+    }
+    if (!desc.empty()) {
+      if (!sub.empty())
+        sub += " · ";
+      sub += desc;
+    }
+
+    const std::string ctrl_id = "id_patch_" + target_tid + "|" + key;
+    g_ui.set_patch_toggle(ctrl_id, enabled);
+    page.toggle(ctrl_id, name, enabled,
+                sub.empty() ? std::nullopt : std::optional<std::string>(sub));
+  }
+
+  new_xml = page.build();
+}
+
+void generate_patches_xml(std::string& new_xml, std::string& not_open_tid,
+                          bool running_as_debug_settings,
+                          bool show_while_not_open) {
+  const std::string list_id =
+      running_as_debug_settings ? "id_debug_settings" : "id_patches_list";
+
+  if (show_while_not_open && !not_open_tid.empty()) {
+    render_game_patches_page(new_xml, list_id, not_open_tid, false);
+    return;
+  }
+
+  int appid = -1;
+  std::string running_tid;
+  if (Get_Running_App_TID(running_tid, appid) && !running_tid.empty()) {
+    render_game_patches_page(new_xml, list_id, running_tid, false);
+    return;
+  }
+
+  /* No game running: list every game that has XML patches in /data/OnionHEN/patches/xml/. */
+  IPC_Client& client = IPC_Client::getInstance(true);
+  std::string list_path;
+  std::string json_string;
+  if (client.ListPatchGames(list_path)) {
+    json_string = read_file_to_string(list_path.c_str());
+    unlink(list_path.c_str());
+  }
+
+  ps5ui::Page page(list_id, toolbox_i18n::tr("patches.link"));
+  onion_cjson::Root res_json(json_string);
+  cJSON* games = res_json ? cJSON_GetObjectItem(res_json.get(), "games") : nullptr;
+  if (!cJSON_IsArray(games) || cJSON_GetArraySize(games) == 0) {
+    page.label("id_patches_empty", toolbox_i18n::tr("patches.empty_dir"),
+               ps5ui::Style::Center);
+    new_xml = page.build();
+    return;
+  }
+
+  const int count = cJSON_GetArraySize(games);
+  for (int i = 0; i < count; ++i) {
+    cJSON* g = cJSON_GetArrayItem(games, i);
+    if (!cJSON_IsObject(g))
+      continue;
+    const std::string tid = onion_cjson::string_item(g, "titleId", "");
+    const std::string title = onion_cjson::string_item(g, "name", tid.c_str());
+    const int enabled_count = onion_cjson::int_item(g, "enabledCount");
+    if (tid.empty())
+      continue;
+    std::string sub = tid;
+    if (enabled_count > 0) {
+      sub += " · ";
+      sub += toolbox_i18n::format("patches.enabled_count_fmt", enabled_count);
+    }
+    page.link("id_patch_game_" + tid, title, toolbox::patch_game_xml(tid), sub);
+  }
+  new_xml = page.build();
+}
+
+void generate_patch_game_xml(std::string& new_xml, const std::string& tid) {
+  render_game_patches_page(new_xml, "id_patch_game_page", tid, true);
+}
+
 namespace {
 
 constexpr const char* kIconPkg =
@@ -670,12 +849,20 @@ std::string toolbox_val(const char* id, const char* fallback = "0") {
 }
 
 void append_toolbox_pkg_group(ps5ui::Group& g) {
-  g.link("id_game_package_installer", toolbox_i18n::tr("pkg.installer"),
-         "PkgInstaller/data/pkginstaller.xml",
-         toolbox_i18n::tr("pkg.installer.sub"))
-      .link("id_custom_pkg_installer", toolbox_i18n::tr("pkg.custom.title"),
-            "custom_pkginstaller.xml",
-            toolbox_i18n::tr("pkg.custom.subtitle"))
+  g.group(
+       "id_pkg_installer_menu", toolbox_i18n::tr("pkg.installer"),
+       [](ps5ui::Group& p) {
+         p.link("id_game_package_installer",
+                toolbox_i18n::tr("pkg.installer.native"),
+                "PkgInstaller/data/pkginstaller.xml",
+                toolbox_i18n::tr("pkg.installer.native.sub"))
+             .link("id_custom_pkg_installer",
+                   toolbox_i18n::tr("pkg.installer.custom"),
+                   "file_browser_pkg.xml",
+                   toolbox_i18n::tr("pkg.installer.custom.sub"));
+       },
+       toolbox_i18n::tr("pkg.installer.sub"), std::nullopt,
+       "id_game_package_installer")
       .link("id_game_add_content_manager", toolbox_i18n::tr("pkg.add_content"),
             "Addcontent/data/addcontent.xml",
             toolbox_i18n::tr("pkg.add_content.sub"));
@@ -686,21 +873,24 @@ void append_toolbox_payloads_group(ps5ui::Group& g) {
          toolbox_i18n::tr("payloads.link.sub"), kIconPlugins)
       .link("id_plugins", toolbox_i18n::tr("plugins.link"), "plugins.xml",
             toolbox_i18n::tr("plugins.link.sub"), kIconPlugins)
-      .link("id_usb_payloads", toolbox_i18n::tr("usb_payloads.title"),
-            "usb_payloads.xml", toolbox_i18n::tr("usb_payloads.link.sub"),
-            kIconPlugins)
       .link("id_sprx", toolbox_i18n::tr("sprx.link"), "sprx.xml",
             toolbox_i18n::tr("sprx.link.sub"), kIconPlugins);
 }
 
 void append_toolbox_game_group(ps5ui::Group& g) {
-  g.link("id_cheats", toolbox_i18n::tr("cheats.link"), "cheats.xml",
-         toolbox_i18n::tr("cheats.link.sub"), kIconCheats)
+  g.link("id_patches", toolbox_i18n::tr("patches.link"), "patches.xml",
+         toolbox_i18n::tr("patches.link.sub"), kIconCheats)
+      .link("id_cheats", toolbox_i18n::tr("cheats.link"), "cheats.xml",
+            toolbox_i18n::tr("cheats.link.sub"), kIconCheats)
       .button("id_download_cheats", toolbox_i18n::tr("cheats.repo.download"),
               toolbox_i18n::tr("cheats.repo.download.desc"), std::nullopt,
               kIconDownload, ps5ui::Style::None,
               toolbox_i18n::tr("cheats.repo.download.confirm"),
-              toolbox_i18n::tr("cheats.repo.download.confirm_phrase"));
+              toolbox_i18n::tr("cheats.repo.download.confirm_phrase"))
+      .toggle("id_force_120hz", toolbox_i18n::tr("display.force_120hz"),
+              toolbox_on("id_force_120hz"),
+              toolbox_i18n::tr("display.force_120hz.sub"), std::nullopt,
+              kIconGame);
 }
 
 void append_toolbox_network_group(ps5ui::Group& g) {
@@ -1064,6 +1254,9 @@ void append_toolbox_about_group(ps5ui::Group& g) {
                        ps5ui::Style::Center)
                 .label("id_project_9",
                        "miniz / Keystone (cheats engine)",
+                       ps5ui::Style::Center)
+                .label("id_project_10",
+                       toolbox_i18n::tr("about.project.ps_patch_system"),
                        ps5ui::Style::Center);
           },
           toolbox_i18n::tr("about.projects.sub"), kIconProject);
@@ -1079,7 +1272,10 @@ void generate_toolbox_xml(std::string& new_xml) {
           "id_group_pkg", toolbox_i18n::tr("group.pkg"),
           [](ps5ui::Group& g) { append_toolbox_pkg_group(g); },
           toolbox_i18n::tr("group.pkg.sub"), kIconPkg,
-          "id_game_package_installer")
+          "id_pkg_installer_menu")
+      .link("id_file_browser", toolbox_i18n::tr("file_browser.title"),
+            "file_browser.xml", toolbox_i18n::tr("file_browser.root.sub"),
+            kIconHardDrive)
       .group(
           "id_group_payloads", toolbox_i18n::tr("group.payloads"),
           [](ps5ui::Group& g) { append_toolbox_payloads_group(g); },
@@ -1123,58 +1319,4 @@ void generate_toolbox_xml(std::string& new_xml) {
           ps5ui::Style::Center);
 
   new_xml = page.build();
-}
-
-void generate_custom_pkg_installer_xml(std::string &xml_buffer) {
-  const std::size_t path_count = std::min(
-      g_settings.custom_pkg_search_path_count,
-      onion::kMaxCustomPkgSearchPaths);
-  const PkgInstallerScan scan = scan_pkg_search_paths(
-      g_settings.custom_pkg_search_paths.data(), path_count);
-  ps5ui::Page page("custom_pkg_installer", toolbox_i18n::tr("pkg.custom.title"));
-  page.label("id_pkg_help", toolbox_i18n::tr("pkg.custom.help"));
-  page.text_field("id_pkg_path_input", toolbox_i18n::tr("pkg.custom.path_input"),
-                  toolbox_i18n::tr("pkg.custom.path_input_hint"), "url", "1",
-                  "512", std::nullopt, std::nullopt, std::nullopt,
-                  pkg_search_path_draft());
-  page.button("id_pkg_path_add", toolbox_i18n::tr("pkg.custom.add_path"));
-
-  page.group("id_pkg_paths", toolbox_i18n::tr("pkg.custom.saved_paths"),
-             [&](ps5ui::Group &group) {
-               for (std::size_t i = 0; i < path_count; ++i) {
-                 group.button("id_pkg_remove_" + std::to_string(i),
-                              g_settings.custom_pkg_search_paths[i],
-                              toolbox_i18n::tr("pkg.custom.remove"));
-               }
-               if (path_count == 0)
-                 group.label("id_pkg_no_paths",
-                             toolbox_i18n::tr("pkg.custom.no_paths"));
-             });
-
-  page.group("id_pkg_scan_results", toolbox_i18n::tr("pkg.custom.packages"),
-             [&](ps5ui::Group &group) {
-               if (path_count == 0)
-                 return;
-               if (!scan.accessible) {
-                 group.label("id_pkg_inaccessible",
-                             toolbox_i18n::tr("pkg.custom.inaccessible"));
-                 return;
-               }
-               if (scan.inaccessible_paths != 0)
-                 group.label("id_pkg_partial_inaccessible",
-                             toolbox_i18n::tr("pkg.custom.partial_inaccessible"));
-               if (scan.entries.empty() && !scan.truncated)
-                 group.label("id_pkg_empty",
-                             toolbox_i18n::tr("pkg.custom.empty"));
-               for (std::size_t i = 0; i < scan.entries.size(); ++i) {
-                 const PkgInstallerEntry &entry = scan.entries[i];
-                 group.button("id_pkg_install_" + std::to_string(i), entry.name,
-                              entry.search_path,
-                              toolbox_i18n::tr("pkg.custom.package_help"));
-               }
-               if (scan.truncated)
-                 group.label("id_pkg_truncated",
-                             toolbox_i18n::tr("pkg.custom.truncated"));
-             });
-  xml_buffer = page.build();
 }

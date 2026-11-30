@@ -43,6 +43,7 @@ along with this program; see the file COPYING. If not, see
 
 // Project includes
 #include "globalconf.hpp"
+#include "force_120hz.hpp"
 #include "launcher.hpp"
 #include "ipc.hpp"
 #include "plugin_ipc_server.hpp"
@@ -330,6 +331,8 @@ int main() {
   (void)sceKernelMprotect(&buz[0], 100, 0x7); // probe mprotect / kstuff state
   const bool toolbox_only = (fw_ver >= 0x10000);
   is_800 = (fw_ver >= 0x800);
+  onion::daemon::force_120hz::init(static_cast<uint32_t>(fw_ver),
+                                   g_settings.snapshot().force_120hz);
 
   /* Drop any stale FPS-overlay ready flag from older builds/configs. */
   onion_ready_clear(ONION_FLAG_FPS_OVERLAY);

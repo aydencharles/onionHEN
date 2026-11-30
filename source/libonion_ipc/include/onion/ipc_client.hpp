@@ -58,6 +58,10 @@ struct SprxInventoryItem {
   int priority = 0;
   bool matches_current_target = false;
   bool loaded_for_current_target = false;
+  bool configured = true;
+  std::string target_summary;
+  std::string current_target_title_id;
+  std::vector<std::string> dependencies;
 };
 
 class IPC_Client {
@@ -110,6 +114,17 @@ public:
   bool ToggleGameCheat(const std::string &session_id,
                        const std::string &cheat_key, bool enabled,
                        std::string &cheat_status);
+  bool ListPatchGames(std::string &out_path);
+  bool GetGamePatches(const std::string &tid, std::string &out_path,
+                      const std::string &mode, int pid = 0, int appid = 0,
+                      const std::string &process = {}, uint64_t generation = 0);
+  bool SetGamePatch(const std::string &tid, const std::string &patch_key,
+                    bool enabled, std::string &patch_status, int pid = 0,
+                    int appid = 0, const std::string &process = {},
+                    uint64_t generation = 0);
+  bool ApplyGamePatches(int pid, uint32_t appid, const std::string &tid,
+                        const std::string &process, std::string &status);
+  bool ClearGamePatches(int pid, const std::string &tid);
   bool DownloadCheats(const char *catalog, const char *mirror,
                       std::string &out);
   bool CheatSyncStatus(std::string &out);
@@ -126,9 +141,14 @@ public:
   bool DeletePlugin(const std::string &plugin_id);
   bool SetPluginAutoStart(const std::string &plugin_id, bool enabled);
   bool ListSprx(std::vector<SprxInventoryItem> &sprx);
+  bool LoadSprx(const std::string &id, std::string *error_out = nullptr);
+  bool ReloadSprx(std::string *error_out = nullptr);
   bool SetSprxEnabled(const std::string &id, bool enabled);
+  bool SetSprxAutoStart(const std::string &id, bool auto_start);
+  bool BindSprxTarget(const std::string &id, const std::string &scope,
+                      std::string *error_out = nullptr);
   /** Removes the catalog entry; it does not delete or unload the SPRX file. */
-  bool DeleteSprx(const std::string &id);
+  bool DeleteSprx(const std::string &id, std::string *error_out = nullptr);
 
   // Kept for call-site readability (matches historical public field).
   // Prefer is_util(); do not reassign after construction.
@@ -148,7 +168,8 @@ private:
   bool PluginOperation(DaemonCommands command,
                        const std::string &plugin_id);
   bool SprxOperation(DaemonCommands command, const std::string &id,
-                     bool enabled = false);
+                     bool enabled = false, const std::string &scope = {},
+                     std::string *error_out = nullptr);
 
   /** Unlocked: full-frame send of IPCMessage. */
   int send_frame_unlocked(const IPCMessage &msg);

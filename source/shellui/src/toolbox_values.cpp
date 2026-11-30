@@ -93,6 +93,8 @@ const ExactValueEntry kExactValues[] = {
      }},
     {"id_custom_game_opts",
      +[]() -> std::string { return bool_str(g_settings.onionhen_game_opts); }},
+    {"id_force_120hz",
+     +[]() -> std::string { return bool_str(g_settings.force_120hz); }},
     {"id_overlay_change_pos",
      +[]() -> std::string { return int_str(g_settings.overlay_pos); }},
     {"id_overlay_align",
@@ -198,6 +200,14 @@ bool try_cheat_value(const std::string &id, std::string &out) {
   return true;
 }
 
+bool try_patch_value(const std::string &id, std::string &out) {
+  bool enabled = false;
+  if (!g_ui.patch_toggle_value(id, &enabled))
+    return false;
+  out = bool_str(enabled);
+  return true;
+}
+
 bool try_external_plugin_value(const std::string &id, std::string &out) {
   using onion::shellui::plugin_pages::kPluginAutoStartPrefix;
   using onion::shellui::plugin_pages::kPluginRunPrefix;
@@ -219,17 +229,22 @@ bool try_external_plugin_value(const std::string &id, std::string &out) {
 }
 
 bool try_external_sprx_value(const std::string &id, std::string &out) {
+  using onion::shellui::plugin_pages::kSprxAutoStartPrefix;
   using onion::shellui::plugin_pages::kSprxEnabledPrefix;
   using onion::shellui::plugin_pages::split_control_id;
 
   std::string sprx_id;
-  if (!split_control_id(id, kSprxEnabledPrefix, sprx_id, 1, 31))
+  bool is_enabled = false;
+  if (split_control_id(id, kSprxEnabledPrefix, sprx_id, 1, 31)) {
+    is_enabled = true;
+  } else if (!split_control_id(id, kSprxAutoStartPrefix, sprx_id, 1, 31)) {
     return false;
+  }
   const auto it =
       std::ranges::find(g_ui.external_sprx, sprx_id, &SprxInventoryItem::id);
   if (it == g_ui.external_sprx.end())
     return false;
-  out = bool_str(it->enabled);
+  out = bool_str(is_enabled ? it->enabled : it->auto_start);
   return true;
 }
 
@@ -247,6 +262,8 @@ std::string resolve_toolbox_control_value(const std::string &id) {
   if (try_exact_value(id, value))
     return value;
   if (try_cheat_value(id, value))
+    return value;
+  if (try_patch_value(id, value))
     return value;
   if (try_external_plugin_value(id, value))
     return value;

@@ -10,10 +10,10 @@
 #include "plugin_progress.hpp"
 #include "remote_play.hpp"
 #include "toolbox_route.hpp"
-#include "usb_payload_ui.hpp"
 #include "dynamic_ui_runtime.hpp"
 #include "external_plugin_ui.hpp"
 #include "external_sprx_ui.hpp"
+#include "file_browser_ui.hpp"
 #include <onion/platform.h>
 #include <string>
 
@@ -31,11 +31,14 @@ void generate_plugins_xml(std::string &xml_buffer);
 void generate_sprx_xml(std::string &xml_buffer);
 void generate_plugin_config_xml(std::string &xml_buffer);
 void generate_account_xml(std::string &xml_buffer);
-void generate_custom_pkg_installer_xml(std::string &xml_buffer);
 void generate_toolbox_xml(std::string &new_xml);
 void generate_cheats_xml(std::string &new_xml, std::string &not_open_tid,
                          bool running_as_debug_settings,
                          bool show_while_not_open);
+void generate_patches_xml(std::string &new_xml, std::string &not_open_tid,
+                          bool running_as_debug_settings,
+                          bool show_while_not_open);
+void generate_patch_game_xml(std::string &new_xml, const std::string &tid);
 static MonoDomain *current_mono_domain() {
   MonoDomain *domain = (mono_domain_get ? mono_domain_get() : nullptr);
   return domain ? domain : Root_Domain;
@@ -58,6 +61,7 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString *FileName) {
 
   const bool shortcut = g_ui.any_cheat_shortcut();
   const bool shortcut_not_open = g_ui.cheats_shortcut_activated_not_open;
+  const bool patch_shortcut_not_open = g_ui.patches_shortcut_activated_not_open;
 
   toolbox::RouteResult route{};
   if (dynamic_page) {
@@ -73,6 +77,7 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString *FileName) {
             },
         .cheats_shortcut = g_ui.cheats_shortcut_activated,
         .cheats_shortcut_not_open = g_ui.cheats_shortcut_activated_not_open,
+        .patches_shortcut_not_open = g_ui.patches_shortcut_activated_not_open,
     });
 
     g_ui.set_active_page(toolbox::active_page_after_resource(
@@ -127,9 +132,6 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString *FileName) {
   case toolbox::Page::Payloads:
     generate_payload_xml(new_xml_string);
     break;
-  case toolbox::Page::UsbPayloads:
-    generate_usb_payload_xml(new_xml_string);
-    break;
   case toolbox::Page::PayloadConfig: {
     std::string payload_id;
     toolbox::parse_payload_config_resource(resourceName, &payload_id);
@@ -148,9 +150,17 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString *FileName) {
   case toolbox::Page::Plugins:
     generate_plugins_xml(new_xml_string);
     break;
-  case toolbox::Page::CustomPkgInstaller:
-    generate_custom_pkg_installer_xml(new_xml_string);
+  case toolbox::Page::FileBrowser: {
+    std::uint64_t token = 0;
+    if (toolbox::parse_file_browser_node_resource(resourceName, &token)) {
+      onion::shellui::file_browser::generate_node_xml(new_xml_string, token);
+    } else {
+      std::string mode;
+      toolbox::parse_file_browser_resource(resourceName, &mode);
+      onion::shellui::file_browser::generate_root_xml(new_xml_string, mode);
+    }
     break;
+  }
   case toolbox::Page::Sprx:
     generate_sprx_xml(new_xml_string);
     break;
@@ -182,6 +192,18 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString *FileName) {
     if (route.clear_cheat_shortcuts_after)
       g_ui.clear_cheat_shortcuts();
     break;
+  case toolbox::Page::Patches:
+    generate_patches_xml(new_xml_string, g_ui.current_menu_tid,
+                         patch_shortcut_not_open, patch_shortcut_not_open);
+    if (route.clear_patch_shortcuts_after)
+      g_ui.clear_patch_shortcuts();
+    break;
+  case toolbox::Page::PatchGame: {
+    std::string tid;
+    toolbox::parse_patch_game_resource(resourceName, &tid);
+    generate_patch_game_xml(new_xml_string, tid);
+    break;
+  }
   case toolbox::Page::AutoPayloads:
     generate_payload_xml(new_xml_string);
     break;

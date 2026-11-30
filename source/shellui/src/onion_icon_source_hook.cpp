@@ -9,7 +9,6 @@
  */
 #include "onion_icon_source_hook.hpp"
 
-#include "control_center_patch.hpp"
 #include "defs.h"
 #include "detour.h"
 #include "external_symbols.hpp"
@@ -22,7 +21,7 @@
 
 namespace {
 
-#if SHELLUI_HOMEUI_TOP_NAV_PATCH == 1 || SHELLUI_CONTROL_CENTER_PATCH == 1
+#if SHELLUI_HOMEUI_TOP_NAV_PATCH == 1
 
 constexpr const char *kOnionHenIconPath = "/system_ex/vsh_asset/onionhen.png";
 
@@ -75,7 +74,7 @@ void set_icon_source_hook(MonoObject *instance, MonoObject *source) {
 } // namespace
 
 void install_onion_icon_source_hook(MonoImage *react_pui) {
-#if SHELLUI_HOMEUI_TOP_NAV_PATCH == 1 || SHELLUI_CONTROL_CENTER_PATCH == 1
+#if SHELLUI_HOMEUI_TOP_NAV_PATCH == 1
   if (!react_pui) {
     LOG_ERROR("onion_icon_source_hook: ReactNative.PUI image missing");
     return;

@@ -2,7 +2,6 @@
  * Extracted from hook_functions.cpp — hook_boot
  */
 #include "hooked_funcs.hpp"
-#include "control_center_sdk.hpp"
 #include "debug_settings_route_runtime.hpp"
 #include "detour.h"
 #include "ipc.hpp"
@@ -16,6 +15,7 @@
 #include <cstring>
 
 #include "shellui_state.hpp"
+#include "startup_guard.hpp"
 #include <onion/platform.h>
 
 std::string Mono_to_String(MonoString *str);
@@ -46,6 +46,11 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
       g_ui.cheats_shortcut_activated_not_open = true;
       return true;
     }
+    else if(uri_string == "OnionHEN?Patches_not_open") {
+      LOG_DEBUG("patches_shortcut (not open) URI detected");
+      g_ui.patches_shortcut_activated_not_open = true;
+      return true;
+    }
     else if (uri_string == "OnionHEN?DL_UPDATE") {
         LOG_DEBUG("DL_UPDATE URI detected");
         
@@ -62,17 +67,6 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
   bool uri_boot_hook(MonoString* uri, int opt, MonoString* titleIdForBootAction) {
     if (!shellui_hooks_are_ready())
       return boot_orig ? boot_orig(uri, opt, titleIdForBootAction) : false;
-
-    /* Control Center tiles fire OnionCC?invoke=<registryId> via LinkingPS. */
-    const auto cc_dispatch =
-        onion::control_center::dispatch_uri(Mono_to_String(uri));
-    if (cc_dispatch.handled) {
-      if (cc_dispatch.redirect_uri.empty())
-        return true;
-      return boot_orig(mono_string_new(Root_Domain,
-                                       cc_dispatch.redirect_uri.c_str()),
-                       opt, titleIdForBootAction);
-    }
 
     if(handle_uri_boot_common(uri, opt, titleIdForBootAction)) {
       return boot_orig(
@@ -99,16 +93,6 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
     const std::string original_uri = Mono_to_String(uri);
     LOG_DEBUG("uri_boot_hook_2: %s, opt: %i", original_uri.c_str(), opt);
 
-    /* Control Center tiles fire OnionCC?invoke=<registryId> via LinkingPS. */
-    const auto cc_dispatch = onion::control_center::dispatch_uri(original_uri);
-    if (cc_dispatch.handled) {
-      if (cc_dispatch.redirect_uri.empty())
-        return true;
-      return boot_orig_2(mono_string_new(Root_Domain,
-                                         cc_dispatch.redirect_uri.c_str()),
-                         opt);
-    }
-
     if(handle_uri_boot_common(uri, opt, nullptr)) {
       // Redirect to debug settings (no titleId parameter for older fw).
       return boot_orig_2(
@@ -127,10 +111,29 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
   }
 
   GamePadData GetData_hook(int deviceIndex) {
-    if (!shellui_hooks_are_ready())
-      return GetData ? GetData(deviceIndex) : GamePadData{};
+    GamePadData result = GetData ? GetData(deviceIndex) : GamePadData{};
 
-    GamePadData result;
+    /*
+     * During startup hook installation and staggered RNPS reloads, return an
+     * idle controller snapshot (after polling the real GetData so underlying
+     * input buffers stay coherent) so user button presses cannot race live
+     * ReactUI teardown/remount.
+     */
+    if (onion::shellui::shellui_startup_should_suppress_input()) {
+      result.Buttons = None;
+      result.ButtonsPrev = None;
+      result.ButtonsDown = None;
+      result.ButtonsUp = None;
+      result.AnalogLeftX = 0.0f;
+      result.AnalogLeftY = 0.0f;
+      result.AnalogRightX = 0.0f;
+      result.AnalogRightY = 0.0f;
+      return result;
+    }
+
+    if (!shellui_hooks_are_ready())
+      return result;
+
     bool cheas_sc_activated = false;
     bool toolbox_sc_activated = false;
   
@@ -145,9 +148,6 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
     static bool toolbox_pressed = false;
     static std::chrono::steady_clock::time_point toolbox_press_start;
     static bool toolbox_long_press_triggered = false;
-
-  
-    result = GetData(deviceIndex);
 
     // Cheats Shortcut
     if (g_settings.cheats_shortcut_opt != CHEATS_SC_OFF) {

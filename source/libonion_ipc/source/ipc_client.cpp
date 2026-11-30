@@ -457,6 +457,123 @@ bool IPC_Client::ToggleGameCheat(const std::string &session_id,
   return true;
 }
 
+bool IPC_Client::ListPatchGames(std::string &out_path) {
+  if (!require_util("ListPatchGames")) {
+    return false;
+  }
+  constexpr int kPatchListTimeoutMs = 5000;
+  if (!IPCSendCommand(BREW_UTIL_LIST_PATCH_GAMES, out_path, "{}",
+                      kPatchListTimeoutMs)) {
+    LOG_ERROR("Failed to list installed XML patch games");
+    return false;
+  }
+  return true;
+}
+
+bool IPC_Client::GetGamePatches(const std::string &tid, std::string &out_path,
+                                const std::string &mode, int pid, int appid,
+                                const std::string &process,
+                                uint64_t generation) {
+  if (!require_util("GetGamePatches")) {
+    return false;
+  }
+  cJSON *request = cJSON_CreateObject();
+  cJSON_AddStringToObject(request, "tid", tid.c_str());
+  cJSON_AddStringToObject(request, "mode", mode.c_str());
+  if (pid > 0) {
+    cJSON_AddNumberToObject(request, "pid", pid);
+  }
+  if (appid > 0) {
+    cJSON_AddNumberToObject(request, "appid", appid);
+  }
+  if (!process.empty()) {
+    cJSON_AddStringToObject(request, "process", process.c_str());
+  }
+  if (generation != 0) {
+    cJSON_AddStringToObject(request, "generation",
+                            std::to_string(generation).c_str());
+  }
+  std::string json = json_object_str(request);
+  constexpr int kPatchListTimeoutMs = 5000;
+  if (!IPCSendCommand(BREW_UTIL_GET_GAME_PATCHES, out_path, json,
+                      kPatchListTimeoutMs)) {
+    LOG_ERROR("Failed to get XML patches for %s", tid.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool IPC_Client::SetGamePatch(const std::string &tid,
+                              const std::string &patch_key, bool enabled,
+                              std::string &patch_status, int pid, int appid,
+                              const std::string &process, uint64_t generation) {
+  if (!require_util("SetGamePatch")) {
+    return false;
+  }
+  cJSON *j = cJSON_CreateObject();
+  cJSON_AddStringToObject(j, "tid", tid.c_str());
+  cJSON_AddStringToObject(j, "patch_key", patch_key.c_str());
+  cJSON_AddBoolToObject(j, "enabled", enabled);
+  if (pid > 0) {
+    cJSON_AddNumberToObject(j, "pid", pid);
+  }
+  if (appid > 0) {
+    cJSON_AddNumberToObject(j, "appid", appid);
+  }
+  if (!process.empty()) {
+    cJSON_AddStringToObject(j, "process", process.c_str());
+  }
+  if (generation != 0) {
+    cJSON_AddStringToObject(j, "generation",
+                            std::to_string(generation).c_str());
+  }
+  std::string json = json_object_str(j);
+  if (!IPCSendCommand(BREW_UTIL_SET_GAME_PATCH, patch_status, json)) {
+    LOG_ERROR("Failed to set XML patch '%s' for %s", patch_key.c_str(),
+              tid.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool IPC_Client::ApplyGamePatches(int pid, uint32_t appid,
+                                  const std::string &tid,
+                                  const std::string &process,
+                                  std::string &status) {
+  if (!require_util("ApplyGamePatches")) {
+    return false;
+  }
+  cJSON *j = cJSON_CreateObject();
+  cJSON_AddNumberToObject(j, "pid", pid);
+  cJSON_AddNumberToObject(j, "appid", static_cast<double>(appid));
+  cJSON_AddStringToObject(j, "tid", tid.c_str());
+  if (!process.empty()) {
+    cJSON_AddStringToObject(j, "process", process.c_str());
+  }
+  std::string json = json_object_str(j);
+  constexpr int kApplyTimeoutMs = 6000;
+  if (!IPCSendCommand(BREW_UTIL_APPLY_GAME_PATCHES, status, json,
+                      kApplyTimeoutMs)) {
+    LOG_WARN("ApplyGamePatches IPC failed for %s pid=%d", tid.c_str(), pid);
+    return false;
+  }
+  return true;
+}
+
+bool IPC_Client::ClearGamePatches(int pid, const std::string &tid) {
+  if (!require_util("ClearGamePatches")) {
+    return false;
+  }
+  cJSON *j = cJSON_CreateObject();
+  cJSON_AddNumberToObject(j, "pid", pid);
+  cJSON_AddStringToObject(j, "tid", tid.c_str());
+  std::string json = json_object_str(j);
+  std::string out;
+  constexpr int kClearTimeoutMs = 2000;
+  return IPCSendCommand(BREW_UTIL_CLEAR_GAME_PATCHES, out, json,
+                        kClearTimeoutMs);
+}
+
 bool IPC_Client::DownloadCheats(const char *catalog, const char *mirror,
                                 std::string &out) {
   if (!require_util("DownloadCheats")) {
@@ -632,11 +749,32 @@ bool IPC_Client::ListSprx(std::vector<SprxInventoryItem> &sprx) {
       const char *id = onion_cjson::string_item(item, "id");
       const char *path = onion_cjson::string_item(item, "path");
       if (!id || !path) return false;
-      sprx.push_back({id, path, onion_cjson::bool_item(item, "enabled"),
-                      onion_cjson::bool_item(item, "auto_start"),
-                      onion_cjson::int_item(item, "priority", 0),
-                      onion_cjson::bool_item(item, "matches_current_target"),
-                      onion_cjson::bool_item(item, "loaded_for_current_target")});
+      SprxInventoryItem entry;
+      entry.id = id;
+      entry.path = path;
+      entry.enabled = onion_cjson::bool_item(item, "enabled");
+      entry.auto_start = onion_cjson::bool_item(item, "auto_start");
+      entry.priority = onion_cjson::int_item(item, "priority", 0);
+      entry.matches_current_target =
+          onion_cjson::bool_item(item, "matches_current_target");
+      entry.loaded_for_current_target =
+          onion_cjson::bool_item(item, "loaded_for_current_target");
+      entry.configured = onion_cjson::bool_item(item, "configured", true);
+      if (const char *summary = onion_cjson::string_item(item, "target_summary"))
+        entry.target_summary = summary;
+      if (const char *current =
+              onion_cjson::string_item(item, "current_target_title_id"))
+        entry.current_target_title_id = current;
+      if (cJSON *deps = onion_cjson::item(item, "dependencies");
+          cJSON_IsArray(deps)) {
+        cJSON *dep = nullptr;
+        cJSON_ArrayForEach(dep, deps) {
+          if (const char *dep_id = onion_cjson::string_value(dep);
+              dep_id && *dep_id)
+            entry.dependencies.emplace_back(dep_id);
+        }
+      }
+      sprx.push_back(std::move(entry));
     }
     const int next = onion_cjson::int_item(root.get(), "next", -1);
     if (next < 0) return true;
@@ -646,20 +784,44 @@ bool IPC_Client::ListSprx(std::vector<SprxInventoryItem> &sprx) {
 }
 
 bool IPC_Client::SprxOperation(DaemonCommands command, const std::string &id,
-                               bool enabled) {
+                               bool enabled, const std::string &scope,
+                               std::string *error_out) {
   if (!require_crit("SprxOperation")) return false;
   cJSON *request = cJSON_CreateObject();
-  cJSON_AddStringToObject(request, "id", id.c_str());
-  if (command == BREW_SPRX_SET_ENABLED)
+  if (!id.empty())
+    cJSON_AddStringToObject(request, "id", id.c_str());
+  if (command == BREW_SPRX_SET_ENABLED || command == BREW_SPRX_SET_AUTO_START)
     cJSON_AddBoolToObject(request, "enabled", enabled);
+  if (command == BREW_SPRX_BIND_TARGET)
+    cJSON_AddStringToObject(request, "scope", scope.c_str());
   std::string response;
-  return IPCSendCommand(command, response, json_object_str(request));
+  const bool ok = IPCSendCommand(command, response, json_object_str(request));
+  if (!ok && error_out)
+    *error_out = response;
+  return ok;
+}
+
+bool IPC_Client::LoadSprx(const std::string &id, std::string *error_out) {
+  return SprxOperation(BREW_SPRX_LOAD, id, false, {}, error_out);
+}
+
+bool IPC_Client::ReloadSprx(std::string *error_out) {
+  return SprxOperation(BREW_SPRX_RELOAD, {}, false, {}, error_out);
 }
 
 bool IPC_Client::SetSprxEnabled(const std::string &id, bool enabled) {
   return SprxOperation(BREW_SPRX_SET_ENABLED, id, enabled);
 }
 
-bool IPC_Client::DeleteSprx(const std::string &id) {
-  return SprxOperation(BREW_SPRX_DELETE, id);
+bool IPC_Client::SetSprxAutoStart(const std::string &id, bool auto_start) {
+  return SprxOperation(BREW_SPRX_SET_AUTO_START, id, auto_start);
+}
+
+bool IPC_Client::BindSprxTarget(const std::string &id, const std::string &scope,
+                                std::string *error_out) {
+  return SprxOperation(BREW_SPRX_BIND_TARGET, id, false, scope, error_out);
+}
+
+bool IPC_Client::DeleteSprx(const std::string &id, std::string *error_out) {
+  return SprxOperation(BREW_SPRX_DELETE, id, false, {}, error_out);
 }

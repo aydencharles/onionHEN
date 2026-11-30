@@ -97,7 +97,7 @@ loader on **9020** for later ELF and user-payload launches.
 
 1. Run the kernel exploit and start the external `elfldr` service.
 2. Send `OnionHEN.elf` through the loader your exploit host provides.
-3. Wait for the utility daemon and the main daemon to start, in that order. Load your own kstuff before OnionHEN.
+3. Load your own kstuff, then send OnionHEN. If kstuff is not already loaded, OnionHEN stops and shows a notice.
 4. Open PS5 Settings and enter the OnionHEN Toolbox.
 
 Startup is sequential. After the first hop, OnionHEN uses its own
@@ -107,8 +107,9 @@ Startup is sequential. After the first hop, OnionHEN uses its own
 OnionHEN.elf → bootstrapper → onion_elfldr.elf (:9020) → util.elf → daemon.elf → Toolbox
 ```
 
-External plugins are discovered and started by the daemon. kstuff must already
-be running; OnionHEN does not launch it.
+External plugins are discovered and started by the daemon. The user loads
+kstuff before OnionHEN. Startup checks with `mprotect` and does not continue
+when that check fails.
 
 ### FTP server
 

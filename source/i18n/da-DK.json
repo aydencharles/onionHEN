@@ -447,6 +447,7 @@
         "notify.elfldr.launch_util": "kunne ikke starte util via elfldr",
         "notify.kstuff.load_failed": "Kunne ikke indlæse Kstuff, fortsætter uden",
         "notify.kstuff.load_elfldr_failed": "Kunne ikke indlæse Kstuff via elfldr, fortsætter",
+        "notify.kstuff.not_loaded": "kstuff er ikke indlæst. Start kstuff først.",
         "notify.elfldr.launch_daemon": "kunne ikke starte daemon via elfldr",
         "notify.priv.unable": "Kunne ikke hæve rettighederne",
         "notify.mount.system_ex": "kunne ikke montere /system_ex\nhvis du ser dette, skal du genstarte",

@@ -450,6 +450,7 @@
         "notify.elfldr.launch_util": "falha ao iniciar o util pelo elfldr",
         "notify.kstuff.load_failed": "Falha ao carregar o Kstuff; seguindo sem ele",
         "notify.kstuff.load_elfldr_failed": "Falha ao carregar o Kstuff pelo elfldr; seguindo",
+        "notify.kstuff.not_loaded": "kstuff não está carregado. Inicie o kstuff primeiro.",
         "notify.elfldr.launch_daemon": "falha ao iniciar o daemon pelo elfldr",
         "notify.priv.unable": "Não foi possível elevar os privilégios",
         "notify.mount.system_ex": "falha ao montar /system_ex\nse esta mensagem aparecer, reinicie o console",

@@ -450,6 +450,7 @@
         "notify.elfldr.launch_util": "util konnte über elfldr nicht gestartet werden",
         "notify.kstuff.load_failed": "Kstuff konnte nicht geladen werden, Fortsetzung ohne Kstuff",
         "notify.kstuff.load_elfldr_failed": "Kstuff konnte über elfldr nicht geladen werden, Fortsetzung",
+        "notify.kstuff.not_loaded": "kstuff ist nicht geladen. Bitte zuerst kstuff starten.",
         "notify.elfldr.launch_daemon": "daemon konnte über elfldr nicht gestartet werden",
         "notify.priv.unable": "Berechtigungen konnten nicht erhöht werden",
         "notify.mount.system_ex": "/system_ex konnte nicht eingehängt werden\nErscheint dieser Hinweis, Konsole neu starten",

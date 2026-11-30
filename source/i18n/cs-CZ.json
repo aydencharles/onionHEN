@@ -447,6 +447,7 @@
         "notify.elfldr.launch_util": "spuštění util přes elfldr selhalo",
         "notify.kstuff.load_failed": "Načtení Kstuff selhalo, pokračuje se bez něj",
         "notify.kstuff.load_elfldr_failed": "Načtení Kstuff přes elfldr selhalo, pokračuje se",
+        "notify.kstuff.not_loaded": "kstuff není načtený. Nejdřív spusťte kstuff.",
         "notify.elfldr.launch_daemon": "spuštění daemon přes elfldr selhalo",
         "notify.priv.unable": "Oprávnění nelze zvýšit",
         "notify.mount.system_ex": "připojení /system_ex selhalo\npokud toto vidíte, restartujte",

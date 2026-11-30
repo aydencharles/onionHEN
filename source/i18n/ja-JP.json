@@ -450,6 +450,7 @@
         "notify.elfldr.launch_util": "elfldr 経由での util 起動に失敗しました",
         "notify.kstuff.load_failed": "Kstuff の読み込みに失敗したため、なしで続行します",
         "notify.kstuff.load_elfldr_failed": "elfldr 経由での Kstuff 読み込みに失敗したため、続行します",
+        "notify.kstuff.not_loaded": "kstuff が読み込まれていません。先に kstuff を起動してください",
         "notify.elfldr.launch_daemon": "elfldr 経由での daemon 起動に失敗しました",
         "notify.priv.unable": "権限を昇格できません",
         "notify.mount.system_ex": "/system_ex のマウントに失敗しました\nこの表示が出たら本体を再起動してください",

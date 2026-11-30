@@ -11,8 +11,8 @@ extern "C" {
 #endif
 
 /**
- * True when userland mprotect accepts RWX. This is a capability signal and
- * does not identify which payload or system component enabled it.
+ * True when userland mprotect accepts RWX. The user loads kstuff before
+ * OnionHEN; this is how startup tells that load is already in place.
  */
 bool kstuff_mprotect_available(void);
 

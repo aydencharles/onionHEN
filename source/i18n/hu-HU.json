@@ -447,6 +447,7 @@
         "notify.elfldr.launch_util": "az util indítása elfldr-rel sikertelen",
         "notify.kstuff.load_failed": "A Kstuff betöltése sikertelen, folytatás nélküle",
         "notify.kstuff.load_elfldr_failed": "A Kstuff betöltése elfldr-rel sikertelen, folytatás",
+        "notify.kstuff.not_loaded": "A kstuff nincs betöltve. Először indítsd el a kstuffot.",
         "notify.elfldr.launch_daemon": "a daemon indítása elfldr-rel sikertelen",
         "notify.priv.unable": "A jogosultságok nem emelhetők",
         "notify.mount.system_ex": "a /system_ex csatolása sikertelen\nha ezt látja, indítsa újra",

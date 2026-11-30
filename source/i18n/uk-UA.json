@@ -447,6 +447,7 @@
         "notify.elfldr.launch_util": "не вдалося запустити util через elfldr",
         "notify.kstuff.load_failed": "Не вдалося завантажити Kstuff, продовження без нього",
         "notify.kstuff.load_elfldr_failed": "Не вдалося завантажити Kstuff через elfldr, продовження",
+        "notify.kstuff.not_loaded": "kstuff не завантажено. Спочатку запустіть kstuff.",
         "notify.elfldr.launch_daemon": "не вдалося запустити daemon через elfldr",
         "notify.priv.unable": "Не вдалося підвищити права",
         "notify.mount.system_ex": "не вдалося змонтувати /system_ex\nякщо ви це бачите, перезавантажте",

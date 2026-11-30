@@ -450,6 +450,7 @@
         "notify.elfldr.launch_util": "通过 elfldr 启动 util 失败",
         "notify.kstuff.load_failed": "Kstuff 加载失败，将在不加载它的情况下继续",
         "notify.kstuff.load_elfldr_failed": "通过 elfldr 加载 Kstuff 失败，将继续运行",
+        "notify.kstuff.not_loaded": "kstuff 未加载，请先启动 kstuff",
         "notify.elfldr.launch_daemon": "通过 elfldr 启动 daemon 失败",
         "notify.priv.unable": "无法提升权限",
         "notify.mount.system_ex": "挂载 /system_ex 失败\n如果看到此消息，请重启主机",

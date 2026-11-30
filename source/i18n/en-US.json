@@ -450,6 +450,7 @@
         "notify.elfldr.launch_util": "failed to launch util via elfldr",
         "notify.kstuff.load_failed": "Failed to load Kstuff, continuing without it",
         "notify.kstuff.load_elfldr_failed": "Failed to load Kstuff via elfldr, continuing",
+        "notify.kstuff.not_loaded": "kstuff is not loaded. Start kstuff first.",
         "notify.elfldr.launch_daemon": "failed to launch daemon via elfldr",
         "notify.priv.unable": "Unable to raise privileges",
         "notify.mount.system_ex": "failed to mount /system_ex\nif you see this reboot",

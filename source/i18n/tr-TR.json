@@ -447,6 +447,7 @@
         "notify.elfldr.launch_util": "util elfldr ile başlatılamadı",
         "notify.kstuff.load_failed": "Kstuff yüklenemedi, o olmadan devam ediliyor",
         "notify.kstuff.load_elfldr_failed": "Kstuff elfldr ile yüklenemedi, devam ediliyor",
+        "notify.kstuff.not_loaded": "kstuff yüklenmedi. Önce kstuff'u başlatın.",
         "notify.elfldr.launch_daemon": "daemon elfldr ile başlatılamadı",
         "notify.priv.unable": "Yetkiler yükseltilemedi",
         "notify.mount.system_ex": "/system_ex bağlanamadı\nbunu görürseniz yeniden başlatın",

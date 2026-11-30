@@ -447,6 +447,7 @@
         "notify.elfldr.launch_util": "pornirea util prin elfldr a eșuat",
         "notify.kstuff.load_failed": "Încărcarea Kstuff a eșuat, se continuă fără el",
         "notify.kstuff.load_elfldr_failed": "Încărcarea Kstuff prin elfldr a eșuat, se continuă",
+        "notify.kstuff.not_loaded": "kstuff nu este încărcat. Pornește mai întâi kstuff.",
         "notify.elfldr.launch_daemon": "pornirea daemon prin elfldr a eșuat",
         "notify.priv.unable": "Nu s-au putut ridica privilegiile",
         "notify.mount.system_ex": "montarea /system_ex a eșuat\ndacă vedeți asta, reporniți",

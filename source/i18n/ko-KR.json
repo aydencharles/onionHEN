@@ -450,6 +450,7 @@
         "notify.elfldr.launch_util": "elfldr로 util을 시작하지 못했습니다",
         "notify.kstuff.load_failed": "Kstuff를 불러오지 못해 없이 계속합니다",
         "notify.kstuff.load_elfldr_failed": "elfldr로 Kstuff를 불러오지 못해 계속합니다",
+        "notify.kstuff.not_loaded": "kstuff가 로드되지 않았습니다. 먼저 kstuff를 시작하세요",
         "notify.elfldr.launch_daemon": "elfldr로 daemon을 시작하지 못했습니다",
         "notify.priv.unable": "권한을 올릴 수 없습니다",
         "notify.mount.system_ex": "/system_ex 마운트에 실패했습니다\n이 메시지가 보이면 본체를 다시 시작하세요",

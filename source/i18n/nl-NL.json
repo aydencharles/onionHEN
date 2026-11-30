@@ -447,6 +447,7 @@
         "notify.elfldr.launch_util": "starten van util via elfldr mislukt",
         "notify.kstuff.load_failed": "Kstuff laden mislukt, doorgaan zonder",
         "notify.kstuff.load_elfldr_failed": "Kstuff via elfldr laden mislukt, doorgaan",
+        "notify.kstuff.not_loaded": "kstuff is niet geladen. Start eerst kstuff.",
         "notify.elfldr.launch_daemon": "starten van daemon via elfldr mislukt",
         "notify.priv.unable": "Rechten konden niet worden verhoogd",
         "notify.mount.system_ex": "koppelen van /system_ex mislukt\nals je dit ziet, herstart",

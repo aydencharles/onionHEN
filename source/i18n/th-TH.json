@@ -450,6 +450,7 @@
         "notify.elfldr.launch_util": "เปิด util ผ่าน elfldr ไม่สำเร็จ",
         "notify.kstuff.load_failed": "โหลด Kstuff ไม่สำเร็จ จะทำงานต่อโดยไม่มีมัน",
         "notify.kstuff.load_elfldr_failed": "โหลด Kstuff ผ่าน elfldr ไม่สำเร็จ จะทำงานต่อ",
+        "notify.kstuff.not_loaded": "ยังไม่ได้โหลด kstuff กรุณาเริ่ม kstuff ก่อน",
         "notify.elfldr.launch_daemon": "เปิด daemon ผ่าน elfldr ไม่สำเร็จ",
         "notify.priv.unable": "ไม่สามารถยกระดับสิทธิ์ได้",
         "notify.mount.system_ex": "เมานต์ /system_ex ไม่สำเร็จ\nถ้าเห็นข้อความนี้ให้รีบูต",

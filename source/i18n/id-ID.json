@@ -447,6 +447,7 @@
         "notify.elfldr.launch_util": "gagal menjalankan util lewat elfldr",
         "notify.kstuff.load_failed": "Gagal memuat Kstuff, lanjut tanpa itu",
         "notify.kstuff.load_elfldr_failed": "Gagal memuat Kstuff lewat elfldr, lanjut",
+        "notify.kstuff.not_loaded": "kstuff belum dimuat. Jalankan kstuff terlebih dahulu.",
         "notify.elfldr.launch_daemon": "gagal menjalankan daemon lewat elfldr",
         "notify.priv.unable": "Tidak dapat menaikkan hak",
         "notify.mount.system_ex": "gagal memasang /system_ex\njika Anda melihat ini, boot ulang",

@@ -450,6 +450,7 @@
         "notify.elfldr.launch_util": "не удалось запустить util через elfldr",
         "notify.kstuff.load_failed": "Не удалось загрузить Kstuff, продолжаем без него",
         "notify.kstuff.load_elfldr_failed": "Не удалось загрузить Kstuff через elfldr, продолжаем",
+        "notify.kstuff.not_loaded": "kstuff не загружен. Сначала запустите kstuff.",
         "notify.elfldr.launch_daemon": "не удалось запустить daemon через elfldr",
         "notify.priv.unable": "Не удалось повысить привилегии",
         "notify.mount.system_ex": "не удалось смонтировать /system_ex\nесли видите это — перезагрузите консоль",

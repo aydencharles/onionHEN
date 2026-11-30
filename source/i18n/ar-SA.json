@@ -450,6 +450,7 @@
         "notify.elfldr.launch_util": "فشل تشغيل util عبر elfldr",
         "notify.kstuff.load_failed": "فشل تحميل Kstuff، المتابعة بدونه",
         "notify.kstuff.load_elfldr_failed": "فشل تحميل Kstuff عبر elfldr، المتابعة",
+        "notify.kstuff.not_loaded": "kstuff غير محمّل. شغّل kstuff أولاً.",
         "notify.elfldr.launch_daemon": "فشل تشغيل daemon عبر elfldr",
         "notify.priv.unable": "تعذّر رفع الامتيازات",
         "notify.mount.system_ex": "فشل تركيب /system_ex\nإذا رأيت هذا فأعد التشغيل",

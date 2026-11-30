@@ -7,6 +7,7 @@
 
 #include <elfldr_remote.h>
 #include <onion/log.h>
+#include <onion/notify.h>
 #include <onion/proc_query.h>
 #include <onion/ready.h>
 
@@ -144,13 +145,9 @@ static bool launch_util(LaunchContext *context) {
   return true;
 }
 
-/* Users load their own kstuff. Do not send a second copy: stacking it panics. */
+/* The user already loaded kstuff. Signal ready and do not start another copy. */
 static void note_user_kstuff(void) {
-  if (kstuff_mprotect_available()) {
-    LOG_INFO("kstuff launch skipped; user mprotect capability already active");
-  } else {
-    LOG_INFO("kstuff launch skipped; OnionHEN does not bundle or start kstuff");
-  }
+  LOG_INFO("user kstuff already loaded");
   onion_ready_signal(ONION_READY_KSTUFF);
 }
 
@@ -168,6 +165,14 @@ static bool launch_daemon(LaunchContext *context) {
 }
 
 int bootstrap_launch_services(void) {
+  /* kstuff is loaded by the user before OnionHEN. RWX mprotect means it is
+   * already there. Do not start util, daemon, or the toolbox without it. */
+  if (!kstuff_mprotect_available()) {
+    LOG_INFO("kstuff is not loaded; stopping");
+    onion_notify_debug(/*show_watermark=*/0, "notify.kstuff.not_loaded");
+    return -2;
+  }
+
   if (!elfldr_remote_available()) {
     LOG_DEBUG("FATAL: no elfldr on 127.0.0.1:9021");
     bootstrap_notify("notify.elfldr.need_9021");

@@ -447,6 +447,7 @@
         "notify.elfldr.launch_util": "không khởi chạy được util qua elfldr",
         "notify.kstuff.load_failed": "Không tải được Kstuff, tiếp tục không có nó",
         "notify.kstuff.load_elfldr_failed": "Không tải được Kstuff qua elfldr, tiếp tục",
+        "notify.kstuff.not_loaded": "kstuff chưa được tải. Hãy khởi động kstuff trước.",
         "notify.elfldr.launch_daemon": "không khởi chạy được daemon qua elfldr",
         "notify.priv.unable": "Không nâng được quyền",
         "notify.mount.system_ex": "không gắn được /system_ex\nnếu thấy thông báo này hãy khởi động lại",

@@ -447,6 +447,7 @@
         "notify.elfldr.launch_util": "utilin käynnistys elfldr:n kautta epäonnistui",
         "notify.kstuff.load_failed": "Kstuffin lataus epäonnistui, jatketaan ilman sitä",
         "notify.kstuff.load_elfldr_failed": "Kstuffin lataus elfldr:n kautta epäonnistui, jatketaan",
+        "notify.kstuff.not_loaded": "kstuff ei ole ladattu. Käynnistä kstuff ensin.",
         "notify.elfldr.launch_daemon": "daemonin käynnistys elfldr:n kautta epäonnistui",
         "notify.priv.unable": "Oikeuksia ei voitu korottaa",
         "notify.mount.system_ex": "/system_ex:n liittäminen epäonnistui\njos näet tämän, käynnistä uudelleen",

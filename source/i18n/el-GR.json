@@ -447,6 +447,7 @@
         "notify.elfldr.launch_util": "αποτυχία εκκίνησης util μέσω elfldr",
         "notify.kstuff.load_failed": "Αποτυχία φόρτωσης Kstuff, συνέχεια χωρίς αυτό",
         "notify.kstuff.load_elfldr_failed": "Αποτυχία φόρτωσης Kstuff μέσω elfldr, συνέχεια",
+        "notify.kstuff.not_loaded": "Το kstuff δεν έχει φορτωθεί. Ξεκίνα πρώτα το kstuff.",
         "notify.elfldr.launch_daemon": "αποτυχία εκκίνησης daemon μέσω elfldr",
         "notify.priv.unable": "Δεν ήταν δυνατή η ανύψωση δικαιωμάτων",
         "notify.mount.system_ex": "αποτυχία προσάρτησης /system_ex\nαν το βλέπετε αυτό, επανεκκινήστε",

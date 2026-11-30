@@ -329,8 +329,7 @@ main() {
   # Phase 1 — libraries + injectables (all outputs stay under build/bin)
   log "Phase 1/5: libraries + shellui"
   build_targets \
-    NidResolver \
-    hijacker \
+    onion_rtld \
     NineS \
     shellui
 

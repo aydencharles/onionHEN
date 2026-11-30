@@ -14,12 +14,12 @@
 #define ONION_PROC_PROCESS_NAME_LEN 128
 #endif
 
-/* kinfo_proc.ki_comm usable chars (COMMLEN in freebsd-helper.h). */
+/* kinfo_proc.ki_comm usable chars (FreeBSD COMMLEN). */
 #ifndef ONION_PROC_KI_COMM_LEN
 #define ONION_PROC_KI_COMM_LEN 19
 #endif
 
-/* kinfo_proc.ki_tdname usable chars (TDNAMLEN in freebsd-helper.h). Shorter
+/* kinfo_proc.ki_tdname usable chars (FreeBSD TDNAMLEN). Shorter
  * than ki_comm, and onion_find_pid matches both, so a caller that probes a
  * long name must try this truncation too or it will silently miss threads. */
 #ifndef ONION_PROC_KI_TDNAM_LEN

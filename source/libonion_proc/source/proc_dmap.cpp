@@ -37,9 +37,13 @@ int get_proc_cr3(pid_t pid, uint64_t *cr3, uint64_t *dmap_base) {
       vmspace == 0)
     return -1;
 
+  const off_t pmap_off =
+      (KERNEL_OFFSET_VMSPACE_VM_PMAP > 0)
+          ? KERNEL_OFFSET_VMSPACE_VM_PMAP
+          : static_cast<off_t>(pmap_offset(kernel_get_fw_version()));
   uint64_t ptrs[2] = {0, 0};
-  if (kernel_copyout(static_cast<intptr_t>(vmspace + pmap_offset(kernel_get_fw_version()) +
-                                           32),
+  if (kernel_copyout(static_cast<intptr_t>(vmspace +
+                                           static_cast<uint64_t>(pmap_off) + 32),
                      ptrs, sizeof(ptrs)) != 0)
     return -1;
 

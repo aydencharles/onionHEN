@@ -1,11 +1,9 @@
 #pragma once
 
-#include "proc.h"
 #include "pt.h"
 #include "elfldr.h"
 #include "ps5/mdbg.h"
 #include "ps5/nid.h"
-#include "nid.h"
 #include "ucred.h"
 
 #include <stdbool.h>
@@ -40,11 +38,5 @@ uint32_t get_shellcode_size();
 //
 // Loader specifics
 //
-int inject_elf(struct proc* proc, void* elf);
-int create_remote_thread(pid_t pid, uintptr_t target_address, uintptr_t parameters);
-module_info_t* load_remote_library(pid_t pid, const char* library_path, const char* library_name);
+int inject_elf(pid_t pid, void *elf);
 void init_remote_function_pointers(pid_t pid);
-// void shellcode_start(pid_t pid, uint64_t target_address);
-
-
-

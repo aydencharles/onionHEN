@@ -81,7 +81,7 @@ void init_remote_function_pointers(pid_t pid)
 }
 
 
-int inject_elf(struct proc* proc, void* elf)
+int inject_elf(pid_t pid, void* elf)
 {
     int status = true;
     int ptrace_auth_acquired = 0;
@@ -90,10 +90,9 @@ int inject_elf(struct proc* proc, void* elf)
 
     LOG_DEBUG("[+] Elevating for ptrace (PTRACE_AUTHID)...[+]");
 
-    if (proc == NULL || elf == NULL)
+    if (pid <= 1 || elf == NULL)
     {
-        LOG_ERROR("[-] inject_elf: invalid args proc=%p elf=%p",
-                    (void*)proc, elf);
+        LOG_ERROR("[-] invalid args pid=%d elf=%p", (int)pid, elf);
         status = false;
         goto exit;
     }
@@ -106,21 +105,21 @@ int inject_elf(struct proc* proc, void* elf)
     }
     ptrace_auth_acquired = 1;
 
-    if (pt_attach(proc->pid) < 0)
+    if (pt_attach(pid) < 0)
     {
-        LOG_ERROR("Error attaching into PID: %d errno=%d", proc->pid, errno);
+        LOG_ERROR("Error attaching into PID: %d errno=%d", pid, errno);
         status = false;
         goto exit;
     }
 
-    LOG_DEBUG("[+] Attached to %d! [+]", proc->pid);
+    LOG_DEBUG("[+] Attached to %d! [+]", pid);
     attached = true;
 
-    init_remote_function_pointers(proc->pid);
+    init_remote_function_pointers(pid);
 
-    LOG_DEBUG("[+] Loading ELF on %d...[+]", proc->pid);
+    LOG_DEBUG("[+] Loading ELF on %d...[+]", pid);
     /* Crash window: remote mmap/mprotect via pt_syscall while ShellUI is stopped. */
-    intptr_t entry = elfldr_load(proc->pid, (uint8_t*) elf);
+    intptr_t entry = elfldr_load(pid, (uint8_t*) elf);
 
     if (entry <= 0)
     {
@@ -130,8 +129,8 @@ int inject_elf(struct proc* proc, void* elf)
     }
     LOG_DEBUG("[+] elfldr_load ok entry=%#lx", (unsigned long)entry);
 
-    LOG_DEBUG("[+] Allocating payload args on %d...[+]", proc->pid);
-    intptr_t args = elfldr_payload_args(proc->pid);
+    LOG_DEBUG("[+] Allocating payload args on %d...[+]", pid);
+    intptr_t args = elfldr_payload_args(pid);
     LOG_DEBUG("[+] ELF entrypoint: %#02lx [+]\n[+] Payload Args: %#02lx [+]", entry, args);
     if (args <= 0)
     {
@@ -146,7 +145,7 @@ int inject_elf(struct proc* proc, void* elf)
     sce_functions.elf_main = (void*) entry;
     sce_functions.payload_args = (void*) args;
 
-    uint64_t bootstrap = pt_mmap(proc->pid, 0, shellcode_size, PROT_READ|PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+    uint64_t bootstrap = pt_mmap(pid, 0, shellcode_size, PROT_READ|PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
 
     /* MAP_FAILED is (void*)-1; also reject NULL. (kylin-core) */
     if (!bootstrap || bootstrap == (uint64_t)-1)
@@ -159,17 +158,17 @@ int inject_elf(struct proc* proc, void* elf)
     //
     // Make it executable
     //
-    if (kernel_mprotect(proc->pid, bootstrap, shellcode_size, PROT_EXEC|PROT_WRITE|PROT_READ) != 0)
+    if (kernel_mprotect(pid, bootstrap, shellcode_size, PROT_EXEC|PROT_WRITE|PROT_READ) != 0)
     {
         LOG_ERROR("[-] bootstrap mprotect failed pid=%d addr=%#lx",
-                    proc->pid, (unsigned long)bootstrap);
+                    pid, (unsigned long)bootstrap);
         status = false;
         goto detach;
     }
-    if (pt_copyin(proc->pid, stager, bootstrap, shellcode_size) != 0)
+    if (pt_copyin(pid, stager, bootstrap, shellcode_size) != 0)
     {
         LOG_ERROR("[-] bootstrap copyin failed pid=%d addr=%#lx",
-                    proc->pid, (unsigned long)bootstrap);
+                    pid, (unsigned long)bootstrap);
         status = false;
         goto detach;
     }
@@ -178,16 +177,16 @@ int inject_elf(struct proc* proc, void* elf)
     //
     // Write the sce functions data
     //
-    sce_ptr_mem = pt_mmap(proc->pid, 0, sizeof(sce_functions), PROT_READ|PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+    sce_ptr_mem = pt_mmap(pid, 0, sizeof(sce_functions), PROT_READ|PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
     if (!sce_ptr_mem || sce_ptr_mem == (uint64_t)-1)
     {
-        LOG_ERROR("[-] sce_functions mmap failed pid=%d", proc->pid);
+        LOG_ERROR("[-] sce_functions mmap failed pid=%d", pid);
         status = false;
         goto detach;
     }
-    if (pt_copyin(proc->pid, &sce_functions, sce_ptr_mem, sizeof(SCEFunctions)) != 0)
+    if (pt_copyin(pid, &sce_functions, sce_ptr_mem, sizeof(SCEFunctions)) != 0)
     {
-        LOG_ERROR("[-] sce_functions copyin failed pid=%d", proc->pid);
+        LOG_ERROR("[-] sce_functions copyin failed pid=%d", pid);
         status = false;
         goto detach;
     }
@@ -196,21 +195,21 @@ int inject_elf(struct proc* proc, void* elf)
     //
     // Call until hit a breakpoint (stager ends with int3; pt_call2 waits)
     //
-    if (pt_call2(proc->pid, bootstrap, sce_ptr_mem) == -1)
+    if (pt_call2(pid, bootstrap, sce_ptr_mem) == -1)
     {
-        LOG_ERROR("[-] pt_call2 failed pid=%d errno=%d", proc->pid, errno);
+        LOG_ERROR("[-] pt_call2 failed pid=%d errno=%d", pid, errno);
         status = false;
         goto detach;
     }
 
 detach:
-    if (pt_detach(proc->pid, 0) == 0)
+    if (pt_detach(pid, 0) == 0)
     {
         attached = false;
     }
     else
     {
-        LOG_ERROR("[-] pt_detach failed pid=%d errno=%d", proc->pid, errno);
+        LOG_ERROR("[-] pt_detach failed pid=%d errno=%d", pid, errno);
     }
 
     LOG_DEBUG("[+] ELF injection finished! [+]");
@@ -222,86 +221,4 @@ exit:
         LOG_DEBUG("[+] inject: released ptrace authid [+]");
     }
     return status;
-}
-
-//
-// We can't stuck sceshellui for too long or the system will kill it's process, so we will load the library in a separated thread
-//
-module_info_t* load_remote_library(pid_t pid, const char* library_path, const char* library_name)
-{
-    if (!attached)
-    {
-        if (pt_attach(pid) < 0)
-        {
-            LOG_ERROR("load_remote_library: Failed to attach PID %d", pid);
-            return NULL;
-        }
-    }
-
-    // intptr_t library_str = pt_call(pid, 0, 0x100, PROT_WRITE | PROT_READ, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    intptr_t library_str = pt_call(pid, remote_malloc, strlen(library_name) + 1);
-    mdbg_copyin(pid, library_path, library_str, strlen(library_path) + 1);
-
-    //
-    // Run the module loading in a separated thread
-    //
-    intptr_t sce_kernel_load_start_module = pt_resolve(pid, nid_sce_kernel_load_start_module);
-    create_remote_thread(pid, sce_kernel_load_start_module, library_str);
-
-    LOG_DEBUG("sce_kernel_load_start_module: %#02lx", sce_kernel_load_start_module);
-    //
-    // Now we detach, sleep a little and attach again
-    //
-    pt_detach(pid, 0);
-
-    int retries = 0;
-    int max_retries = 100;
-    module_info_t* module = NULL;
-
-    while (retries <= max_retries)
-    {
-        module = get_module_info(pid, library_name);
-        if (!module)
-        {
-            usleep(500);
-        } else
-        {
-            break;
-        }
-        retries++;
-    }
-
-    if (!module)
-    {
-        LOG_ERROR("Unable to load %s into PID %d!", library_name, pid);
-    }
-
-    pt_attach(pid);
-
-    return module;
-}
-
-
-int create_remote_thread(pid_t pid, uintptr_t target_address, uintptr_t parameters)
-{
-    if (!attached)
-    {
-        if (pt_attach(pid) < 0)
-        {
-            LOG_ERROR("Unable to attach into the remote process!");
-            return false;
-        }
-    }
-
-    intptr_t pthread = pt_call(pid, remote_malloc, sizeof(pthread_t));
-    if (!pthread)
-    {
-        LOG_ERROR("Unable to allocate memory for pthread pointer!");
-        return false;
-    }
-
-    //
-    // We don't have to wait (join), otherwise we would block the whole target
-    //
-    return pt_call(pid, remote_pthread_create, pthread, 0, target_address, parameters);
 }

@@ -4,7 +4,7 @@
 #include <elf.h>
 #include <signal.h>
 
-#include "../include/proc.h"
+#include <ps5/kernel.h>
 #include "../include/ucred.h"
 #include "../include/injector.h"
 #include "../include/notify.h"
@@ -21,13 +21,11 @@ bool inject_toolbox(int pid, uint8_t * elf)
         return false;
     } 
     bool success = true;
-    struct proc* target_proc = get_proc_by_pid(pid);//find_proc_by_name("SceShellUI");
-    if (target_proc)
+    const intptr_t target_proc = kernel_get_proc(pid);
+    if (target_proc != 0 && target_proc != -1)
     {
-        if (!(success = inject_elf(target_proc, elf)))
+        if (!(success = inject_elf(pid, elf)))
             notify_send("ELF failed to inject!");
-        
-        free(target_proc);
     }
     else{
         notify_send("unable to find shellui");

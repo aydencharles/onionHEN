@@ -17,10 +17,11 @@
 #include <onion/target_module_info.h>
 #include <onion/ucred.h>
 
-#include <hijacker/hijacker.hpp>
+#include <onion/rtld_inspector.hpp>
 
 #include <cstdlib>
 #include <sys/syscall.h>
+#include <vector>
 
 #ifndef SYS_dl_get_list
 #define SYS_dl_get_list 0x217
@@ -95,7 +96,7 @@ int lookup_module_in_pid(pid_t pid, const char *module_name,
     }
   }
 
-  /* Fallback for main executable (eboot.bin / process_name) via firmware-aware SharedObject. */
+  /* Fallback for main executable (eboot.bin / process_name) via RTLD inspector. */
   char proc_name[64]{};
   (void)sceKernelGetProcessName(pid, proc_name);
   if (std::strcmp(module_name, "eboot") != 0 &&
@@ -103,20 +104,14 @@ int lookup_module_in_pid(pid_t pid, const char *module_name,
       std::strcmp(module_name, proc_name) != 0) {
     return -1;
   }
-  auto kproc = ::getProc(pid);
-  if (kproc == nullptr)
-    return -1;
-  auto shobj = kproc->getSharedObject();
-  if (shobj == nullptr)
-    return -1;
-  SharedLib *eboot = shobj->getEboot();
-  if (eboot == nullptr || eboot->imagebase() == 0)
+  const auto eboot = onion::rtld::find_eboot_module(pid);
+  if (!eboot || eboot->image_base == 0)
     return -1;
 
   std::snprintf(out->filename, sizeof(out->filename), "%s", module_name);
   std::snprintf(out->libname, sizeof(out->libname), "%s", module_name);
-  out->handle = static_cast<uint64_t>(eboot->handle());
-  out->sections[0].vaddr = eboot->imagebase();
+  out->handle = static_cast<uint64_t>(eboot->handle);
+  out->sections[0].vaddr = eboot->image_base;
   out->sections[0].prot = PROT_READ | PROT_EXEC;
   return 0;
 }
@@ -125,10 +120,10 @@ int lookup_module_in_app(int32_t appid, const char *module_name,
                          pid_t *pid_out, util_module_info_t *out) {
   if (!module_name || !out || appid <= 0)
     return -1;
-  for (auto proc : ::getAllProcs()) {
-    if (proc == nullptr)
-      continue;
-    const pid_t cand_pid = static_cast<pid_t>(proc->pid());
+  std::vector<pid_t> pids;
+  if (!onion::rtld::enumerate_pids(pids))
+    return -1;
+  for (const pid_t cand_pid : pids) {
     if (cand_pid <= 1)
       continue;
     OrbisAppInfo info{};

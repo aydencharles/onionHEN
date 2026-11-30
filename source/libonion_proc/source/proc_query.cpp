@@ -7,7 +7,7 @@ extern "C" {
 #include <onion/proc_query.h>
 }
 
-#include "freebsd-helper.h"
+#include <sys/user.h>
 
 #include <cstdlib>
 #include <cstring>

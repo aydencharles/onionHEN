@@ -2,8 +2,8 @@
  *
  * PS4 BC frame-rate hook. The daemon patches a remote detour into the GNM
  * flip submission of a running PS4 backwards-compatibility title
- * (sceGnmSubmitAndFlipCommandBuffersForWorkload) through libhijacker kernel
- * primitives. No ELF is ever injected into the game.
+ * (sceGnmSubmitAndFlipCommandBuffersForWorkload) via libonion_rtld + DMAP.
+ * No ELF is ever injected into the game.
  */
 #pragma once
 
@@ -53,9 +53,6 @@ public:
   uint32_t hook_len() const { return hook_len_; }
 
 private:
-  struct Impl;
-
-  Impl *impl_ = nullptr;
   pid_t pid_ = -1;
   uint64_t target_va_ = 0;
   uint64_t counter_va_ = 0;

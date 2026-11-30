@@ -32,6 +32,7 @@ COMMON_FLAGS := -Wall -Wextra -g -O0 $(DEPFLAGS) -DONION_HOST_TEST=1 -DCBC=1 \
 	-I$(REPO_ROOT)/source/unpacker/include \
 	-I$(REPO_ROOT)/source/libonion_conflict/include \
 	-I$(REPO_ROOT)/source/libonion_proc/include \
+	-I$(REPO_ROOT)/source/libonion_rtld/include \
 	-I$(REPO_ROOT)/source/libonion_ipc/include \
 	-I$(REPO_ROOT)/source/libonion_detour/include \
 	-I$(REPO_ROOT)/source/libonion_ready \
@@ -183,6 +184,7 @@ TEST_CXX_SRCS := \
 	test_startup_guard.cpp \
 	test_xml_patch_service.cpp \
 	test_target_coordinator.cpp \
+	test_rtld_inspector.cpp \
 	test_hotpatch.cpp \
 	test_x64_relocator.cpp \
 	test_main.cpp
@@ -212,6 +214,7 @@ PROD_CXX_OBJS += $(BUILD_DIR)/prod/third_party/cjson.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_patch/cheat_applier.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_patch/patch_engine.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_patch/target_coordinator.o
+PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_rtld/rtld_inspector.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_settings/settings.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_ipc/ipc_client.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_ipc/ipc_server.o
@@ -486,6 +489,10 @@ $(BUILD_DIR)/prod/libonion_patch/cheat_file_model.o: $(REPO_ROOT)/source/libonio
 	$(HOST_CC) $(CFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/prod/libonion_patch/%.o: $(REPO_ROOT)/source/libonion_patch/source/%.cpp | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/prod/libonion_rtld/rtld_inspector.o: $(REPO_ROOT)/source/libonion_rtld/source/rtld_inspector.cpp | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 

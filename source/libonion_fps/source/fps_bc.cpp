@@ -2,7 +2,7 @@
  *
  * Remote flip detour for PS4 backwards-compatibility titles. The daemon
  * resolves sceGnmSubmitAndFlipCommandBuffers inside the running BC process
- * with libhijacker and patches a short trampoline that bumps a frame counter
+ * with libonion_rtld and patches a short trampoline that bumps a frame counter
  * before jumping back. Everything is written through the kernel DMAP window
  * (onion_proc_copyin) because mdbg writes are unreliable on BC processes.
  */
@@ -11,15 +11,19 @@
 #include <onion/hde64.h>
 #include <onion/log.h>
 #include <onion/proc_dmap.h>
+#include <onion/rtld_inspector.hpp>
 
-#include <hijacker.hpp>
 #include <ps5/kernel.h>
 
+#include <cctype>
 #include <cerrno>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 #include <sys/mman.h>
+#include <vector>
 
 namespace onion {
 namespace fps {
@@ -42,17 +46,6 @@ constexpr const char *kNidNames[] = {
     "zwY0YV91TTI", /* sceGnmSubmitCommandBuffers */
 };
 
-/* The BC shim annotates exports as "<nid>#F#A": an 11-char NID followed by a
- * type tag separated with '#'. Only the NID part identifies the function. */
-bool nid_matches(const StringView &name, const char *nid) {
-  const size_t want = __builtin_strlen(nid);
-  if (name.length() < want)
-    return false;
-  if (__builtin_memcmp(name.c_str(), nid, want) != 0)
-    return false;
-  return name.length() == want || name[want] == '#';
-}
-
 void set_status(BcHookStatus *out, BcHookStatus status) {
   if (out)
     *out = status;
@@ -68,25 +61,20 @@ bool va_mapped(pid_t pid, uint64_t va) {
   return onion_proc_translate(&ctx, va, &phys, nullptr) == 0;
 }
 
-bool contains_ci(const StringView &name, const char *needle) {
-  const size_t len = name.length();
-  const size_t want = __builtin_strlen(needle);
-  if (len == 0 || want > len)
+bool contains_ascii_ci(std::string_view hay, std::string_view needle) {
+  if (needle.empty() || needle.size() > hay.size())
     return false;
-  const char *s = name.c_str();
-  for (size_t i = 0; i + want <= len; ++i) {
-    size_t j = 0;
-    for (; j < want; ++j) {
-      char a = s[i + j];
-      char b = needle[j];
-      if (a >= 'A' && a <= 'Z')
-        a = static_cast<char>(a + ('a' - 'A'));
-      if (b >= 'A' && b <= 'Z')
-        b = static_cast<char>(b + ('a' - 'A'));
-      if (a != b)
+  for (size_t i = 0; i + needle.size() <= hay.size(); ++i) {
+    bool ok = true;
+    for (size_t j = 0; j < needle.size(); ++j) {
+      const auto a = static_cast<unsigned char>(hay[i + j]);
+      const auto b = static_cast<unsigned char>(needle[j]);
+      if (std::tolower(a) != std::tolower(b)) {
+        ok = false;
         break;
+      }
     }
-    if (j == want)
+    if (ok)
       return true;
   }
   return false;
@@ -94,67 +82,18 @@ bool contains_ci(const StringView &name, const char *needle) {
 
 /* Walk the runtime symbol table of one module looking for any GNM flip NID.
  * On success the NID name is copied to `found` and the VA is returned. */
-uint64_t resolve_rtld(SharedLib *lib, char *found, size_t found_cap) {
-  RtldMeta *meta = lib->getMetaData();
-  if (!meta) {
-    LOG_WARN("fps-bc: no rtld meta for module");
-    return 0;
-  }
-  const auto &syms = meta->getSymbolTable();
-  const size_t n = syms.length();
-  LOG_INFO("fps-bc: rtld syms=%zu symtab=0x%llx strtab=0x%llx", n,
-           static_cast<unsigned long long>(meta->symtab()),
-           static_cast<unsigned long long>(meta->strtab()));
+uint64_t resolve_rtld(const onion::rtld::LoadedModule &mod, char *found,
+                      size_t found_cap) {
   for (const char *nid : kNidNames) {
-    for (size_t i = 0; i < n; ++i) {
-      const auto sym = syms[i];
-      if (!sym.exported())
-        continue;
-      if (nid_matches(sym.name(), nid)) {
-        std::snprintf(found, found_cap, "%s", nid);
-        return sym.vaddr();
-      }
+    if (const auto addr = onion::rtld::resolve_export_by_nid(mod, nid)) {
+      std::snprintf(found, found_cap, "%s", nid);
+      return static_cast<uint64_t>(*addr);
     }
   }
   return 0;
 }
 
-void dump_symbols(SharedLib *lib) {
-  RtldMeta *meta = lib->getMetaData();
-  if (!meta)
-    return;
-  const auto &syms = meta->getSymbolTable();
-  const size_t n = syms.length();
-  size_t exported = 0;
-  size_t logged = 0;
-  constexpr size_t kMaxDump = 40;
-  for (size_t i = 0; i < n; ++i) {
-    const auto sym = syms[i];
-    if (!sym.exported())
-      continue;
-    ++exported;
-    const StringView name = sym.name();
-    const size_t print_len = name.length() > 160 ? 160 : name.length();
-    if (contains_ci(name, "submit") || contains_ci(name, "flip") ||
-        contains_ci(name, "gnm") || logged < 10) {
-      LOG_INFO("fps-bc: sym[%zu] %.*s vaddr=0x%llx", i,
-               static_cast<int>(print_len), name.c_str(),
-               static_cast<unsigned long long>(sym.vaddr()));
-      ++logged;
-      if (logged >= kMaxDump)
-        break;
-    }
-  }
-  LOG_INFO("fps-bc: exported symbols total=%zu (dumped %zu)", exported, logged);
-}
-
 } // namespace
-
-struct BcGnmHook::Impl {
-  UniquePtr<Hijacker> hijacker;
-  UniquePtr<SharedLib> gnm;
-  bool logged_dump_ = false;
-};
 
 const char *bc_hook_status_name(BcHookStatus status) {
   switch (status) {
@@ -187,8 +126,6 @@ const char *bc_hook_status_name(BcHookStatus status) {
 BcGnmHook::~BcGnmHook() { reset(); }
 
 void BcGnmHook::reset() {
-  delete impl_;
-  impl_ = nullptr;
   pid_ = -1;
   target_va_ = 0;
   counter_va_ = 0;
@@ -201,13 +138,9 @@ BcHookStatus BcGnmHook::install(pid_t pid) {
   if (pid <= 0)
     return BcHookStatus::ProcessGone;
 
-  impl_ = new Impl();
-  Impl &im = *impl_;
-
-  im.hijacker = Hijacker::getHijacker(pid);
-  if (im.hijacker == nullptr) {
-    LOG_WARN("fps-bc: getHijacker(%d) failed", static_cast<int>(pid));
-    reset();
+  std::vector<onion::rtld::LoadedModule> modules;
+  if (!onion::rtld::enumerate_modules(pid, modules)) {
+    LOG_WARN("fps-bc: enumerate_modules(%d) failed", static_cast<int>(pid));
     return BcHookStatus::HijackFailed;
   }
 
@@ -215,24 +148,25 @@ BcHookStatus BcGnmHook::install(pid_t pid) {
   uint64_t fn = 0;
   char found_name[96] = {};
   bool any_candidate = false;
-  for (auto lib : im.hijacker->getLibs()) {
-    StringView path = lib->getPath();
-    if (!path.contains("GnmDriver") && !path.contains("gnmdriver"))
+  bool logged_dump = false;
+  const onion::rtld::LoadedModule *gnm_mod = nullptr;
+  for (const auto &mod : modules) {
+    if (!contains_ascii_ci(mod.path, "gnmdriver"))
       continue;
     any_candidate = true;
-    LOG_INFO("fps-bc: gnm candidate %s imagebase=0x%llx", path.c_str(),
-             static_cast<unsigned long long>(lib->imagebase()));
-    fn = resolve_rtld(lib.get(), found_name, sizeof(found_name));
+    LOG_INFO("fps-bc: gnm candidate %s imagebase=0x%llx", mod.path.c_str(),
+             static_cast<unsigned long long>(mod.image_base));
+    fn = resolve_rtld(mod, found_name, sizeof(found_name));
     if (fn != 0) {
-      im.gnm = lib.release();
+      gnm_mod = &mod;
       break;
     }
-    if (!im.logged_dump_) {
-      dump_symbols(lib.get());
-      im.logged_dump_ = true;
+    if (!logged_dump) {
+      onion::rtld::log_module_exports_sample(mod, "fps-bc");
+      logged_dump = true;
     }
   }
-  if (fn == 0) {
+  if (fn == 0 || gnm_mod == nullptr) {
     if (any_candidate)
       LOG_WARN("fps-bc: GNM flip symbol not found in pid %d",
                static_cast<int>(pid));
@@ -247,8 +181,8 @@ BcHookStatus BcGnmHook::install(pid_t pid) {
            static_cast<unsigned long long>(fn));
 
   /* Disassemble the entry prologue to a clean instruction boundary. */
-  uint8_t code[kPrologueRead] {};
-  if (!im.hijacker->read(fn, code, sizeof(code))) {
+  uint8_t code[kPrologueRead]{};
+  if (onion_proc_copyout(pid, fn, code, sizeof(code)) != 0) {
     LOG_WARN("fps-bc: prologue read failed @0x%llx",
              static_cast<unsigned long long>(fn));
     reset();
@@ -257,7 +191,7 @@ BcHookStatus BcGnmHook::install(pid_t pid) {
 
   uint32_t hook_len = 0;
   while (hook_len < kHookMin) {
-    hde64s hs {};
+    hde64s hs{};
     const uint32_t n = hde64_disasm(code + hook_len, &hs);
     if (n == 0 || (hs.flags & F_ERROR)) {
       LOG_WARN("fps-bc: disasm failed @0x%llx+%u",
@@ -276,34 +210,41 @@ BcHookStatus BcGnmHook::install(pid_t pid) {
   }
 
   /* Carve the trampoline and its counter out of the eboot section tails. */
-  ProcessMemoryAllocator text_alloc = im.hijacker->getTextAllocator();
-  ProcessMemoryAllocator data_alloc = im.hijacker->getDataAllocator();
+  const auto eboot = onion::rtld::find_eboot_module(pid);
+  onion::rtld::SectionTailAllocator text_alloc(
+      eboot ? eboot->find_text_section() : nullptr);
+  onion::rtld::SectionTailAllocator data_alloc(
+      eboot ? eboot->find_data_section() : nullptr);
 
-  uint64_t tramp_code = text_alloc.allocate(
-      static_cast<size_t>(hook_len) + kIncBytes + kJmpBytes);
-  uint64_t counter_va = data_alloc.allocate(kCounterBytes);
+  const size_t tramp_need =
+      static_cast<size_t>(hook_len) + kIncBytes + kJmpBytes;
+  auto tramp_opt = text_alloc.allocate(tramp_need);
+  auto counter_opt = data_alloc.allocate(kCounterBytes);
 
-  if (!va_mapped(pid, tramp_code) || !va_mapped(pid, counter_va)) {
+  if (!tramp_opt || !counter_opt || !va_mapped(pid, *tramp_opt) ||
+      !va_mapped(pid, *counter_opt)) {
     /* The eboot tail is not mapped; fall back to the GnmDriver sections. */
     LOG_INFO("fps-bc: eboot alloc tail unmapped; using GnmDriver sections");
-    const SharedLibSection *ts = im.gnm ? im.gnm->getTextSection() : nullptr;
-    const SharedLibSection *ds = im.gnm ? im.gnm->getDataSection() : nullptr;
+    const onion::rtld::ModuleSection *ts = gnm_mod->find_text_section();
+    const onion::rtld::ModuleSection *ds = gnm_mod->find_data_section();
     if (!ts || !ds) {
       LOG_WARN("fps-bc: GnmDriver sections unavailable");
       reset();
       return BcHookStatus::AllocFailed;
     }
-    text_alloc = ProcessMemoryAllocator(ts);
-    data_alloc = ProcessMemoryAllocator(ds);
-    tramp_code = text_alloc.allocate(
-        static_cast<size_t>(hook_len) + kIncBytes + kJmpBytes);
-    counter_va = data_alloc.allocate(kCounterBytes);
-    if (!va_mapped(pid, tramp_code) || !va_mapped(pid, counter_va)) {
+    text_alloc = onion::rtld::SectionTailAllocator(ts);
+    data_alloc = onion::rtld::SectionTailAllocator(ds);
+    tramp_opt = text_alloc.allocate(tramp_need);
+    counter_opt = data_alloc.allocate(kCounterBytes);
+    if (!tramp_opt || !counter_opt || !va_mapped(pid, *tramp_opt) ||
+        !va_mapped(pid, *counter_opt)) {
       LOG_WARN("fps-bc: GnmDriver alloc tail also unmapped");
       reset();
       return BcHookStatus::AllocFailed;
     }
   }
+  const uint64_t tramp_code = *tramp_opt;
+  const uint64_t counter_va = *counter_opt;
 
   /* trampoline = prologue | inc qword [counter] | jmp back */
   uint8_t block[64] {};
@@ -400,7 +341,7 @@ bool BcGnmHook::sample(uint64_t *count, BcHookStatus *status) {
     set_status(status, BcHookStatus::NotAttempted);
     return false;
   }
-  if (!installed_ || impl_ == nullptr || impl_->hijacker == nullptr) {
+  if (!installed_) {
     set_status(status, BcHookStatus::NotAttempted);
     return false;
   }

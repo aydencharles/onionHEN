@@ -23,8 +23,9 @@ target_include_directories(${PROJECT_NAME}
   PRIVATE "${PROJECT_ROOT}/include"
   PRIVATE "${PROJECT_ROOT}/libonion_proc/include"
   PRIVATE "${PROJECT_ROOT}/libonion_platform/include"
-  PRIVATE "${PROJECT_ROOT}/libhijacker/include"
+  PRIVATE "${PROJECT_ROOT}/libonion_rtld/include"
   PRIVATE "${PROJECT_ROOT}/libonion_detour/include"
 )
 
-add_dependencies(${PROJECT_NAME} onion_proc onion_platform hijacker)
+target_link_libraries(${PROJECT_NAME} PUBLIC onion_rtld)
+add_dependencies(${PROJECT_NAME} onion_proc onion_platform onion_rtld)

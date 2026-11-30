@@ -20,7 +20,7 @@
 #include <onion/proc_query.h>
 #include <onion/x64_relocator.h>
 
-#include <hijacker.hpp>
+#include <onion/rtld_inspector.hpp>
 
 extern "C" {
 #include <ps5/kernel.h>
@@ -271,18 +271,9 @@ uintptr_t scan_proc_pattern(pid_t pid, uintptr_t start, size_t size,
   return 0;
 }
 
-bool nid_matches(const StringView &name, const char *nid) {
-  const size_t want = std::strlen(nid);
-  if (name.length() < want)
-    return false;
-  if (std::memcmp(name.c_str(), nid, want) != 0)
-    return false;
-  return name.length() == want || name[want] == '#';
-}
-
 uintptr_t resolve_module_export(pid_t pid, uint32_t handle,
-                                const SharedLib *lib, const char *sym_name,
-                                const char *nid) {
+                                const onion::rtld::LoadedModule *mod,
+                                const char *sym_name, const char *nid) {
   if (handle != 0 && sym_name != nullptr) {
     const intptr_t resolved = kernel_dynlib_dlsym(pid, handle, sym_name);
     if (resolved > 0)
@@ -293,19 +284,9 @@ uintptr_t resolve_module_export(pid_t pid, uint32_t handle,
     if (resolved > 0)
       return static_cast<uintptr_t>(resolved);
   }
-  if (lib != nullptr && nid != nullptr) {
-    RtldMeta *meta = lib->getMetaData();
-    if (meta != nullptr) {
-      const auto &syms = meta->getSymbolTable();
-      const size_t count = syms.length();
-      for (size_t i = 0; i < count; ++i) {
-        const auto sym = syms[i];
-        if (!sym.exported())
-          continue;
-        if (nid_matches(sym.name(), nid))
-          return sym.vaddr();
-      }
-    }
+  if (mod != nullptr && nid != nullptr) {
+    if (const auto addr = onion::rtld::resolve_export_by_nid(*mod, nid))
+      return *addr;
   }
   return 0;
 }
@@ -399,25 +380,29 @@ struct InlineHookSpec {
   size_t tramp_size = 0;
 };
 
-size_t patch_got_pointers_for_symbol(pid_t pid, Hijacker &hijacker,
-                                     uint32_t exclude_handle,
-                                     uintptr_t symbol_va, uintptr_t hook_va) {
+size_t patch_got_pointers_for_symbol(
+    pid_t pid, std::vector<onion::rtld::LoadedModule> &all_modules,
+    bool &modules_loaded, uint32_t exclude_handle, uintptr_t symbol_va,
+    uintptr_t hook_va) {
   if (symbol_va == 0 || hook_va == 0)
     return 0;
+  if (!modules_loaded) {
+    (void)onion::rtld::enumerate_modules(pid, all_modules);
+    modules_loaded = true;
+  }
   size_t patched = 0;
   std::vector<uint8_t> buf(kScanChunkBytes);
   const uint64_t needle = symbol_va;
   const uint64_t replacement = hook_va;
 
-  for (auto lib : hijacker.getLibs()) {
-    if (static_cast<uint32_t>(lib->handle()) == exclude_handle)
+  for (const auto &mod : all_modules) {
+    if (mod.handle == exclude_handle)
       continue;
-    for (const auto &sec : lib->getSections()) {
-      const SectionType t = sec.type();
-      if (t != SectionType::DATA && t != SectionType::RELRO)
+    for (const auto &sec : mod.sections) {
+      if (!sec.is_writable_got_candidate())
         continue;
-      const uintptr_t sec_start = sec.start();
-      const size_t sec_len = sec.sectionLength();
+      const uintptr_t sec_start = sec.start;
+      const size_t sec_len = sec.length;
       if (sec_start == 0 || sec_len < sizeof(needle))
         continue;
 
@@ -444,7 +429,9 @@ size_t patch_got_pointers_for_symbol(pid_t pid, Hijacker &hijacker,
   return patched;
 }
 
-bool prepare_hook_spec(pid_t pid, Hijacker &hijacker, uint32_t sym_handle,
+bool prepare_hook_spec(pid_t pid,
+                       std::vector<onion::rtld::LoadedModule> &all_modules,
+                       bool &modules_loaded, uint32_t sym_handle,
                        InlineHookSpec &spec) {
   if (spec.fn_va == 0 || spec.hook_va == 0)
     return false;
@@ -504,7 +491,7 @@ bool prepare_hook_spec(pid_t pid, Hijacker &hijacker, uint32_t sym_handle,
   }
 
   const size_t got_hits = patch_got_pointers_for_symbol(
-      pid, hijacker, sym_handle, spec.fn_va, spec.hook_va);
+      pid, all_modules, modules_loaded, sym_handle, spec.fn_va, spec.hook_va);
   if (got_hits > 0) {
     spec.mode = HookMode::GotPtr;
     spec.tramp_va = spec.fn_va;
@@ -516,20 +503,16 @@ bool prepare_hook_spec(pid_t pid, Hijacker &hijacker, uint32_t sym_handle,
 
 class ModuleSpace {
 public:
-  ModuleSpace(pid_t pid, SharedLib *lib) : pid_(pid), lib_(lib) {
-    if (!lib_)
-      return;
-    const EhFrameInfo eh = lib_->getEhFrameInfo();
-    if (eh.frame != 0 && eh.frameSize >= 256) {
+  ModuleSpace(pid_t pid, const onion::rtld::LoadedModule &mod) : pid_(pid) {
+    const onion::rtld::EhFrameRange &eh = mod.eh_frame;
+    if (eh.frame != 0 && eh.frame_size >= 256) {
       eh_base_ = (eh.frame + 15u) & ~15ull;
-      const uintptr_t eh_end = eh.frame + eh.frameSize;
+      const uintptr_t eh_end = eh.frame + eh.frame_size;
       if (eh_end > eh_base_)
         eh_avail_ = static_cast<size_t>(eh_end - eh_base_);
       eh_cursor_ = eh_base_;
     }
-    const SharedLibSection *text = lib_->getTextSection();
-    if (text != nullptr)
-      text_alloc_ = ProcessMemoryAllocator(text);
+    text_alloc_ = onion::rtld::SectionTailAllocator(mod.find_text_section());
   }
 
   uintptr_t eh_base() const { return eh_base_; }
@@ -546,11 +529,11 @@ public:
       }
       eh_avail_ = 0;
     }
-    if (text_alloc_ != nullptr) {
-      const uintptr_t addr = text_alloc_.allocate(aligned);
-      if (va_mapped(pid_, addr)) {
-        mark_allocated_range(addr, aligned);
-        return addr;
+    if (text_alloc_.valid()) {
+      if (const auto addr = text_alloc_.allocate(aligned);
+          addr && va_mapped(pid_, *addr)) {
+        mark_allocated_range(*addr, aligned);
+        return *addr;
       }
     }
     return 0;
@@ -582,11 +565,10 @@ private:
   }
 
   pid_t pid_ = -1;
-  SharedLib *lib_ = nullptr;
   uintptr_t eh_base_ = 0;
   uintptr_t eh_cursor_ = 0;
   size_t eh_avail_ = 0;
-  ProcessMemoryAllocator text_alloc_{nullptr};
+  onion::rtld::SectionTailAllocator text_alloc_{};
   std::vector<std::pair<uintptr_t, size_t>> ranges_;
 };
 
@@ -628,22 +610,17 @@ bool ensure_shellcore_patch_locked(bool enabled) {
     g_shellcore_stub_va = 0;
   }
 
-  auto hijacker = Hijacker::getHijacker(pid);
-  if (hijacker == nullptr) {
-    LOG_WARN("[120hz] failed to hijack SceShellCore pid=%d",
+  const auto eboot = onion::rtld::find_eboot_module(pid);
+  if (!eboot) {
+    LOG_WARN("[120hz] SceShellCore eboot missing for pid=%d",
              static_cast<int>(pid));
-    return false;
-  }
-  SharedLib *eboot = hijacker->getEboot();
-  if (eboot == nullptr) {
-    LOG_WARN("[120hz] SceShellCore eboot missing");
     return false;
   }
 
   // Check if an earlier OnionHEN instance already placed the stub in eh_frame.
-  const EhFrameInfo eh = eboot->getEhFrameInfo();
+  const onion::rtld::EhFrameRange &eh = eboot->eh_frame;
   const uintptr_t aligned_eh = eh.frame != 0 ? ((eh.frame + 15u) & ~15ull) : 0;
-  if (aligned_eh != 0 && eh.frameSize >= sizeof(kShellCoreStubTemplate) + 16) {
+  if (aligned_eh != 0 && eh.frame_size >= sizeof(kShellCoreStubTemplate) + 16) {
     uint32_t existing_magic = 0;
     if (read_proc_mem(pid, aligned_eh + kShellCoreMagicOffset, &existing_magic,
                       sizeof(existing_magic)) &&
@@ -665,14 +642,14 @@ bool ensure_shellcore_patch_locked(bool enabled) {
   if (!enabled)
     return true;
 
-  const SharedLibSection *text = eboot->getTextSection();
-  if (text == nullptr || text->start() == 0 || text->sectionLength() == 0) {
+  const onion::rtld::ModuleSection *text = eboot->find_text_section();
+  if (text == nullptr || text->start == 0 || text->length == 0) {
     LOG_WARN("[120hz] SceShellCore text section unavailable");
     return false;
   }
 
-  const uintptr_t text_start = text->start();
-  const size_t text_len = text->sectionLength();
+  const uintptr_t text_start = text->start;
+  const size_t text_len = text->length;
   if (mprotect_range(pid, text_start, text_len, kProtRwx) != 0) {
     LOG_WARN("[120hz] SceShellCore mprotect(RWX) failed errno=%d", errno);
     return false;
@@ -708,7 +685,7 @@ bool ensure_shellcore_patch_locked(bool enabled) {
   const uintptr_t orig_fn =
       static_cast<uintptr_t>(static_cast<int64_t>(call_site + 5) + orig_rel32);
 
-  ModuleSpace space(pid, eboot);
+  ModuleSpace space(pid, *eboot);
   const uintptr_t stub_va = space.allocate(sizeof(kShellCoreStubTemplate));
   if (stub_va == 0) {
     (void)mprotect_range(pid, text_start, text_len, kProtRx);
@@ -792,23 +769,19 @@ GamePatchAttemptResult try_hook_game_process(pid_t pid,
   if (ucc)
     (void)kernel_dynlib_handle(pid, "libSceVideodec2.sprx", &vdec2_handle);
 
-  auto hijacker = Hijacker::getHijacker(pid);
-  if (hijacker == nullptr)
-    return GamePatchAttemptResult::WaitingForModules;
-
-  UniquePtr<SharedLib> vo_lib = hijacker->getLib(static_cast<int>(vo_handle));
-  if (vo_lib == nullptr)
-    vo_lib = hijacker->getLib("libSceVideoOut.sprx");
-  if (vo_lib == nullptr)
+  auto vo_mod = onion::rtld::find_module_by_handle(pid, vo_handle);
+  if (!vo_mod)
+    vo_mod = onion::rtld::find_module_by_name(pid, "libSceVideoOut.sprx");
+  if (!vo_mod)
     return GamePatchAttemptResult::WaitingForModules;
 
   // Guard against double-patching VideoOut; if UCC Videodec2 appears later,
   // still attach Videodec2 hooks to the already-placed stub.
   uintptr_t existing_stub_va = 0;
-  const EhFrameInfo vo_eh = vo_lib->getEhFrameInfo();
+  const onion::rtld::EhFrameRange &vo_eh = vo_mod->eh_frame;
   const uintptr_t aligned_vo_eh =
       vo_eh.frame != 0 ? ((vo_eh.frame + 15u) & ~15ull) : 0;
-  if (aligned_vo_eh != 0 && vo_eh.frameSize >= sizeof(kVideoOutStubTemplate)) {
+  if (aligned_vo_eh != 0 && vo_eh.frame_size >= sizeof(kVideoOutStubTemplate)) {
     uint32_t magic = 0;
     if (read_proc_mem(pid, aligned_vo_eh + kVoMagicOffset, &magic,
                       sizeof(magic)) &&
@@ -821,18 +794,18 @@ GamePatchAttemptResult try_hook_game_process(pid_t pid,
                : GamePatchAttemptResult::Done;
 
   const uintptr_t open_va = resolve_module_export(
-      pid, vo_handle, vo_lib.get(), "sceVideoOutOpen", "Up36PTk687E");
+      pid, vo_handle, &(*vo_mod), "sceVideoOutOpen", "Up36PTk687E");
   const uintptr_t regbuf_va =
-      resolve_module_export(pid, vo_handle, vo_lib.get(),
+      resolve_module_export(pid, vo_handle, &(*vo_mod),
                             "sceVideoOutRegisterBuffers", "w3BY+tAEiQY");
   const uintptr_t supported_va =
-      resolve_module_export(pid, vo_handle, vo_lib.get(),
+      resolve_module_export(pid, vo_handle, &(*vo_mod),
                             "sceVideoOutIsOutputSupported", "Nv8c-Kb+DUM");
   const uintptr_t configure_va =
-      resolve_module_export(pid, vo_handle, vo_lib.get(),
+      resolve_module_export(pid, vo_handle, &(*vo_mod),
                             "sceVideoOutConfigureOutput", "w0hLuNarQxY");
   const uintptr_t fliprate_va =
-      resolve_module_export(pid, vo_handle, vo_lib.get(),
+      resolve_module_export(pid, vo_handle, &(*vo_mod),
                             "sceVideoOutSetFlipRate", "CBiu4mCE1DA");
 
   if (open_va == 0 || regbuf_va == 0 || supported_va == 0 ||
@@ -842,7 +815,7 @@ GamePatchAttemptResult try_hook_game_process(pid_t pid,
     return GamePatchAttemptResult::Failed;
   }
 
-  ModuleSpace vo_space(pid, vo_lib.get());
+  ModuleSpace vo_space(pid, *vo_mod);
   const uintptr_t stub_va =
       existing_stub_va != 0 ? existing_stub_va
                             : vo_space.allocate(sizeof(kVideoOutStubTemplate));
@@ -852,6 +825,8 @@ GamePatchAttemptResult try_hook_game_process(pid_t pid,
     return GamePatchAttemptResult::Failed;
   }
 
+  std::vector<onion::rtld::LoadedModule> all_modules;
+  bool modules_loaded = false;
   std::vector<InlineHookSpec> vo_hooks;
   HookMode open_mode = HookMode::None;
   HookMode regbuf_mode = HookMode::None;
@@ -862,7 +837,8 @@ GamePatchAttemptResult try_hook_game_process(pid_t pid,
     open_hook.hook_va = stub_va + kVoHookOpenOffset;
     open_hook.tramp_va = vo_space.allocate(ONION_X64_TRAMPOLINE_CAPACITY);
     open_hook.orig_slot_offset = kVoOrigOpenOffset;
-    if (prepare_hook_spec(pid, *hijacker, vo_handle, open_hook)) {
+    if (prepare_hook_spec(pid, all_modules, modules_loaded, vo_handle,
+                          open_hook)) {
       open_mode = open_hook.mode;
       vo_hooks.push_back(open_hook);
     }
@@ -873,7 +849,8 @@ GamePatchAttemptResult try_hook_game_process(pid_t pid,
     regbuf_hook.hook_va = stub_va + kVoHookRegBufOffset;
     regbuf_hook.tramp_va = vo_space.allocate(ONION_X64_TRAMPOLINE_CAPACITY);
     regbuf_hook.orig_slot_offset = kVoOrigRegBufOffset;
-    if (prepare_hook_spec(pid, *hijacker, vo_handle, regbuf_hook)) {
+    if (prepare_hook_spec(pid, all_modules, modules_loaded, vo_handle,
+                          regbuf_hook)) {
       regbuf_mode = regbuf_hook.mode;
       vo_hooks.push_back(regbuf_hook);
     }
@@ -891,22 +868,21 @@ GamePatchAttemptResult try_hook_game_process(pid_t pid,
     }
   }
 
-  UniquePtr<SharedLib> vdec2_lib = nullptr;
   std::unique_ptr<ModuleSpace> vdec2_space;
   std::vector<InlineHookSpec> vdec2_hooks;
   if (ucc && vdec2_handle != 0 && fliprate_va != 0) {
-    vdec2_lib = hijacker->getLib(static_cast<int>(vdec2_handle));
-    if (vdec2_lib == nullptr)
-      vdec2_lib = hijacker->getLib("libSceVideodec2.sprx");
-    if (vdec2_lib != nullptr) {
+    auto vdec2_mod = onion::rtld::find_module_by_handle(pid, vdec2_handle);
+    if (!vdec2_mod)
+      vdec2_mod = onion::rtld::find_module_by_name(pid, "libSceVideodec2.sprx");
+    if (vdec2_mod) {
       const uintptr_t create_va = resolve_module_export(
-          pid, vdec2_handle, vdec2_lib.get(), "sceVideodec2CreateDecoder",
+          pid, vdec2_handle, &(*vdec2_mod), "sceVideodec2CreateDecoder",
           "CNNRoRYd8XI");
       const uintptr_t delete_va = resolve_module_export(
-          pid, vdec2_handle, vdec2_lib.get(), "sceVideodec2DeleteDecoder",
+          pid, vdec2_handle, &(*vdec2_mod), "sceVideodec2DeleteDecoder",
           "jwImxXRGSKA");
       if (create_va != 0 && delete_va != 0) {
-        vdec2_space = std::make_unique<ModuleSpace>(pid, vdec2_lib.get());
+        vdec2_space = std::make_unique<ModuleSpace>(pid, *vdec2_mod);
         InlineHookSpec create_hook{};
         create_hook.name = "sceVideodec2CreateDecoder";
         create_hook.fn_va = create_va;
@@ -923,8 +899,10 @@ GamePatchAttemptResult try_hook_game_process(pid_t pid,
             vdec2_space->allocate(ONION_X64_TRAMPOLINE_CAPACITY);
         delete_hook.orig_slot_offset = kVoOrigVdecDeleteOffset;
 
-        if (prepare_hook_spec(pid, *hijacker, vdec2_handle, create_hook) &&
-            prepare_hook_spec(pid, *hijacker, vdec2_handle, delete_hook) &&
+        if (prepare_hook_spec(pid, all_modules, modules_loaded, vdec2_handle,
+                              create_hook) &&
+            prepare_hook_spec(pid, all_modules, modules_loaded, vdec2_handle,
+                              delete_hook) &&
             vdec2_space->ensure_rwx_all()) {
           vdec2_hooks.push_back(create_hook);
           vdec2_hooks.push_back(delete_hook);

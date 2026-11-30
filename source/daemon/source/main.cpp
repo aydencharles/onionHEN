@@ -130,7 +130,6 @@ uint64_t p_syscall = 0;
 char _end[1] = {};
 int fd = -1;
 static constexpr auto DEFAULT_PRIORITY = 256;
-uintptr_t kernel_base = 0;
 
 // Function declarations
 int launch_app(const char *title_id);
@@ -339,9 +338,6 @@ int main() {
           sys_ver.version);
 
   install_crash_handlers();
-
-  payload_args_t* args = payload_get_args();
-  kernel_base = args->kdata_base_addr;
 
   LOG_INFO("=========== starting OnionHEN (0x%X) ... ===========", fw_ver);
   (void)sceKernelMprotect(&buz[0], 100, 0x7); // probe mprotect / kstuff state

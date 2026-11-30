@@ -104,13 +104,16 @@ public:
 
   void ensure_dirs() const;
 
-  /** Export all games that have installed XML patches under patches/xml/. */
+  /** Serialize all games that have installed XML patches under patches/xml/. */
+  int serialize_installed_games(std::string &out_json) const;
   int export_installed_games(const std::string &out_path) const;
 
   /**
-   * Export matching XML patches for request.game (both Browse and Runtime
+   * Serialize/export matching XML patches for request.game (both Browse and Runtime
    * produce canToggle=true because XML patches have persistent pre-launch state).
    */
+  int serialize_game_patches(const CheatRequest &request,
+                             std::string &out_json);
   int export_game_patches(const CheatRequest &request,
                         const std::string &out_path);
 

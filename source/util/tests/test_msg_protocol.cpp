@@ -13,12 +13,15 @@ static int test_ipc_paths_and_magic(void) {
   TEST_ASSERT_STREQ("/tmp/onionhen/ipc/util_service", UTIL_IPC_SOC);
   TEST_ASSERT_STREQ("/tmp/onionhen/ipc/plugin_service",
                     ONION_SYSTEM_TMP_PLUGIN_SOCKET);
-  TEST_ASSERT_EQ_INT(0x1000, DAEMON_BUFF_MAX);
+  TEST_ASSERT_STREQ("/tmp/onionhen/ipc/shellui_plugin_bridge",
+                    ONION_SYSTEM_TMP_SHELLUI_PLUGIN_SOCKET);
 
-  IPCMessage msg{};
-  TEST_ASSERT_EQ_INT(0xDEADBABE, msg.magic);
-  TEST_ASSERT_EQ_INT(0, msg.error);
-  TEST_ASSERT_EQ_U64(sizeof(msg.msg), (unsigned long long)DAEMON_BUFF_MAX);
+  TEST_ASSERT_EQ_U64(0x50494E4Fu, onion::wire::kMagic);
+  TEST_ASSERT_EQ_INT(1, onion::wire::kVersion);
+  TEST_ASSERT_EQ_U64(24u, onion::wire::kHeaderSize);
+  TEST_ASSERT_EQ_U64(16u * 1024u * 1024u, onion::wire::kMaxDaemonPayloadSize);
+  TEST_ASSERT_EQ_U64(512u * 1024u, onion::wire::kMaxPluginPayloadSize);
+  TEST_ASSERT_EQ_U64(16u * 1024u * 1024u, onion::wire::kMaxBridgePayloadSize);
   return 0;
 }
 
@@ -121,14 +124,48 @@ static int test_ipc_ret_distinct(void) {
   return 0;
 }
 
-static int test_message_pod_layout(void) {
-  IPCMessage a{};
-  a.cmd = BREW_ENABLE_TOOLBOX;
-  a.error = 1;
-  std::snprintf(a.msg, sizeof(a.msg), "%s", R"({"titleId":"ETAH00002"})");
-  TEST_ASSERT_TRUE(std::strstr(a.msg, "ETAH00002") != nullptr);
-  TEST_ASSERT_EQ_U64(static_cast<unsigned>(BREW_ENABLE_TOOLBOX),
-                     static_cast<unsigned>(a.cmd));
+static int test_unified_wire_header_roundtrip(void) {
+  using onion::wire::Channel;
+  using onion::wire::FrameHeader;
+
+  uint8_t raw[onion::wire::kHeaderSize]{};
+  FrameHeader in{};
+  in.channel = Channel::DaemonRpc;
+  in.command = static_cast<uint32_t>(BREW_ENABLE_TOOLBOX);
+  in.request_id = 0x12345678u;
+  in.status = -12;
+  in.payload_size = 262144u;
+  TEST_ASSERT_TRUE(onion::wire::encode_header(in, raw));
+
+  FrameHeader out{};
+  TEST_ASSERT_TRUE(onion::wire::decode_header(
+      raw, Channel::DaemonRpc, onion::wire::kMaxDaemonPayloadSize, out));
+  TEST_ASSERT_EQ_U64(in.command, out.command);
+  TEST_ASSERT_EQ_U64(in.request_id, out.request_id);
+  TEST_ASSERT_EQ_INT(-12, out.status);
+  TEST_ASSERT_EQ_U64(262144u, out.payload_size);
+
+  /* Cross-channel confusion is rejected. */
+  TEST_ASSERT_TRUE(!onion::wire::decode_header(
+      raw, Channel::PluginSession, onion::wire::kMaxPluginPayloadSize, out));
+  TEST_ASSERT_TRUE(!onion::wire::decode_header(
+      raw, Channel::PluginBridge, onion::wire::kMaxBridgePayloadSize, out));
+
+  /* Oversize payload_size is rejected on both encode and decode. */
+  FrameHeader huge = in;
+  huge.payload_size = onion::wire::kMaxDaemonPayloadSize + 1u;
+  TEST_ASSERT_TRUE(!onion::wire::encode_header(huge, raw));
+  TEST_ASSERT_TRUE(!onion::wire::decode_header(
+      raw, Channel::DaemonRpc, 65536u, out));
+
+  /* Corrupted magic / version / channel fail closed. */
+  raw[0] ^= 0xFFu;
+  TEST_ASSERT_TRUE(!onion::wire::decode_header(
+      raw, Channel::DaemonRpc, onion::wire::kMaxDaemonPayloadSize, out));
+  raw[0] ^= 0xFFu;
+  raw[4] = 99u;
+  TEST_ASSERT_TRUE(!onion::wire::decode_header(
+      raw, Channel::DaemonRpc, onion::wire::kMaxDaemonPayloadSize, out));
   return 0;
 }
 
@@ -152,7 +189,8 @@ extern "C" int test_msg_protocol_suite(void) {
   failures += onion_test_run("special_cmds_stable", test_special_commands_stable);
   failures += onion_test_run("plugin_cmds_stable", test_plugin_commands_stable);
   failures += onion_test_run("ipc_ret_distinct", test_ipc_ret_distinct);
-  failures += onion_test_run("message_pod_layout", test_message_pod_layout);
+  failures += onion_test_run("unified_wire_header_roundtrip",
+                             test_unified_wire_header_roundtrip);
   failures += onion_test_run("ipc_format_reply_body", test_ipc_format_reply_body);
   return failures;
 }

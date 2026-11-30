@@ -125,7 +125,7 @@ CheatService ──► Repository / ParserFactory / Applier ──► util_platf
 |------|----------|----------|------|
 | main | `main` | 进程 | 保活 |
 | IPC accept | `IPC_loop` | 常驻 | accept Unix 连接 |
-| IPC client | `ipc_client`（每连接一个，detach） | 连接级 | 读 `IPCMessage` → `handleIPC` |
+| IPC client | `ipc_client`（每连接一个，detach） | 连接级 | 读 `onion::wire::FrameHeader` + 变长载荷 → `handle_ipc` |
 | IP poll | `start_ip_thread` | 常驻 | 刷新本机 IP 字符串 |
 | Cheat sync | `CheatSyncService::start` | 单次任务 | HTTPS 下载、解压与安装 catalog |
 
@@ -137,18 +137,14 @@ CheatService ──► Repository / ParserFactory / Applier ──► util_platf
 
 ### 5.1 报文
 
-定义见 `source/include/msg.hpp`：
+定义见 `source/include/onion/ipc_wire.hpp` 与 `source/include/msg.hpp`：
 
 ```text
-struct IPCMessage {
-  int magic = 0xDEADBABE;
-  DaemonCommands cmd;
-  int error;
-  char msg[0x1000];   // JSON 入参 / 文本出参
-};
+24B FrameHeader ('ONIP', version=1, Channel::DaemonRpc, command, request_id, status, payload_size)
++ payload_size 字节变长 JSON 载荷（最高 16 MiB）
 ```
 
-服务端：`networkListen(UTIL_IPC_SOC)` → accept → 校验 magic → `handleIPC(client, json, cmd)` → `reply(error, out_var)`。
+服务端：`ipc_network_listen(UTIL_IPC_SOC)` → accept → 校验 24B `FrameHeader` 与 `request_id` → `handle_ipc(client, json, cmd)` → `reply(error, out_var)`（回传相同 `request_id`）。
 
 ### 5.2 util 命令表（`BREW_UTIL_*`）
 
@@ -161,7 +157,7 @@ struct IPCMessage {
 | `UNUSED_DPI_TOGGLE` / `UNUSED_DPI_STATUS` | 仅保留旧版 IPC 数值 | 不处理 |
 | `SET_SYSTEM_LANG` | 推送系统语言变化（daemon 轮询） | util 刷新 SCE 语言与通知语言 |
 | `GET_GAME_VER` | 游戏版本字符串 | param.json / param.sfo（msg 内实现） |
-| `GET_GAME_CHEAT` | 导出金手指列表 JSON 文件路径 | `CheatService::exportList` |
+| `GET_GAME_CHEAT` | 直接通过变长 IPC 返回金手指列表 JSON | `CheatService::serialize_list` |
 | `TOGGLE_CHEAT` | 开关某条金手指 | `CheatService::toggle` |
 | `DOWNLOAD_CHEATS` | 后台 HTTPS ZIP 下载 → 定向解压 → flatten | `CheatSyncService` + 现有 flatten |
 | `CHEAT_SYNC_STATUS` | 上次/正在进行的同步快照 | `CheatSyncService::status` |
@@ -187,11 +183,11 @@ util handleIPC ──► param.json / sfo ──► version 字符串
   │
   │ GET_GAME_CHEAT(mode, tid, version, [pid, appid, process, generation])
   ▼
-cheat_service_export_list
+CheatService::serialize_list
   │  Browse: title/version; Runtime: title/version/process + source identity
-  │  load + parse → 写带请求 ID 的 /user/data/OnionHEN/<tid>_cheats_* 文件
+  │  load + parse → 内存态序列化 JSON 并经变长 IPC 直接返回
   ▼
-ShellUI 读列表 JSON；只有 Runtime 响应可切换
+ShellUI 直接解析响应 JSON；只有 Runtime 响应可切换
   │
   │ TOGGLE_CHEAT(session_id, cheat_key, enabled)
   ▼

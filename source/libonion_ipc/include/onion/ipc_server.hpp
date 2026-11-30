@@ -19,13 +19,16 @@ along with this program; see the file COPYING. If not, see
 #include <msg.hpp>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
+#include <span>
 #include <string>
+#include <vector>
 
 // ---------------------------------------------------------------------------
 // Shared daemon-side Unix IPC transport.
 //
 // Architecture:
-//   wire protocol  →  msg.hpp (IPCMessage, paths, commands)
+//   wire protocol  →  onion/ipc_wire.hpp (FrameHeader) + msg.hpp (paths, commands)
 //   transport      →  this module (listen / accept / recv / send / loop)
 //   business       →  process handle_ipc (daemon vs util command tables)
 //
@@ -39,6 +42,7 @@ struct IpcClientArgs {
   std::string ip;
   int socket = -1;
   int cl_nmb = 0;
+  uint32_t request_id = 0;
 };
 
 using IpcCommandHandler = void (*)(IpcClientArgs *client, std::string &msg,
@@ -68,17 +72,17 @@ int ipc_network_send_full(int socket_fd, const void *buffer, int32_t size);
 int ipc_network_send(int socket_fd, void *buffer, int32_t size);
 int ipc_network_close(int socket_fd);
 
+/** Send a 24-byte unified wire header followed by `payload` bytes. */
+bool ipc_send_frame(int socket_fd, const wire::FrameHeader &header,
+                    std::span<const uint8_t> payload,
+                    uint32_t max_payload_size = wire::kMaxDaemonPayloadSize);
+
+/** Receive a 24-byte unified wire header and its exact `payload_size` bytes. */
+bool ipc_recv_frame(int socket_fd, wire::Channel expected_channel,
+                    uint32_t max_payload_size, wire::FrameHeader &header_out,
+                    std::vector<uint8_t> &payload_out);
+
 // --- pure wire helpers (host-testable) ---
-
-/** True when nbytes matches a full IPCMessage frame. */
-inline bool ipc_frame_is_complete(int nbytes) {
-  return nbytes == static_cast<int>(sizeof(IPCMessage));
-}
-
-/** Force trailing NUL on the payload buffer (msg is char[DAEMON_BUFF_MAX]). */
-inline void ipc_message_force_nul(IPCMessage &msg) {
-  msg.msg[sizeof(msg.msg) - 1] = '\0';
-}
 
 /** Escape one JSON string value using cJSON, without surrounding quotes. */
 std::string ipc_json_escape(const std::string &in);

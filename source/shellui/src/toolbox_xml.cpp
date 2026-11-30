@@ -117,30 +117,6 @@ void append_payload_entry(const std::string& directory,
   g_ui.payloads_list.push_back(std::move(entry));
 }
 
-std::string read_file_to_string(const char* path) {
-  struct stat st {};
-  if (stat(path, &st) == -1 || st.st_size <= 0) {
-    LOG_ERROR("Unable to stat file %s", path);
-    return {};
-  }
-
-  const int fd = open(path, O_RDONLY);
-  if (fd < 0) {
-    LOG_ERROR("Error reading %s file!", path);
-    return {};
-  }
-
-  std::string buf(static_cast<size_t>(st.st_size), '\0');
-  const ssize_t n = read(fd, buf.data(), buf.size());
-  close(fd);
-
-  if (n < 0 || static_cast<size_t>(n) != buf.size()) {
-    LOG_ERROR("read failed for %s", path);
-    return {};
-  }
-  return buf;
-}
-
 std::string join_authors(cJSON* root) {
   std::unordered_set<std::string> seen;
   std::string joined;
@@ -516,7 +492,6 @@ void generate_cheats_xml(std::string& new_xml, std::string& not_open_tid,
       show_while_not_open ? not_open_tid : running_tid;
   IPC_Client& client = IPC_Client::get_instance(true);
 
-  std::string cheat_path;
   onion_bigapp_process_t process{};
   int process_result = -1;
   if (g_ui.is_current_game_open) {
@@ -541,12 +516,11 @@ void generate_cheats_xml(std::string& new_xml, std::string& not_open_tid,
   const std::string mode = runtime_request ? "runtime" : "browse";
   const int cheat_pid = runtime_request ? process.pid : 0;
   std::string json_string;
-  if (client.get_game_cheats(target_tid, cheat_path, mode, cheat_pid,
-                           runtime_request ? process.appid : 0,
-                           runtime_request ? process.process_name : "",
-                           runtime_request ? process.session_generation : 0)) {
-    json_string = read_file_to_string(cheat_path.c_str());
-    unlink(cheat_path.c_str());
+  if (!client.get_game_cheats(target_tid, json_string, mode, cheat_pid,
+                              runtime_request ? process.appid : 0,
+                              runtime_request ? process.process_name : "",
+                              runtime_request ? process.session_generation : 0)) {
+    json_string.clear();
   }
 
   onion_cjson::Root res_json(json_string);
@@ -614,16 +588,14 @@ static void render_game_patches_page(std::string& new_xml,
       (process_result == 0 || process_result == -2);
 
   IPC_Client& client = IPC_Client::get_instance(true);
-  std::string patch_path;
   std::string json_string;
-  if (client.get_game_patches(target_tid, patch_path,
-                            runtime_request ? "runtime" : "browse",
-                            runtime_request ? process.pid : 0,
-                            runtime_request ? process.appid : 0,
-                            runtime_request ? process.process_name : "",
-                            runtime_request ? process.session_generation : 0)) {
-    json_string = read_file_to_string(patch_path.c_str());
-    unlink(patch_path.c_str());
+  if (!client.get_game_patches(
+          target_tid, json_string, runtime_request ? "runtime" : "browse",
+          runtime_request ? process.pid : 0,
+          runtime_request ? process.appid : 0,
+          runtime_request ? process.process_name : "",
+          runtime_request ? process.session_generation : 0)) {
+    json_string.clear();
   }
 
   onion_cjson::Root res_json(json_string);
@@ -730,11 +702,9 @@ void generate_patches_xml(std::string& new_xml, std::string& not_open_tid,
 
   /* No game running: list every game that has XML patches in /data/OnionHEN/patches/xml/. */
   IPC_Client& client = IPC_Client::get_instance(true);
-  std::string list_path;
   std::string json_string;
-  if (client.list_patch_games(list_path)) {
-    json_string = read_file_to_string(list_path.c_str());
-    unlink(list_path.c_str());
+  if (!client.list_patch_games(json_string)) {
+    json_string.clear();
   }
 
   ps5ui::Page page(list_id, toolbox_i18n::tr("patches.link"));

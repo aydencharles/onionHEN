@@ -201,6 +201,14 @@ static int test_xml_patch_lifecycle_and_auto_apply(void) {
       xml_dir, state_dir, &runtime,
       [&](pid_t) { return alive; }, /*wait_timeout_ms=*/50, /*poll_ms=*/5);
 
+  /* Direct in-memory serialization produces identical JSON with zero files written. */
+  std::string inline_games_json;
+  TEST_ASSERT_EQ_INT(0, service.serialize_installed_games(inline_games_json));
+  onion_cjson::Root inline_games_root(inline_games_json);
+  TEST_ASSERT_TRUE(inline_games_root);
+  TEST_ASSERT_EQ_INT(
+      2, cJSON_GetArraySize(cJSON_GetObjectItem(inline_games_root.get(), "games")));
+
   /* Installed games list exposes both TitleIDs from upstream XML. */
   const std::string games_json = tmp + "/games.json";
   TEST_ASSERT_EQ_INT(0, service.export_installed_games(games_json));
@@ -213,6 +221,14 @@ static int test_xml_patch_lifecycle_and_auto_apply(void) {
   CheatRequest browse_req;
   browse_req.mode = CheatViewMode::Browse;
   browse_req.game = {"PPSA05684", "01.000.000"};
+  std::string inline_patches_json;
+  TEST_ASSERT_EQ_INT(0,
+                     service.serialize_game_patches(browse_req, inline_patches_json));
+  onion_cjson::Root inline_patches_root(inline_patches_json);
+  TEST_ASSERT_TRUE(inline_patches_root);
+  TEST_ASSERT_EQ_INT(
+      2, cJSON_GetArraySize(cJSON_GetObjectItem(inline_patches_root.get(), "patches")));
+
   const std::string list_json = tmp + "/patches.json";
   TEST_ASSERT_EQ_INT(0, service.export_game_patches(browse_req, list_json));
   onion_cjson::Root list_root(read_text(list_json));
@@ -394,15 +410,17 @@ static int test_cheat_service_session_isolation_and_exit_safety(void) {
   std::set<pid_t> live_pids{501, 502};
   CheatService service(&rt, [&](pid_t p) { return live_pids.count(p) > 0; });
 
-  /* 1. Start runtime session on launcher.elf (pid=501) and enable its cheat. */
+  /* 1. Start runtime session on launcher.elf (pid=501) via in-memory serialize_list
+   * (zero temp files needed) and enable its cheat. */
   CheatRequest req_launcher;
   req_launcher.mode = CheatViewMode::Runtime;
   req_launcher.game = {"PPSA99100", "01.000.000"};
   req_launcher.process = ProcessIdentity{501, 1, "launcher.elf", 1};
-  const std::string out1 = tmp + "/list1.json";
-  TEST_ASSERT_EQ_INT(0, service.export_list(req_launcher, out1));
-  onion_cjson::Root root1(read_text(out1));
+  std::string inline_cheat_json;
+  TEST_ASSERT_EQ_INT(0, service.serialize_list(req_launcher, inline_cheat_json));
+  onion_cjson::Root root1(inline_cheat_json);
   TEST_ASSERT_TRUE(root1);
+  const std::string out1 = tmp + "/list1.json";
   const std::string session1 =
       onion_cjson::string_item(root1.get(), "sessionId", "");
   cJSON *cheats1 = cJSON_GetObjectItem(root1.get(), "cheats");

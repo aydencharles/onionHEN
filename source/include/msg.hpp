@@ -5,12 +5,12 @@
 #include <sys/mman.h>
 #include <string>
 #include <sys/param.h>
+#include <onion/ipc_wire.hpp>
 #include <onion/system_tmp.h>
 
 #define INVAIL -1
 #define CRIT_IPC_SOC ONION_SYSTEM_TMP_CRIT_SOCKET
 #define UTIL_IPC_SOC ONION_SYSTEM_TMP_UTIL_SOCKET
-#define DAEMON_BUFF_MAX 0x1000
 
 
 enum class IPC_Ret : int {
@@ -121,10 +121,3 @@ enum DaemonCommands : unsigned int {
 #define ONION_CTRL_TCP_MAGIC 0x4F4E494Fu
 /** TCP cmd: full stack shutdown (util + ShellUI + daemon). */
 #define ONION_CTRL_TCP_CMD_SHUTDOWN 1u
-
-struct IPCMessage {
-  int magic = 0xDEADBABE;
-  enum DaemonCommands cmd;
-  int error = 0;
-  char msg[DAEMON_BUFF_MAX];
-};

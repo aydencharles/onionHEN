@@ -32,6 +32,7 @@ along with this program; see the file COPYING. If not, see
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace onion {
@@ -41,6 +42,18 @@ constexpr size_t kMaxIpcClients = 64;
 
 std::mutex g_active_clients_mutex;
 std::map<const IpcServerOptions *, std::unordered_set<int>> g_active_clients;
+std::unordered_map<int, uint32_t> g_active_request_ids;
+
+void set_active_request_id(int socket_fd, uint32_t request_id) {
+  std::lock_guard<std::mutex> lock(g_active_clients_mutex);
+  g_active_request_ids[socket_fd] = request_id;
+}
+
+uint32_t current_active_request_id(int socket_fd) {
+  std::lock_guard<std::mutex> lock(g_active_clients_mutex);
+  const auto it = g_active_request_ids.find(socket_fd);
+  return it == g_active_request_ids.end() ? 0u : it->second;
+}
 
 bool register_active_client(const IpcServerOptions *opts, int socket_fd) {
   std::lock_guard<std::mutex> lock(g_active_clients_mutex);
@@ -54,6 +67,7 @@ bool register_active_client(const IpcServerOptions *opts, int socket_fd) {
 
 void unregister_active_client(const IpcServerOptions *opts, int socket_fd) {
   std::lock_guard<std::mutex> lock(g_active_clients_mutex);
+  g_active_request_ids.erase(socket_fd);
   auto it = g_active_clients.find(opts);
   if (it == g_active_clients.end()) {
     return;
@@ -95,29 +109,54 @@ void *client_thread(void *arg) {
   LOG_DEBUG("[%s] Thread created for Socket %i", tag, client->socket);
 
   while (true) {
-    IPCMessage ipcMessage{};
-    const int readSize = ipc_network_recv_full(client->socket, &ipcMessage,
-                                               static_cast<int32_t>(sizeof(ipcMessage)));
-    if (readSize <= 0) {
+    uint8_t header_bytes[wire::kHeaderSize]{};
+    const int hdr_read = ipc_network_recv_full(
+        client->socket, header_bytes, static_cast<int32_t>(sizeof(header_bytes)));
+    if (hdr_read <= 0) {
       break;
     }
-    if (!ipc_frame_is_complete(readSize)) {
-      LOG_DEBUG("[%s][client %i] short frame %d (want %zu)", tag, client->cl_nmb,
-           readSize, sizeof(ipcMessage));
+    if (hdr_read != static_cast<int>(sizeof(header_bytes))) {
+      LOG_DEBUG("[%s][client %i] short header %d (want %zu)", tag,
+                client->cl_nmb, hdr_read, sizeof(header_bytes));
       break;
     }
-    ipc_message_force_nul(ipcMessage);
 
-    if (ipcMessage.magic == static_cast<int>(0xDEADBABE)) {
-      std::string message = ipcMessage.msg;
-      if (handler) {
-        handler(client, message, ipcMessage.cmd);
+    wire::FrameHeader req_header{};
+    if (!wire::decode_header(header_bytes, wire::Channel::DaemonRpc,
+                             wire::kMaxDaemonPayloadSize, req_header) ||
+        req_header.request_id == 0) {
+      LOG_ERROR("[%s][client %i] invalid IPC wire header", tag, client->cl_nmb);
+      wire::FrameHeader err_hdr{};
+      err_hdr.channel = wire::Channel::DaemonRpc;
+      err_hdr.command = opts ? static_cast<uint32_t>(opts->reply_cmd) : 0u;
+      err_hdr.request_id = req_header.request_id;
+      err_hdr.status = static_cast<int32_t>(IPC_Ret::INVALID);
+      const std::string err_body = ipc_format_reply_body(true, "invalid frame");
+      err_hdr.payload_size = static_cast<uint32_t>(err_body.size());
+      (void)ipc_send_frame(
+          client->socket, err_hdr,
+          std::span<const uint8_t>(
+              reinterpret_cast<const uint8_t *>(err_body.data()),
+              err_body.size()));
+      break;
+    }
+
+    std::string message(req_header.payload_size, '\0');
+    if (req_header.payload_size > 0) {
+      const int body_read = ipc_network_recv_full(
+          client->socket, message.data(),
+          static_cast<int32_t>(req_header.payload_size));
+      if (body_read != static_cast<int>(req_header.payload_size)) {
+        LOG_DEBUG("[%s][client %i] short payload %d (want %u)", tag,
+                  client->cl_nmb, body_read, req_header.payload_size);
+        break;
       }
-    } else {
-      LOG_ERROR("[%s][client %i] Invalid magic number", tag, client->cl_nmb);
-      ipcMessage.error = -1;
-      ipc_network_send_full(client->socket, &ipcMessage,
-                            static_cast<int32_t>(sizeof(ipcMessage)));
+    }
+
+    client->request_id = req_header.request_id;
+    set_active_request_id(client->socket, req_header.request_id);
+    if (handler) {
+      handler(client, message, static_cast<DaemonCommands>(req_header.command));
     }
   }
 
@@ -248,6 +287,60 @@ int ipc_network_send_full(int socket_fd, const void *buffer, int32_t size) {
 
 int ipc_network_close(int socket_fd) { return close(socket_fd); }
 
+bool ipc_send_frame(int socket_fd, const wire::FrameHeader &header,
+                    std::span<const uint8_t> payload,
+                    uint32_t max_payload_size) {
+  if (socket_fd < 0 || payload.size() != header.payload_size ||
+      header.payload_size > max_payload_size) {
+    return false;
+  }
+  uint8_t header_bytes[wire::kHeaderSize]{};
+  if (!wire::encode_header(header, header_bytes, max_payload_size)) {
+    return false;
+  }
+  if (ipc_network_send_full(socket_fd, header_bytes,
+                            static_cast<int32_t>(sizeof(header_bytes))) !=
+      static_cast<int>(sizeof(header_bytes))) {
+    return false;
+  }
+  if (payload.empty()) {
+    return true;
+  }
+  return ipc_network_send_full(socket_fd, payload.data(),
+                               static_cast<int32_t>(payload.size())) ==
+         static_cast<int>(payload.size());
+}
+
+bool ipc_recv_frame(int socket_fd, wire::Channel expected_channel,
+                    uint32_t max_payload_size, wire::FrameHeader &header_out,
+                    std::vector<uint8_t> &payload_out) {
+  payload_out.clear();
+  if (socket_fd < 0) {
+    return false;
+  }
+  uint8_t header_bytes[wire::kHeaderSize]{};
+  if (ipc_network_recv_full(socket_fd, header_bytes,
+                            static_cast<int32_t>(sizeof(header_bytes))) !=
+      static_cast<int>(sizeof(header_bytes))) {
+    return false;
+  }
+  if (!wire::decode_header(header_bytes, expected_channel, max_payload_size,
+                           header_out)) {
+    return false;
+  }
+  if (header_out.payload_size == 0) {
+    return true;
+  }
+  payload_out.resize(header_out.payload_size);
+  if (ipc_network_recv_full(socket_fd, payload_out.data(),
+                            static_cast<int32_t>(payload_out.size())) !=
+      static_cast<int>(payload_out.size())) {
+    payload_out.clear();
+    return false;
+  }
+  return true;
+}
+
 std::string ipc_json_escape(const std::string &in) {
   const std::string quoted =
       onion_cjson::print_owned(cJSON_CreateString(in.c_str()));
@@ -270,26 +363,28 @@ std::string ipc_format_reply_body(bool error, const std::string &out_var) {
 void ipc_reply(int sender_socket, DaemonCommands reply_cmd, bool error,
                const std::string &out_var) {
   std::string body = ipc_format_reply_body(error, out_var);
-  if (body.empty() || body.size() >= DAEMON_BUFF_MAX) {
+  if (body.empty() || body.size() > wire::kMaxDaemonPayloadSize) {
     error = true;
-    body = ipc_format_reply_body(true, "IPC response too large");
+    body = ipc_format_reply_body(true, "IPC response exceeds max payload");
   }
 
-  IPCMessage outputMessage{};
-  outputMessage.magic = 0xDEADBABE;
-  outputMessage.cmd = reply_cmd;
-  outputMessage.error = error ? -1 : 0;
-  bzero(outputMessage.msg, sizeof(outputMessage.msg));
-  memcpy(outputMessage.msg, body.data(), body.size());
-  ipc_message_force_nul(outputMessage);
+  wire::FrameHeader header{};
+  header.channel = wire::Channel::DaemonRpc;
+  header.command = static_cast<uint32_t>(reply_cmd);
+  header.request_id = current_active_request_id(sender_socket);
+  header.status = error ? static_cast<int32_t>(IPC_Ret::INVALID) : 0;
+  header.payload_size = static_cast<uint32_t>(body.size());
 
-  if (outputMessage.error != 0) {
-    LOG_ERROR("IPC reply error: %d", outputMessage.error);
+  if (header.status != 0) {
+    LOG_ERROR("IPC reply error: %d", header.status);
   } else {
-    LOG_DEBUG("IPC reply ok");
+    LOG_DEBUG("IPC reply ok (%u bytes, req=%u)", header.payload_size,
+              header.request_id);
   }
-  ipc_network_send_full(sender_socket, &outputMessage,
-                        static_cast<int32_t>(sizeof(outputMessage)));
+  (void)ipc_send_frame(
+      sender_socket, header,
+      std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(body.data()),
+                               body.size()));
 }
 
 void *ipc_server_loop(void *options_ptr) {

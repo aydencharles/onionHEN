@@ -78,30 +78,26 @@ bool encode_frame_header(const FrameHeader &header,
       (header.type != MessageType::Snapshot &&
        header.type != MessageType::Action))
     return false;
-  std::fill(out.begin(), out.end(), uint8_t{0});
-  for (unsigned i = 0; i < 4; ++i)
-    out[i] = static_cast<uint8_t>(kMagic >> (i * 8));
-  out[4] = static_cast<uint8_t>(kVersion);
-  out[5] = static_cast<uint8_t>(kVersion >> 8);
-  const uint16_t type = static_cast<uint16_t>(header.type);
-  out[6] = static_cast<uint8_t>(type);
-  out[7] = static_cast<uint8_t>(type >> 8);
-  for (unsigned i = 0; i < 4; ++i)
-    out[8 + i] = static_cast<uint8_t>(header.payload_size >> (i * 8));
-  return true;
+  onion::wire::FrameHeader wire_hdr{};
+  wire_hdr.channel = onion::wire::Channel::PluginBridge;
+  wire_hdr.command = static_cast<uint32_t>(header.type);
+  wire_hdr.request_id = 0;
+  wire_hdr.status = 0;
+  wire_hdr.payload_size = header.payload_size;
+  return onion::wire::encode_header(wire_hdr, out, kMaxPayloadSize);
 }
 
 bool decode_frame_header(std::span<const uint8_t, kFrameHeaderSize> encoded,
                          FrameHeader &out) {
-  Reader reader{encoded};
-  uint32_t magic = 0, reserved = 0;
-  uint16_t version = 0, type = 0;
-  if (!reader.u32(magic) || !reader.u16(version) || !reader.u16(type) ||
-      !reader.u32(out.payload_size) || !reader.u32(reserved) ||
-      magic != kMagic || version != kVersion || reserved != 0 ||
-      out.payload_size > kMaxPayloadSize)
+  onion::wire::FrameHeader wire_hdr{};
+  if (!onion::wire::decode_header(
+          encoded, onion::wire::Channel::PluginBridge, kMaxPayloadSize, wire_hdr))
     return false;
-  out.type = static_cast<MessageType>(type);
+  if (wire_hdr.request_id != 0 || wire_hdr.status != 0 ||
+      wire_hdr.command > 0xFFFFu)
+    return false;
+  out.type = static_cast<MessageType>(wire_hdr.command);
+  out.payload_size = wire_hdr.payload_size;
   return out.type == MessageType::Snapshot || out.type == MessageType::Action;
 }
 

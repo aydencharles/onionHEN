@@ -34,18 +34,14 @@ extern "C" int unmount(const char *path, int flags);
 
 namespace {
 
-std::string plugin_inventory_page(size_t offset) {
-  constexpr size_t kPageSize = 8;
+std::string serialize_plugin_inventory() {
   const std::vector<onion::plugin::InventoryEntry> inventory =
       onion::daemon::plugins::inventory();
-  const size_t begin = std::min(offset, inventory.size());
-  const size_t end = std::min(begin + kPageSize, inventory.size());
 
   cJSON *root = cJSON_CreateObject();
   cJSON *items = cJSON_CreateArray();
   cJSON_AddItemToObject(root, "plugins", items);
-  for (size_t index = begin; index < end; ++index) {
-    const onion::plugin::InventoryEntry &entry = inventory[index];
+  for (const onion::plugin::InventoryEntry &entry : inventory) {
     cJSON *item = cJSON_CreateObject();
     cJSON_AddStringToObject(item, "id", entry.descriptor.plugin_id.c_str());
     cJSON_AddStringToObject(item, "version", entry.descriptor.version.c_str());
@@ -54,23 +50,16 @@ std::string plugin_inventory_page(size_t offset) {
     cJSON_AddBoolToObject(item, "auto_start", entry.auto_start());
     cJSON_AddItemToArray(items, item);
   }
-  cJSON_AddNumberToObject(root, "next",
-                          end < inventory.size() ? static_cast<double>(end)
-                                                 : -1.0);
   return onion_cjson::print_owned(root);
 }
 
-std::string sprx_inventory_page(size_t offset) {
-  constexpr size_t kPageSize = 4;
+std::string serialize_sprx_inventory() {
   const std::vector<onion::sprx::SprxInventoryEntry> inventory =
       onion::daemon::sprx_plugins::inventory();
-  const size_t begin = std::min(offset, inventory.size());
-  const size_t end = std::min(begin + kPageSize, inventory.size());
   cJSON *root = cJSON_CreateObject();
   cJSON *items = cJSON_CreateArray();
   cJSON_AddItemToObject(root, "sprx", items);
-  for (size_t index = begin; index < end; ++index) {
-    const onion::sprx::SprxInventoryEntry &entry = inventory[index];
+  for (const onion::sprx::SprxInventoryEntry &entry : inventory) {
     cJSON *item = cJSON_CreateObject();
     cJSON_AddStringToObject(item, "id", entry.id.c_str());
     cJSON_AddStringToObject(item, "path", entry.path.c_str());
@@ -92,9 +81,6 @@ std::string sprx_inventory_page(size_t offset) {
     cJSON_AddItemToObject(item, "dependencies", deps);
     cJSON_AddItemToArray(items, item);
   }
-  cJSON_AddNumberToObject(root, "next",
-                          end < inventory.size() ? static_cast<double>(end)
-                                                 : -1.0);
   return onion_cjson::print_owned(root);
 }
 
@@ -147,31 +133,11 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
     break;
   }
   case BREW_PLUGIN_LIST: {
-    const int offset = onion_cjson::int_item(my_json.get(), "offset", 0);
-    if (offset < 0) {
-      reply(sender_app, true, "invalid plugin inventory offset");
-      break;
-    }
-    const std::string page = plugin_inventory_page(static_cast<size_t>(offset));
-    if (page.size() >= DAEMON_BUFF_MAX) {
-      reply(sender_app, true, "plugin inventory page exceeds IPC frame");
-      break;
-    }
-    reply(sender_app, false, page);
+    reply(sender_app, false, serialize_plugin_inventory());
     break;
   }
   case BREW_SPRX_LIST: {
-    const int offset = onion_cjson::int_item(my_json.get(), "offset", 0);
-    if (offset < 0) {
-      reply(sender_app, true, "invalid SPRX inventory offset");
-      break;
-    }
-    const std::string page = sprx_inventory_page(static_cast<size_t>(offset));
-    if (page.size() >= DAEMON_BUFF_MAX) {
-      reply(sender_app, true, "SPRX inventory page exceeds IPC frame");
-      break;
-    }
-    reply(sender_app, false, page);
+    reply(sender_app, false, serialize_sprx_inventory());
     break;
   }
   case BREW_PLUGIN_START:

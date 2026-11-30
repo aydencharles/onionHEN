@@ -1,5 +1,6 @@
 #pragma once
 
+#include <onion/ipc_wire.hpp>
 #include <onion/plugin_ui.hpp>
 
 #include <cstddef>
@@ -11,10 +12,8 @@
 
 namespace onion::plugin_bridge {
 
-inline constexpr uint32_t kMagic = 0x4255494fu; /* 'OIUB' */
-inline constexpr uint16_t kVersion = 1;
-inline constexpr size_t kFrameHeaderSize = 16;
-inline constexpr size_t kMaxPayloadSize = 16u * 1024u * 1024u;
+inline constexpr size_t kFrameHeaderSize = onion::wire::kHeaderSize;
+inline constexpr size_t kMaxPayloadSize = onion::wire::kMaxBridgePayloadSize;
 inline constexpr size_t kMaxContributions = 256;
 inline constexpr uint32_t kUiActionEventId = 0x108;
 inline constexpr uint32_t kUiEventAbiVersion = 1;

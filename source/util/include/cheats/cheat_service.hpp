@@ -37,6 +37,7 @@ public:
   static CheatService &instance();
 
   void ensure_dir();
+  int serialize_list(const CheatRequest &request, std::string &out_json);
   int export_list(const CheatRequest &request, const std::string &out_path);
 
   int toggle(const std::string &session_id, const std::string &cheat_key,
@@ -59,9 +60,10 @@ private:
   };
 
   bool is_pid_alive(pid_t pid) const;
-  int write_list_json(const CheatListMetadata &metadata,
-                    const std::vector<std::unique_ptr<LoadedCheatFile>> &files,
-                    const std::string &out_path) const;
+  int format_list_json(
+      const CheatListMetadata &metadata,
+      const std::vector<std::unique_ptr<LoadedCheatFile>> &files,
+      std::string &out_json) const;
   int ensure_runtime_locked(const CheatRequest &request);
   bool disable_runtime_locked(const char *reason);
   void clear_runtime_locked(bool restore_memory);

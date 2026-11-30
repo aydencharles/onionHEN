@@ -154,27 +154,46 @@ bool IPC_Client::ipc_open_if_not_connected() {
   return ipc_open_connection();
 }
 
-int IPC_Client::send_frame_unlocked(const IPCMessage &msg) {
-  if (socket_fd_ < 0) {
-    return -1;
+uint32_t IPC_Client::next_request_id() noexcept {
+  uint32_t id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
+  if (id == 0) {
+    id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
   }
-  const int ret = onion::ipc_network_send_full(
-      socket_fd_, &msg, static_cast<int32_t>(sizeof(msg)));
-  if (ret < 0) {
-    LOG_ERROR("IPCSendData failed: %s", strerror(errno));
-  } else {
-    LOG_DEBUG("IPCSendData sent %i bytes", ret);
-  }
-  return ret;
+  return id;
 }
 
-int IPC_Client::recv_frame_unlocked(IPCMessage &msg, int recv_timeout_ms) {
-  bzero(msg.msg, sizeof(msg.msg));
+bool IPC_Client::send_request_unlocked(DaemonCommands cmd, uint32_t request_id,
+                                       std::string_view payload) {
+  if (socket_fd_ < 0 || payload.size() > onion::wire::kMaxDaemonPayloadSize) {
+    return false;
+  }
+  onion::wire::FrameHeader header{};
+  header.channel = onion::wire::Channel::DaemonRpc;
+  header.command = static_cast<uint32_t>(cmd);
+  header.request_id = request_id;
+  header.status = 0;
+  header.payload_size = static_cast<uint32_t>(payload.size());
+  const bool ok = onion::ipc_send_frame(
+      socket_fd_, header,
+      std::span<const uint8_t>(
+          reinterpret_cast<const uint8_t *>(payload.data()), payload.size()));
+  if (!ok) {
+    LOG_ERROR("IPCSendData failed: %s", strerror(errno));
+  } else {
+    LOG_DEBUG("IPCSendData sent cmd=0x%X req=%u bytes=%zu",
+              static_cast<unsigned>(cmd), request_id, payload.size());
+  }
+  return ok;
+}
+
+int IPC_Client::recv_response_unlocked(uint32_t expected_request_id,
+                                       std::string &ipc_msg,
+                                       int recv_timeout_ms) {
   if (socket_fd_ < 0) {
     return -1;
   }
 
-  struct timeval tv;
+  struct timeval tv {};
   if (recv_timeout_ms < 0) {
     recv_timeout_ms = recv_timeout_ms_.load(std::memory_order_relaxed);
   }
@@ -184,47 +203,39 @@ int IPC_Client::recv_frame_unlocked(IPCMessage &msg, int recv_timeout_ms) {
     return -1;
   }
 
-  LOG_DEBUG("Waiting for daemon response (%s)...",
-              util_daemon_ ? "util" : "crit");
-  const int ret = onion::ipc_network_recv_full(
-      socket_fd_, &msg, static_cast<int32_t>(sizeof(msg)));
-  if (ret < 0) {
-    LOG_ERROR("recv failed: %s", strerror(errno));
-    /* Drop the connection. The handler may still reply after SO_RCVTIMEO. */
-    ipc_close_connection();
-    return ret;
-  }
-  if (!onion::ipc_frame_is_complete(ret)) {
-    LOG_DEBUG("short IPC frame %d (want %zu)", ret, sizeof(msg));
+  LOG_DEBUG("Waiting for daemon response (%s, req=%u)...",
+            util_daemon_ ? "util" : "crit", expected_request_id);
+  onion::wire::FrameHeader header{};
+  std::vector<uint8_t> payload;
+  if (!onion::ipc_recv_frame(socket_fd_, onion::wire::Channel::DaemonRpc,
+                             onion::wire::kMaxDaemonPayloadSize, header,
+                             payload)) {
+    LOG_ERROR("recv failed or invalid frame: %s", strerror(errno));
     ipc_close_connection();
     return -1;
   }
-  onion::ipc_message_force_nul(msg);
-  return ret;
-}
-
-int IPC_Client::ipc_receive_data(IPCMessage &msg, std::string &ipc_msg,
-                                 int recv_timeout_ms) {
-  const int ret = recv_frame_unlocked(msg, recv_timeout_ms);
-  if (ret < 0) {
-    return ret;
+  if (header.request_id != expected_request_id) {
+    LOG_ERROR("IPC request_id mismatch: got %u expected %u", header.request_id,
+              expected_request_id);
+    ipc_close_connection();
+    return static_cast<int>(IPC_Ret::INVALID);
   }
-  LOG_DEBUG("Daemon returned: %i", msg.error);
 
-  const int reply_error = msg.error;
+  const int reply_error = header.status;
   if (reply_error != 0) {
     LOG_ERROR("Daemon returned an error: %i", reply_error);
   }
-
-  if (strlen(msg.msg) <= 2) {
+  if (payload.size() <= 2) {
     LOG_DEBUG("Daemon message is empty");
     return reply_error != 0 ? reply_error : -1;
   }
 
-  onion_cjson::Root j(msg.msg);
+  const std::string body(reinterpret_cast<const char *>(payload.data()),
+                         payload.size());
+  onion_cjson::Root j(body);
   if (!j) {
     LOG_ERROR("Failed to parse json: %s",
-                cJSON_GetErrorPtr() ? cJSON_GetErrorPtr() : "unknown error");
+              cJSON_GetErrorPtr() ? cJSON_GetErrorPtr() : "unknown error");
     return reply_error != 0 ? reply_error : -1;
   }
 
@@ -235,12 +246,8 @@ int IPC_Client::ipc_receive_data(IPCMessage &msg, std::string &ipc_msg,
   }
 
   ipc_msg = var;
-  LOG_DEBUG("Daemon IPC return obj: %s", ipc_msg.c_str());
+  LOG_DEBUG("Daemon IPC return obj (%zu bytes)", ipc_msg.size());
   return reply_error;
-}
-
-int IPC_Client::ipc_send_data(const IPCMessage &msg) {
-  return send_frame_unlocked(msg);
 }
 
 int IPC_Client::ipc_close_connection() {
@@ -258,12 +265,7 @@ bool IPC_Client::ipc_send_command(DaemonCommands cmd, std::string &ipc_msg1,
   std::string json;
 
   LOG_DEBUG("Sending command to %s daemon: 0x%X",
-              util_daemon_ ? "util" : "crit", static_cast<unsigned>(cmd));
-
-  IPCMessage msg{};
-  msg.magic = 0xDEADBABE;
-  msg.cmd = cmd;
-  msg.error = 0;
+            util_daemon_ ? "util" : "crit", static_cast<unsigned>(cmd));
 
   if (cmd == BREW_REMOUNT_FOLDER) {
     json = json_kv_string2("mount_src", ipc_msg1.c_str(), "mount_dest",
@@ -292,13 +294,11 @@ bool IPC_Client::ipc_send_command(DaemonCommands cmd, std::string &ipc_msg1,
     return false;
   }
 
-  snprintf(msg.msg, sizeof(msg.msg), "%s", json.c_str());
-  onion::ipc_message_force_nul(msg);
-
-  if (send_frame_unlocked(msg) < 0) {
+  const uint32_t request_id = next_request_id();
+  if (!send_request_unlocked(cmd, request_id, json)) {
     ipc_close_connection();
     if (!reused_existing_socket || !ipc_open_connection() ||
-        send_frame_unlocked(msg) < 0) {
+        !send_request_unlocked(cmd, request_id, json)) {
       LOG_ERROR("Failed to send message to daemon");
       maybe_notify("Failed to send message to daemon");
       ipc_close_connection();
@@ -314,8 +314,8 @@ bool IPC_Client::ipc_send_command(DaemonCommands cmd, std::string &ipc_msg1,
     return true;
   }
 
-  IPC_Ret error =
-      static_cast<IPC_Ret>(ipc_receive_data(msg, ipc_msg1, recv_timeout_ms));
+  IPC_Ret error = static_cast<IPC_Ret>(
+      recv_response_unlocked(request_id, ipc_msg1, recv_timeout_ms));
   if (error == IPC_Ret::NO_ERROR) {
     LOG_DEBUG("Daemon reply status for command 0x%X: NO_ERROR",
               static_cast<unsigned>(cmd));
@@ -707,34 +707,24 @@ bool IPC_Client::enable_toolbox() {
 bool IPC_Client::list_plugins(std::vector<PluginInventoryItem> &plugins) {
   if (!require_crit("list_plugins")) return false;
   plugins.clear();
-  int offset = 0;
-  for (;;) {
-    cJSON *request = cJSON_CreateObject();
-    cJSON_AddNumberToObject(request, "offset", offset);
-    std::string response;
-    if (!ipc_send_command(BREW_PLUGIN_LIST, response,
-                          json_object_str(request)))
-      return false;
+  std::string response;
+  if (!ipc_send_command(BREW_PLUGIN_LIST, response, "{}"))
+    return false;
 
-    onion_cjson::Root root(response);
-    cJSON *items = root ? onion_cjson::item(root.get(), "plugins") : nullptr;
-    if (!cJSON_IsArray(items)) return false;
-    cJSON *item = nullptr;
-    cJSON_ArrayForEach(item, items) {
-      const char *plugin_id = onion_cjson::string_item(item, "id");
-      const char *version = onion_cjson::string_item(item, "version");
-      const char *name = onion_cjson::string_item(item, "name");
-      if (!plugin_id || !version || !name) return false;
-      plugins.push_back({plugin_id, version, name,
-                         onion_cjson::bool_item(item, "running"),
-                         onion_cjson::bool_item(item, "auto_start")});
-    }
-
-    const int next = onion_cjson::int_item(root.get(), "next", -1);
-    if (next < 0) return true;
-    if (next <= offset) return false;
-    offset = next;
+  onion_cjson::Root root(response);
+  cJSON *items = root ? onion_cjson::item(root.get(), "plugins") : nullptr;
+  if (!cJSON_IsArray(items)) return false;
+  cJSON *item = nullptr;
+  cJSON_ArrayForEach(item, items) {
+    const char *plugin_id = onion_cjson::string_item(item, "id");
+    const char *version = onion_cjson::string_item(item, "version");
+    const char *name = onion_cjson::string_item(item, "name");
+    if (!plugin_id || !version || !name) return false;
+    plugins.push_back({plugin_id, version, name,
+                       onion_cjson::bool_item(item, "running"),
+                       onion_cjson::bool_item(item, "auto_start")});
   }
+  return true;
 }
 
 bool IPC_Client::plugin_operation(DaemonCommands command,
@@ -774,53 +764,45 @@ bool IPC_Client::set_plugin_auto_start(const std::string &plugin_id, bool enable
 bool IPC_Client::list_sprx(std::vector<SprxInventoryItem> &sprx) {
   if (!require_crit("list_sprx")) return false;
   sprx.clear();
-  int offset = 0;
-  for (;;) {
-    cJSON *request = cJSON_CreateObject();
-    cJSON_AddNumberToObject(request, "offset", offset);
-    std::string response;
-    if (!ipc_send_command(BREW_SPRX_LIST, response, json_object_str(request)))
-      return false;
-    onion_cjson::Root root(response);
-    cJSON *items = root ? onion_cjson::item(root.get(), "sprx") : nullptr;
-    if (!cJSON_IsArray(items)) return false;
-    cJSON *item = nullptr;
-    cJSON_ArrayForEach(item, items) {
-      const char *id = onion_cjson::string_item(item, "id");
-      const char *path = onion_cjson::string_item(item, "path");
-      if (!id || !path) return false;
-      SprxInventoryItem entry;
-      entry.id = id;
-      entry.path = path;
-      entry.enabled = onion_cjson::bool_item(item, "enabled");
-      entry.auto_start = onion_cjson::bool_item(item, "auto_start");
-      entry.priority = onion_cjson::int_item(item, "priority", 0);
-      entry.matches_current_target =
-          onion_cjson::bool_item(item, "matches_current_target");
-      entry.loaded_for_current_target =
-          onion_cjson::bool_item(item, "loaded_for_current_target");
-      entry.configured = onion_cjson::bool_item(item, "configured", true);
-      if (const char *summary = onion_cjson::string_item(item, "target_summary"))
-        entry.target_summary = summary;
-      if (const char *current =
-              onion_cjson::string_item(item, "current_target_title_id"))
-        entry.current_target_title_id = current;
-      if (cJSON *deps = onion_cjson::item(item, "dependencies");
-          cJSON_IsArray(deps)) {
-        cJSON *dep = nullptr;
-        cJSON_ArrayForEach(dep, deps) {
-          if (const char *dep_id = onion_cjson::string_value(dep);
-              dep_id && *dep_id)
-            entry.dependencies.emplace_back(dep_id);
-        }
+  std::string response;
+  if (!ipc_send_command(BREW_SPRX_LIST, response, "{}"))
+    return false;
+  onion_cjson::Root root(response);
+  cJSON *items = root ? onion_cjson::item(root.get(), "sprx") : nullptr;
+  if (!cJSON_IsArray(items)) return false;
+  cJSON *item = nullptr;
+  cJSON_ArrayForEach(item, items) {
+    const char *id = onion_cjson::string_item(item, "id");
+    const char *path = onion_cjson::string_item(item, "path");
+    if (!id || !path) return false;
+    SprxInventoryItem entry;
+    entry.id = id;
+    entry.path = path;
+    entry.enabled = onion_cjson::bool_item(item, "enabled");
+    entry.auto_start = onion_cjson::bool_item(item, "auto_start");
+    entry.priority = onion_cjson::int_item(item, "priority", 0);
+    entry.matches_current_target =
+        onion_cjson::bool_item(item, "matches_current_target");
+    entry.loaded_for_current_target =
+        onion_cjson::bool_item(item, "loaded_for_current_target");
+    entry.configured = onion_cjson::bool_item(item, "configured", true);
+    if (const char *summary = onion_cjson::string_item(item, "target_summary"))
+      entry.target_summary = summary;
+    if (const char *current =
+            onion_cjson::string_item(item, "current_target_title_id"))
+      entry.current_target_title_id = current;
+    if (cJSON *deps = onion_cjson::item(item, "dependencies");
+        cJSON_IsArray(deps)) {
+      cJSON *dep = nullptr;
+      cJSON_ArrayForEach(dep, deps) {
+        if (const char *dep_id = onion_cjson::string_value(dep);
+            dep_id && *dep_id)
+          entry.dependencies.emplace_back(dep_id);
       }
-      sprx.push_back(std::move(entry));
     }
-    const int next = onion_cjson::int_item(root.get(), "next", -1);
-    if (next < 0) return true;
-    if (next <= offset) return false;
-    offset = next;
+    sprx.push_back(std::move(entry));
   }
+  return true;
 }
 
 bool IPC_Client::sprx_operation(DaemonCommands command, const std::string &id,

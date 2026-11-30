@@ -533,102 +533,7 @@ RegistrySnapshot Registry::snapshot() const {
   return {generation_, contributions_};
 }
 
-BeginResult RegistrationBroker::begin(std::string_view owner,
-                                      uint32_t total_size,
-                                      uint32_t checksum) {
-  if (!valid_id(owner, 32) || total_size < kDocumentHeaderSize ||
-      total_size > kMaxEncodedSize) {
-    return {};
-  }
-  std::lock_guard<std::mutex> lock(mutex_);
-  const size_t owner_transfers = static_cast<size_t>(std::count_if(
-      transfers_.begin(), transfers_.end(),
-      [owner](const Transfer &transfer) { return transfer.owner == owner; }));
-  if (owner_transfers >= 4 || transfers_.size() >= 32)
-    return {Status::Stale, 0};
-  TransferId id = next_transfer_id_++;
-  if (id == 0) id = next_transfer_id_++;
-  Transfer transfer;
-  transfer.id = id;
-  transfer.owner = owner;
-  transfer.checksum = checksum;
-  transfer.bytes.resize(total_size);
-  transfers_.push_back(std::move(transfer));
-  return {Status::Ok, id};
-}
-
-Status RegistrationBroker::append(std::string_view owner,
-                                  TransferId transfer_id, uint32_t offset,
-                                  std::span<const uint8_t> chunk) {
-  if (chunk.empty()) return Status::InvalidArgument;
-  std::lock_guard<std::mutex> lock(mutex_);
-  auto it = std::find_if(transfers_.begin(), transfers_.end(),
-                         [&](const Transfer &transfer) {
-                           return transfer.id == transfer_id &&
-                                  transfer.owner == owner;
-                         });
-  if (it == transfers_.end()) return Status::NotFound;
-  if (offset != it->received || chunk.size() > it->bytes.size() - it->received)
-    return Status::Stale;
-  std::copy(chunk.begin(), chunk.end(), it->bytes.begin() + it->received);
-  it->received += chunk.size();
-  return Status::Ok;
-}
-
-RegisterResult RegistrationBroker::commit(std::string_view owner,
-                                          TransferId transfer_id) {
-  std::vector<uint8_t> bytes;
-  uint32_t expected_checksum = 0;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto it = std::find_if(transfers_.begin(), transfers_.end(),
-                           [&](const Transfer &transfer) {
-                             return transfer.id == transfer_id &&
-                                    transfer.owner == owner;
-                           });
-    if (it == transfers_.end())
-      return {Status::NotFound, 0, 0, "registration transfer was not found"};
-    if (it->received != it->bytes.size())
-      return {Status::Stale, 0, 0, "registration transfer is incomplete"};
-    bytes = std::move(it->bytes);
-    expected_checksum = it->checksum;
-    transfers_.erase(it);
-  }
-  uint32_t checksum = 2166136261u;
-  for (uint8_t byte : bytes) {
-    checksum ^= byte;
-    checksum *= 16777619u;
-  }
-  if (checksum != expected_checksum)
-    return {Status::InvalidEncoding, 0, 0,
-            "registration transfer checksum mismatch"};
-  return registry_.register_encoded(owner, bytes);
-}
-
-Status RegistrationBroker::abort(std::string_view owner,
-                                 TransferId transfer_id) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  auto it = std::find_if(transfers_.begin(), transfers_.end(),
-                         [&](const Transfer &transfer) {
-                           return transfer.id == transfer_id &&
-                                  transfer.owner == owner;
-                         });
-  if (it == transfers_.end()) return Status::NotFound;
-  transfers_.erase(it);
-  return Status::Ok;
-}
-
-size_t RegistrationBroker::disconnect(std::string_view owner) {
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    std::erase_if(transfers_,
-                  [owner](const Transfer &transfer) { return transfer.owner == owner; });
-  }
-  return registry_.remove_owner(owner);
-}
-
-ProtocolBroker::ProtocolBroker(Registry &registry)
-    : registry_(registry), registrations_(registry) {}
+ProtocolBroker::ProtocolBroker(Registry &registry) : registry_(registry) {}
 
 void ProtocolBroker::set_snapshot_sink(SnapshotSink sink, void *context) {
   std::lock_guard<std::mutex> lock(sink_mutex_);
@@ -652,25 +557,8 @@ WireResponse ProtocolBroker::dispatch(std::string_view owner, uint16_t command,
   if (!valid_id(owner, 32)) return {};
 
   switch (static_cast<WireCommand>(command)) {
-  case WireCommand::RegisterBegin: {
-    if (payload.size() != 8) return {};
-    const BeginResult result =
-        registrations_.begin(owner, read_u32(payload, 0), read_u32(payload, 4));
-    WireResponse response{result.status, {}};
-    if (result.status == Status::Ok)
-      append_u32(response.data, result.transfer_id);
-    return response;
-  }
-  case WireCommand::RegisterChunk: {
-    if (payload.size() <= 8) return {};
-    return {registrations_.append(owner, read_u32(payload, 0),
-                                  read_u32(payload, 4), payload.subspan(8)),
-            {}};
-  }
-  case WireCommand::RegisterCommit: {
-    if (payload.size() != 4) return {};
-    const RegisterResult result =
-        registrations_.commit(owner, read_u32(payload, 0));
+  case WireCommand::Register: {
+    const RegisterResult result = registry_.register_encoded(owner, payload);
     WireResponse response{result.status, {}};
     if (result.status == Status::Ok) {
       append_u64(response.data, result.handle);
@@ -678,9 +566,6 @@ WireResponse ProtocolBroker::dispatch(std::string_view owner, uint16_t command,
     }
     return response;
   }
-  case WireCommand::RegisterAbort:
-    if (payload.size() != 4) return {};
-    return {registrations_.abort(owner, read_u32(payload, 0)), {}};
   case WireCommand::Unregister: {
     if (payload.size() != 8) return {};
     const Status status = registry_.unregister(owner, read_u64(payload, 0));
@@ -755,7 +640,7 @@ Status ProtocolBroker::dispatch_action(Handle handle, std::string_view node_id,
 }
 
 size_t ProtocolBroker::disconnect(std::string_view owner) {
-  const size_t removed = registrations_.disconnect(owner);
+  const size_t removed = registry_.remove_owner(owner);
   if (removed != 0) publish_snapshot();
   return removed;
 }

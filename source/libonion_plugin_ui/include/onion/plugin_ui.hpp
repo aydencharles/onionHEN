@@ -135,18 +135,8 @@ private:
   std::vector<ContributionSnapshot> contributions_;
 };
 
-using TransferId = uint32_t;
-
-struct BeginResult {
-  Status status = Status::InvalidArgument;
-  TransferId transfer_id = 0;
-};
-
 enum class WireCommand : uint16_t {
-  RegisterBegin = 10,
-  RegisterChunk = 11,
-  RegisterCommit = 12,
-  RegisterAbort = 13,
+  Register = 10,
   Unregister = 14,
   SetValue = 15,
 };
@@ -169,33 +159,6 @@ struct ActionEvent {
 
 using SnapshotSink = void (*)(const RegistrySnapshot &snapshot, void *context);
 
-class RegistrationBroker {
-public:
-  explicit RegistrationBroker(Registry &registry) : registry_(registry) {}
-
-  BeginResult begin(std::string_view owner, uint32_t total_size,
-                    uint32_t checksum);
-  Status append(std::string_view owner, TransferId transfer_id,
-                uint32_t offset, std::span<const uint8_t> chunk);
-  RegisterResult commit(std::string_view owner, TransferId transfer_id);
-  Status abort(std::string_view owner, TransferId transfer_id);
-  size_t disconnect(std::string_view owner);
-
-private:
-  struct Transfer {
-    TransferId id = 0;
-    std::string owner;
-    uint32_t checksum = 0;
-    std::vector<uint8_t> bytes;
-    size_t received = 0;
-  };
-
-  Registry &registry_;
-  std::mutex mutex_;
-  TransferId next_transfer_id_ = 1;
-  std::vector<Transfer> transfers_;
-};
-
 /*
  * Parses SDK UI payloads for an owner already fixed by its connection session.
  */
@@ -214,7 +177,6 @@ private:
   void publish_snapshot();
 
   Registry &registry_;
-  RegistrationBroker registrations_;
   std::mutex sink_mutex_;
   SnapshotSink snapshot_sink_ = nullptr;
   void *snapshot_context_ = nullptr;

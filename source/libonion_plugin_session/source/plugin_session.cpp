@@ -17,11 +17,6 @@ uint32_t read_u32(std::span<const uint8_t> bytes, size_t offset) {
          (static_cast<uint32_t>(bytes[offset + 3]) << 24);
 }
 
-void write_u32(uint8_t *out, uint32_t value) {
-  for (unsigned i = 0; i < 4; ++i)
-    out[i] = static_cast<uint8_t>(value >> (i * 8));
-}
-
 bool valid_id(std::string_view id) {
   if (id.empty() || id.size() >= kPluginIdMax) return false;
   return std::all_of(id.begin(), id.end(), [](unsigned char c) {
@@ -31,9 +26,10 @@ bool valid_id(std::string_view id) {
 }
 
 bool is_ui_command(uint16_t command) {
-  return command >=
-             static_cast<uint16_t>(plugin_ui::WireCommand::RegisterBegin) &&
-         command <= static_cast<uint16_t>(plugin_ui::WireCommand::SetValue);
+  return command == static_cast<uint16_t>(plugin_ui::WireCommand::Register) ||
+         command ==
+             static_cast<uint16_t>(plugin_ui::WireCommand::Unregister) ||
+         command == static_cast<uint16_t>(plugin_ui::WireCommand::SetValue);
 }
 
 } // namespace
@@ -220,29 +216,21 @@ FrameResult ConnectionProtocol::handle(const Frame &request) {
   result.response.request_id = request.request_id;
 
   plugin_ui::WireResponse dispatched;
-  if (request.magic != kFrameMagic || request.version != kWireVersion ||
-      request.request_id == 0 || request.payload_size > kMaxPayloadSize ||
+  if (request.request_id == 0 || request.status != 0 ||
+      request.payload.size() > kMaxPayloadSize ||
       request.command == kResponseCommand) {
     dispatched.status = plugin_ui::Status::InvalidEncoding;
     result.close_connection = true;
   } else {
-    dispatched = session_.dispatch(
-        request.command,
-        std::span<const uint8_t>(request.payload, request.payload_size));
+    dispatched = session_.dispatch(request.command, request.payload);
   }
 
-  if (dispatched.data.size() > kMaxPayloadSize - kResponseHeaderSize) {
+  if (dispatched.data.size() > kMaxPayloadSize) {
     dispatched = {plugin_ui::Status::InvalidEncoding, {}};
     result.close_connection = true;
   }
-  write_u32(result.response.payload,
-            static_cast<uint32_t>(wire_status(dispatched.status)));
-  write_u32(result.response.payload + 4,
-            static_cast<uint32_t>(dispatched.data.size()));
-  std::copy(dispatched.data.begin(), dispatched.data.end(),
-            result.response.payload + kResponseHeaderSize);
-  result.response.payload_size = static_cast<uint32_t>(
-      kResponseHeaderSize + dispatched.data.size());
+  result.response.status = wire_status(dispatched.status);
+  result.response.payload = std::move(dispatched.data);
   return result;
 }
 

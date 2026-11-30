@@ -270,7 +270,8 @@ RAM 与 IP。采样实现参考 [PHU Games Tools](https://github.com/ArkSama)（
 #### IPC 分层（加深后）
 
 ```
-msg.hpp          协议：路径、magic、命令枚举、IPCMessage
+ipc_wire.hpp     统一 24B 变长帧头（FrameHeader、Channel、request_id）
+msg.hpp          路径与命令枚举（DaemonCommands、IPC_Ret）
 ipc_server.*     传输：Unix listen/accept/recv/send + 线程环 + reply
 handleIPC (进程) 业务：crit 与 util 各自命令表
 ipc_client.*     注入侧客户端
@@ -318,15 +319,20 @@ homebrew (app jailbreak)
 
 ### 3.1 消息格式
 
-定义见 `source/include/msg.hpp`：
+三条本地 Unix stream 通道（`crit_service` / `util_service`、`plugin_service`、`shellui_plugin_bridge`）统一使用 `source/include/onion/ipc_wire.hpp` 定义的 24 字节小端帧头 + 精确 `payload_size` 字节变长载荷流：
 
 ```cpp
-struct IPCMessage {
-  int magic = 0xDEADBABE;
-  enum DaemonCommands cmd;
-  int error = 0;
-  char msg[0x1000];
+namespace onion::wire {
+struct FrameHeader {
+  uint32_t magic = 0x50494E4Fu; // 'ONIP'
+  uint16_t version = 1;
+  Channel channel;              // DaemonRpc=1, PluginSession=2, PluginBridge=3
+  uint32_t command = 0;
+  uint32_t request_id = 0;      // 请求-响应关联 ID（单向 Bridge 帧固定为 0）
+  int32_t status = 0;           // 0 表示成功，负值表示错误码
+  uint32_t payload_size = 0;
 };
+}
 ```
 
 ### 3.2 主要命令族
@@ -494,14 +500,9 @@ miniz 定向提取 HTTPS ZIP 中的 `cheats/`。用户 Payload 通过
 
 动态 UI 分为三个职责边界：
 
-1. SDK 用稳定 C ABI 构造 neutral UI document，并通过 10–15 号插件 IPC 命令
-   执行分块注册、提交、取消注册和状态更新。
-2. `libonion_plugin_ui` 校验 wire document、维护 owner 隔离的 registry，并在
-   事务提交后发布不可变 snapshot。`ProtocolBroker` 只接收连接会话绑定的
-   owner，不使用 document 自报的 `plugin_id` 进行路由。
-3. `libonion_plugin_session` 为每条连接处理一次 `HELLO`，绑定插件自报的 ID
-   与 capability；连接存活期间身份不可改变，重复的活跃 ID 会被拒绝，断连时
-   自动清理该 owner 的 transfer 和 contribution。
+1. SDK 用稳定 C ABI 构造 neutral UI document，并通过插件 IPC 命令（`10 = Register`、`14 = Unregister`、`15 = SetValue`）在单条变长帧内提交完整文档、取消注册和更新控件状态。
+2. `libonion_plugin_ui` 校验 wire document、维护 owner 隔离的 registry，并在注册或更新成功后发布不可变 snapshot。`ProtocolBroker` 只接收连接会话绑定的 owner，不使用 document 自报的 `plugin_id` 进行路由。
+3. `libonion_plugin_session` 为每条连接处理一次 `HELLO`，绑定插件自报的 ID 与 capability；连接存活期间身份不可改变，重复的活跃 ID 会被拒绝，断连时自动清理该 owner 的所有 contribution。
 4. ShellUI adapter 将 snapshot 中的页面、菜单、分组、标签、按钮、开关、列表
    和输入框转换为 Legacy Settings XML；resource/control ID 使用稳定 hash，
    页面返回由动态页面栈恢复。
@@ -516,10 +517,7 @@ ShellUI action -> bridge -> ProtocolBroker validation -> owner event queue
                                                   -> command 9 -> SDK UI event
 ```
 
-文档上限为 256 KiB、256 节点、8 层深度；注册采用 ordered chunk 与 FNV-1a
-checksum，只有完整 commit 才替换可见 contribution。断连通过 owner 一次性清理
-未完成 transfer 和所有 UI contribution。当前 ShellUI profile 对 2.30–12.x
-开放，未知固件 fail closed。
+文档上限为 256 KiB、256 节点、8 层深度；依托统一变长帧（`kMaxPluginPayloadSize = 512 KiB`）单帧原子注册替换可见 contribution，断连通过 owner 一次性清理所有 UI contribution。当前 ShellUI profile 对 2.30–13.x 开放，未知固件 fail closed。
 
 这里采用的是适合自制软件生态的协作式身份，不是安全认证：`HELLO` 不校验签名、
 ELF、PID 或启动来源，capability 也只是功能协商与 API 门禁，不能防御恶意插件。

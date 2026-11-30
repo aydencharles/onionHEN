@@ -13,6 +13,7 @@
 #include <mutex>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <vector>
 
@@ -59,6 +60,7 @@ std::atomic<int> g_listener{-1};
 std::atomic<int> g_client{-1};
 std::mutex g_publish_mutex;
 std::mutex g_send_mutex;
+std::mutex g_client_lifecycle_mutex;
 std::mutex g_snapshot_mutex;
 std::vector<uint8_t> g_snapshot;
 uint64_t g_snapshot_generation = 0;
@@ -105,6 +107,13 @@ void publish_snapshot(const plugin_ui::RegistrySnapshot &snapshot, void *) {
 }
 
 bool attach_client(int client) {
+  /* Bound blocking snapshot writes so a stalled/suspended ShellUI cannot pin
+   * g_send_mutex or g_publish_mutex indefinitely. */
+  struct timeval snd_tv {};
+  snd_tv.tv_sec = 0;
+  snd_tv.tv_usec = 500 * 1000;
+  (void)setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &snd_tv, sizeof(snd_tv));
+
   std::lock_guard<std::mutex> publish_lock(g_publish_mutex);
   std::vector<uint8_t> snapshot;
   {
@@ -115,6 +124,7 @@ bool attach_client(int client) {
   if (!send_message_locked(client, plugin_bridge::MessageType::Snapshot,
                            snapshot))
     return false;
+  std::lock_guard<std::mutex> life_lock(g_client_lifecycle_mutex);
   g_client.store(client, std::memory_order_release);
   return true;
 }
@@ -157,20 +167,23 @@ void serve_client(int client) {
   }
 }
 
+void shutdown_client() {
+  /* Shutdown under g_client_lifecycle_mutex (never held across blocking send/recv)
+   * so restart()/stop() can immediately wake a stalled send() or recv(), while
+   * close_client() still serializes close() against both lifecycle and send locks. */
+  std::lock_guard<std::mutex> life_lock(g_client_lifecycle_mutex);
+  const int client = g_client.load(std::memory_order_acquire);
+  if (client >= 0) (void)shutdown(client, SHUT_RDWR);
+}
+
 void close_client(int expected) {
-  std::lock_guard<std::mutex> lock(g_send_mutex);
+  shutdown_client();
+  std::lock_guard<std::mutex> send_lock(g_send_mutex);
+  std::lock_guard<std::mutex> life_lock(g_client_lifecycle_mutex);
   if (g_client.compare_exchange_strong(expected, -1)) {
     (void)shutdown(expected, SHUT_RDWR);
     ipc_network_close(expected);
   }
-}
-
-void shutdown_client() {
-  /* Shutdown only; serve_client() wakes up and close_client() remains the sole
-   * owner of close(client) to avoid FD reuse while recv() is active. */
-  std::lock_guard<std::mutex> lock(g_send_mutex);
-  const int client = g_client.load(std::memory_order_acquire);
-  if (client >= 0) (void)shutdown(client, SHUT_RDWR);
 }
 
 void *server_thread(void *) {

@@ -102,13 +102,6 @@ uint32_t read_u32(const std::vector<uint8_t> &bytes, size_t offset = 0) {
          (static_cast<uint32_t>(bytes[offset + 3]) << 24);
 }
 
-uint32_t read_u32(const uint8_t *bytes) {
-  return static_cast<uint32_t>(bytes[0]) |
-         (static_cast<uint32_t>(bytes[1]) << 8) |
-         (static_cast<uint32_t>(bytes[2]) << 16) |
-         (static_cast<uint32_t>(bytes[3]) << 24);
-}
-
 uint64_t read_u64(const std::vector<uint8_t> &bytes, size_t offset = 0) {
   uint64_t value = 0;
   for (unsigned i = 0; i < 8; ++i)
@@ -222,15 +215,6 @@ std::vector<uint8_t> make_document(std::string plugin_id = "TEST00001") {
   return out;
 }
 
-uint32_t checksum32(const std::vector<uint8_t> &bytes) {
-  uint32_t checksum = 2166136261u;
-  for (uint8_t byte : bytes) {
-    checksum ^= byte;
-    checksum *= 16777619u;
-  }
-  return checksum;
-}
-
 std::vector<uint8_t> make_hello(std::string_view owner,
                                 uint32_t capabilities) {
   std::vector<uint8_t> payload;
@@ -248,28 +232,37 @@ onion::plugin_session::Frame make_frame(
   onion::plugin_session::Frame frame;
   frame.command = command;
   frame.request_id = request_id;
-  frame.payload_size = static_cast<uint32_t>(payload.size());
-  std::copy(payload.begin(), payload.end(), frame.payload);
+  frame.status = 0;
+  frame.payload.assign(payload.begin(), payload.end());
   return frame;
 }
 
 onion::plugin_session::Frame round_trip(
     int socket, uint32_t request_id, uint16_t command,
     std::span<const uint8_t> payload = {}) {
-  const onion::plugin_session::Frame request =
-      make_frame(request_id, command, payload);
-  onion::plugin_session::Frame response;
-  const int sent = onion::ipc_network_send_full(
-      socket, &request, static_cast<int32_t>(sizeof(request)));
-  if (sent != static_cast<int>(sizeof(request))) return {};
-  const int received = onion::ipc_network_recv_full(
-      socket, &response, static_cast<int32_t>(sizeof(response)));
-  return received == static_cast<int>(sizeof(response)) ? response
-                                                        : onion::plugin_session::Frame{};
+  onion::wire::FrameHeader req_header{};
+  req_header.channel = onion::wire::Channel::PluginSession;
+  req_header.command = command;
+  req_header.request_id = request_id;
+  req_header.status = 0;
+  req_header.payload_size = static_cast<uint32_t>(payload.size());
+  if (!onion::ipc_send_frame(socket, req_header, payload,
+                             onion::plugin_session::kMaxPayloadSize)) {
+    return {};
+  }
+  onion::wire::FrameHeader resp_header{};
+  std::vector<uint8_t> resp_payload;
+  if (!onion::ipc_recv_frame(socket, onion::wire::Channel::PluginSession,
+                             onion::plugin_session::kMaxPayloadSize,
+                             resp_header, resp_payload)) {
+    return {};
+  }
+  return {static_cast<uint16_t>(resp_header.command), resp_header.request_id,
+          resp_header.status, std::move(resp_payload)};
 }
 
 int32_t response_status(const onion::plugin_session::Frame &response) {
-  return static_cast<int32_t>(read_u32(response.payload));
+  return response.status;
 }
 
 int test_registry_and_renderer(void) {
@@ -495,32 +488,47 @@ int test_firmware_13x_supported(void) {
   return 0;
 }
 
-int test_registration_transaction_and_disconnect(void) {
+int test_single_frame_large_document_and_disconnect(void) {
+  onion::plugin_ui::Document doc;
+  doc.priority = 10;
+  doc.plugin_id = "TEST00001";
+  doc.contribution_id = "large_settings";
+  doc.title = "Large Settings";
+  doc.description = "Single-frame >8 KiB document";
+  doc.root_page_id = "main";
+  doc.nodes.push_back(
+      {NodeKind::Page, 0, ValueType::None, BindingKind::None, 0, 0, 0, 0,
+       "main", "", "Main", "", "", "", ""});
+  const std::string desc(96, 'D');
+  for (int i = 0; i < 80; ++i) {
+    doc.nodes.push_back(
+        {NodeKind::Label, 0, ValueType::None, BindingKind::None, 0, 0, 0, 0,
+         "lbl_" + std::to_string(i), "main", "Label " + std::to_string(i),
+         desc, "", "", ""});
+  }
+
+  std::vector<uint8_t> encoded;
+  TEST_ASSERT_EQ_INT(static_cast<int>(onion::plugin_ui::Status::Ok),
+                     static_cast<int>(onion::plugin_ui::encode_document(
+                         doc, encoded)));
+  /* Exceeds legacy 4096-byte fixed frame by >3x, registered in 1 frame. */
+  TEST_ASSERT_TRUE(encoded.size() > 12000u);
+
   onion::plugin_ui::Registry registry;
-  onion::plugin_ui::RegistrationBroker broker(registry);
-  const std::vector<uint8_t> encoded = make_document();
-  const auto begin = broker.begin("TEST00001", static_cast<uint32_t>(encoded.size()),
-                                  checksum32(encoded));
+  onion::plugin_ui::ProtocolBroker broker(registry);
+  const auto response = broker.dispatch(
+      "TEST00001", static_cast<uint16_t>(onion::plugin_ui::WireCommand::Register),
+      encoded);
   TEST_ASSERT_EQ_INT(static_cast<int>(onion::plugin_ui::Status::Ok),
-                     static_cast<int>(begin.status));
-  const size_t split = encoded.size() / 2;
-  TEST_ASSERT_EQ_INT(
-      static_cast<int>(onion::plugin_ui::Status::Stale),
-      static_cast<int>(broker.append("TEST00001", begin.transfer_id, 1,
-                                     std::span(encoded).first(split))));
-  TEST_ASSERT_EQ_INT(
-      static_cast<int>(onion::plugin_ui::Status::Ok),
-      static_cast<int>(broker.append("TEST00001", begin.transfer_id, 0,
-                                     std::span(encoded).first(split))));
-  TEST_ASSERT_EQ_INT(
-      static_cast<int>(onion::plugin_ui::Status::Ok),
-      static_cast<int>(broker.append("TEST00001", begin.transfer_id,
-                                     static_cast<uint32_t>(split),
-                                     std::span(encoded).subspan(split))));
-  const auto committed = broker.commit("TEST00001", begin.transfer_id);
-  TEST_ASSERT_EQ_INT(static_cast<int>(onion::plugin_ui::Status::Ok),
-                     static_cast<int>(committed.status));
-  TEST_ASSERT_EQ_U64(1, broker.disconnect("TEST00001"));
+                     static_cast<int>(response.status));
+  TEST_ASSERT_EQ_U64(8u, response.data.size());
+  const uint64_t handle = read_u64(response.data);
+  const auto snap = registry.snapshot();
+  const auto *entry = snap.find(handle);
+  TEST_ASSERT_TRUE(entry && entry->document);
+  TEST_ASSERT_EQ_U64(81u, entry->document->nodes.size());
+
+  TEST_ASSERT_EQ_U64(1u, broker.disconnect("TEST00001"));
   TEST_ASSERT_TRUE(registry.snapshot().contributions.empty());
   return 0;
 }
@@ -536,32 +544,8 @@ int test_protocol_broker(void) {
   g_published_generation = 0;
 
   const std::vector<uint8_t> encoded = make_document();
-  std::vector<uint8_t> begin_payload;
-  put_u32(begin_payload, static_cast<uint32_t>(encoded.size()));
-  put_u32(begin_payload, checksum32(encoded));
   auto response = broker.dispatch(
-      "TEST00001", static_cast<uint16_t>(WireCommand::RegisterBegin),
-      begin_payload);
-  TEST_ASSERT_EQ_INT(static_cast<int>(Status::Ok),
-                     static_cast<int>(response.status));
-  TEST_ASSERT_EQ_U64(4, response.data.size());
-  const uint32_t transfer_id = read_u32(response.data);
-
-  std::vector<uint8_t> chunk_payload;
-  put_u32(chunk_payload, transfer_id);
-  put_u32(chunk_payload, 0);
-  chunk_payload.insert(chunk_payload.end(), encoded.begin(), encoded.end());
-  response = broker.dispatch(
-      "TEST00001", static_cast<uint16_t>(WireCommand::RegisterChunk),
-      chunk_payload);
-  TEST_ASSERT_EQ_INT(static_cast<int>(Status::Ok),
-                     static_cast<int>(response.status));
-
-  std::vector<uint8_t> commit_payload;
-  put_u32(commit_payload, transfer_id);
-  response = broker.dispatch(
-      "TEST00001", static_cast<uint16_t>(WireCommand::RegisterCommit),
-      commit_payload);
+      "TEST00001", static_cast<uint16_t>(WireCommand::Register), encoded);
   TEST_ASSERT_EQ_INT(static_cast<int>(Status::Ok),
                      static_cast<int>(response.status));
   TEST_ASSERT_EQ_U64(8, response.data.size());
@@ -609,12 +593,9 @@ int test_connection_session(void) {
   TestEventSource events;
   ConnectionSession first(directory, broker, &events);
 
-  std::vector<uint8_t> begin_payload;
   const std::vector<uint8_t> encoded = make_document();
-  put_u32(begin_payload, static_cast<uint32_t>(encoded.size()));
-  put_u32(begin_payload, checksum32(encoded));
   auto response = first.dispatch(
-      static_cast<uint16_t>(WireCommand::RegisterBegin), begin_payload);
+      static_cast<uint16_t>(WireCommand::Register), encoded);
   TEST_ASSERT_EQ_INT(static_cast<int>(Status::InvalidState),
                      static_cast<int>(response.status));
 
@@ -655,6 +636,12 @@ int test_connection_session(void) {
   response = first.dispatch(99, {});
   TEST_ASSERT_EQ_INT(static_cast<int>(Status::NotSupported),
                      static_cast<int>(response.status));
+  /* Removed chunked registration opcodes (11..13) are rejected cleanly. */
+  for (uint16_t removed_cmd : {uint16_t{11}, uint16_t{12}, uint16_t{13}}) {
+    response = first.dispatch(removed_cmd, {});
+    TEST_ASSERT_EQ_INT(static_cast<int>(Status::NotSupported),
+                       static_cast<int>(response.status));
+  }
 
   ConnectionSession duplicate(directory, broker);
   response = duplicate.dispatch(
@@ -671,27 +658,12 @@ int test_connection_session(void) {
   TEST_ASSERT_EQ_INT(static_cast<int>(Status::Ok),
                      static_cast<int>(response.status));
   response = without_ui.dispatch(
-      static_cast<uint16_t>(WireCommand::RegisterBegin), begin_payload);
+      static_cast<uint16_t>(WireCommand::Register), encoded);
   TEST_ASSERT_EQ_INT(static_cast<int>(Status::PermissionDenied),
                      static_cast<int>(response.status));
 
   response = first.dispatch(
-      static_cast<uint16_t>(WireCommand::RegisterBegin), begin_payload);
-  TEST_ASSERT_EQ_INT(static_cast<int>(Status::Ok),
-                     static_cast<int>(response.status));
-  const uint32_t transfer_id = read_u32(response.data);
-  std::vector<uint8_t> chunk_payload;
-  put_u32(chunk_payload, transfer_id);
-  put_u32(chunk_payload, 0);
-  chunk_payload.insert(chunk_payload.end(), encoded.begin(), encoded.end());
-  response = first.dispatch(
-      static_cast<uint16_t>(WireCommand::RegisterChunk), chunk_payload);
-  TEST_ASSERT_EQ_INT(static_cast<int>(Status::Ok),
-                     static_cast<int>(response.status));
-  std::vector<uint8_t> commit_payload;
-  put_u32(commit_payload, transfer_id);
-  response = first.dispatch(
-      static_cast<uint16_t>(WireCommand::RegisterCommit), commit_payload);
+      static_cast<uint16_t>(WireCommand::Register), encoded);
   TEST_ASSERT_EQ_INT(static_cast<int>(Status::Ok),
                      static_cast<int>(response.status));
   const uint64_t handle = read_u64(response.data);
@@ -750,8 +722,7 @@ int test_connection_frame_protocol(void) {
   TEST_ASSERT_EQ_INT(0, response_status(result.response));
 
   onion::plugin_session::Frame malformed =
-      make_frame(4, onion::plugin_session::kPingCommand);
-  malformed.magic = 0;
+      make_frame(0, onion::plugin_session::kPingCommand);
   result = protocol.handle(malformed);
   TEST_ASSERT_EQ_INT(-8, response_status(result.response));
   TEST_ASSERT_TRUE(result.close_connection);
@@ -785,34 +756,13 @@ int test_plugin_socket_connection(void) {
   TEST_ASSERT_EQ_INT(0, response_status(response));
 
   const std::vector<uint8_t> encoded = make_document();
-  std::vector<uint8_t> begin_payload;
-  put_u32(begin_payload, static_cast<uint32_t>(encoded.size()));
-  put_u32(begin_payload, checksum32(encoded));
   response = round_trip(
       sockets[0], 2,
-      static_cast<uint16_t>(onion::plugin_ui::WireCommand::RegisterBegin),
-      begin_payload);
+      static_cast<uint16_t>(onion::plugin_ui::WireCommand::Register),
+      encoded);
   TEST_ASSERT_EQ_INT(0, response_status(response));
-  TEST_ASSERT_EQ_U64(12, response.payload_size);
-  const uint32_t transfer_id = read_u32(response.payload + 8);
-
-  std::vector<uint8_t> chunk_payload;
-  put_u32(chunk_payload, transfer_id);
-  put_u32(chunk_payload, 0);
-  chunk_payload.insert(chunk_payload.end(), encoded.begin(), encoded.end());
-  response = round_trip(
-      sockets[0], 3,
-      static_cast<uint16_t>(onion::plugin_ui::WireCommand::RegisterChunk),
-      chunk_payload);
-  TEST_ASSERT_EQ_INT(0, response_status(response));
-
-  std::vector<uint8_t> commit_payload;
-  put_u32(commit_payload, transfer_id);
-  response = round_trip(
-      sockets[0], 4,
-      static_cast<uint16_t>(onion::plugin_ui::WireCommand::RegisterCommit),
-      commit_payload);
-  TEST_ASSERT_EQ_INT(0, response_status(response));
+  TEST_ASSERT_EQ_U64(8, response.payload.size());
+  TEST_ASSERT_TRUE(read_u64(response.payload) != 0);
   TEST_ASSERT_TRUE(!registry.snapshot().contributions.empty());
 
   shutdown(sockets[0], SHUT_RDWR);
@@ -957,30 +907,11 @@ int test_plugin_ui_bridge_concurrent_publish_and_restart(void) {
   /* Concurrently publish snapshots while restart() shuts down the client
    * without closing its FD out from under serve_client(). */
   std::atomic_bool stop_publishing{false};
-  const std::vector<uint8_t> encoded = make_document();
+  const std::vector<uint8_t> encoded = make_document("BRIDGE01");
   std::jthread publisher([&] {
     for (int iter = 0; iter < 40 && !stop_publishing.load(); ++iter) {
-      std::vector<uint8_t> begin_payload;
-      put_u32(begin_payload, static_cast<uint32_t>(encoded.size()));
-      put_u32(begin_payload, checksum32(encoded));
-      auto resp = broker.dispatch(
-          "BRIDGE01", static_cast<uint16_t>(WireCommand::RegisterBegin),
-          begin_payload);
-      if (resp.data.size() == 4) {
-        const uint32_t tid = read_u32(resp.data);
-        std::vector<uint8_t> chunk_payload;
-        put_u32(chunk_payload, tid);
-        put_u32(chunk_payload, 0);
-        chunk_payload.insert(chunk_payload.end(), encoded.begin(), encoded.end());
-        (void)broker.dispatch(
-            "BRIDGE01", static_cast<uint16_t>(WireCommand::RegisterChunk),
-            chunk_payload);
-        std::vector<uint8_t> commit_payload;
-        put_u32(commit_payload, tid);
-        (void)broker.dispatch(
-            "BRIDGE01", static_cast<uint16_t>(WireCommand::RegisterCommit),
-            commit_payload);
-      }
+      (void)broker.dispatch(
+          "BRIDGE01", static_cast<uint16_t>(WireCommand::Register), encoded);
       (void)broker.disconnect("BRIDGE01");
     }
   });
@@ -1083,8 +1014,8 @@ extern "C" int test_plugin_ui_suite(void) {
                              test_unknown_firmware_fails_closed);
   failures += onion_test_run("plugin_ui_firmware_13x",
                              test_firmware_13x_supported);
-  failures += onion_test_run("plugin_ui_registration_transaction",
-                             test_registration_transaction_and_disconnect);
+  failures += onion_test_run("plugin_ui_single_frame_large_doc",
+                             test_single_frame_large_document_and_disconnect);
   failures += onion_test_run("plugin_ui_protocol_broker",
                              test_protocol_broker);
   failures += onion_test_run("plugin_ui_connection_session",

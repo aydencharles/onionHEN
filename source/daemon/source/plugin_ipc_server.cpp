@@ -169,15 +169,31 @@ void serve_connection(int socket, plugin_session::SessionDirectory &directory,
                                               host);
   ActiveSessionGuard active_guard(socket, &protocol.session());
   while (true) {
-    plugin_session::Frame request;
-    const int received = ipc_network_recv_full(
-        socket, &request, static_cast<int32_t>(sizeof(request)));
-    if (received != static_cast<int>(sizeof(request))) break;
+    wire::FrameHeader req_header{};
+    std::vector<uint8_t> req_payload;
+    if (!ipc_recv_frame(socket, wire::Channel::PluginSession,
+                        plugin_session::kMaxPayloadSize, req_header,
+                        req_payload)) {
+      break;
+    }
+    if (req_header.command > 0xFFFFu) {
+      break;
+    }
 
+    plugin_session::Frame request{static_cast<uint16_t>(req_header.command),
+                                  req_header.request_id, req_header.status,
+                                  std::move(req_payload)};
     const plugin_session::FrameResult result = protocol.handle(request);
-    if (ipc_network_send_full(socket, &result.response,
-                              static_cast<int32_t>(sizeof(result.response))) !=
-        static_cast<int>(sizeof(result.response))) {
+
+    wire::FrameHeader resp_header{};
+    resp_header.channel = wire::Channel::PluginSession;
+    resp_header.command = result.response.command;
+    resp_header.request_id = result.response.request_id;
+    resp_header.status = result.response.status;
+    resp_header.payload_size =
+        static_cast<uint32_t>(result.response.payload.size());
+    if (!ipc_send_frame(socket, resp_header, result.response.payload,
+                        plugin_session::kMaxPayloadSize)) {
       break;
     }
     if (result.close_connection) break;

@@ -1,12 +1,12 @@
 #pragma once
 
+#include <onion/ipc_wire.hpp>
 #include <onion/plugin_ui.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <span>
-#include <type_traits>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -14,8 +14,6 @@
 
 namespace onion::plugin_session {
 
-inline constexpr uint32_t kFrameMagic = 0x4F504943u;
-inline constexpr uint16_t kWireVersion = 1;
 inline constexpr uint16_t kPingCommand = 1;
 inline constexpr uint16_t kResponseCommand = 2;
 inline constexpr uint16_t kLogCommand = 3;
@@ -26,8 +24,7 @@ inline constexpr uint16_t kGetStatusCommand = 7;
 inline constexpr uint16_t kStopCommand = 8;
 inline constexpr uint16_t kEventCommand = 9;
 inline constexpr uint16_t kHelloCommand = 16;
-inline constexpr size_t kMaxPayloadSize = 4096;
-inline constexpr size_t kResponseHeaderSize = 8;
+inline constexpr size_t kMaxPayloadSize = onion::wire::kMaxPluginPayloadSize;
 inline constexpr size_t kHelloHeaderSize = 12;
 inline constexpr uint32_t kPluginAbiVersion = 1;
 inline constexpr size_t kPluginIdMax = 32;
@@ -45,18 +42,11 @@ inline constexpr uint32_t kKnownCapabilities =
     Notify | Ipc | Process | Inject | Kernel | Ui;
 
 struct Frame {
-  uint32_t magic = kFrameMagic;
-  uint16_t version = kWireVersion;
   uint16_t command = 0;
   uint32_t request_id = 0;
-  uint32_t payload_size = 0;
-  uint8_t payload[kMaxPayloadSize]{};
+  int32_t status = 0;
+  std::vector<uint8_t> payload;
 };
-
-static_assert(sizeof(Frame) == 16 + kMaxPayloadSize);
-static_assert(std::is_standard_layout_v<Frame>);
-static_assert(std::is_trivially_copyable_v<Frame>);
-static_assert(offsetof(Frame, payload) == 16);
 
 class SessionDirectory {
 public:

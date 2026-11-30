@@ -49,8 +49,6 @@ int launch_app(const char *title_id);
 }
 namespace {
 
-std::atomic<uint64_t> g_cheat_request_id{1};
-
 bool is_payload_path_identity(const std::string &id) {
   if (id.size() != ONION_PAYLOAD_IDENTITY_SIZE - 1 || id[0] != 'p')
     return false;
@@ -238,10 +236,6 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
       reply(sender_app, true);
       break;
     }
-    const std::string request_id = std::to_string(
-        static_cast<unsigned long long>(g_cheat_request_id.fetch_add(1)));
-    std::string shm_path = "/user/data/OnionHEN/" + title_id + "_cheats_" +
-                           request_id;
 
     onion::cheats::CheatRequest request;
     request.mode = std::strcmp(mode, "runtime") == 0
@@ -281,8 +275,9 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
 
     auto &cheats = onion::cheats::CheatService::instance();
     cheats.ensure_dir();
-    if (cheats.export_list(request, shm_path) == 0) {
-      reply(sender_app, false, shm_path);
+    std::string json_out;
+    if (cheats.serialize_list(request, json_out) == 0) {
+      reply(sender_app, false, json_out);
     } else {
       onion_notify(true, "notify.cheats.none", title_id.c_str(),
                    resolved_version);
@@ -311,14 +306,11 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
   }
 
   case BREW_UTIL_LIST_PATCH_GAMES: {
-    const std::string request_id = std::to_string(
-        static_cast<unsigned long long>(g_cheat_request_id.fetch_add(1)));
-    const std::string shm_path =
-        "/user/data/OnionHEN/patch_games_" + request_id;
     auto &patches = onion::cheats::XmlPatchService::instance();
     patches.ensure_dirs();
-    if (patches.export_installed_games(shm_path) == 0) {
-      reply(sender_app, false, shm_path);
+    std::string json_out;
+    if (patches.serialize_installed_games(json_out) == 0) {
+      reply(sender_app, false, json_out);
     } else {
       reply(sender_app, true);
     }
@@ -347,10 +339,6 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
       reply(sender_app, true);
       break;
     }
-    const std::string request_id = std::to_string(
-        static_cast<unsigned long long>(g_cheat_request_id.fetch_add(1)));
-    const std::string shm_path =
-        "/user/data/OnionHEN/" + title_id + "_patches_" + request_id;
 
     onion::cheats::CheatRequest request;
     request.mode = std::strcmp(mode, "runtime") == 0
@@ -378,8 +366,9 @@ void handle_ipc(clientArgs *client, std::string &inputStr,
 
     auto &patches = onion::cheats::XmlPatchService::instance();
     patches.ensure_dirs();
-    if (patches.export_game_patches(request, shm_path) == 0) {
-      reply(sender_app, false, shm_path);
+    std::string json_out;
+    if (patches.serialize_game_patches(request, json_out) == 0) {
+      reply(sender_app, false, json_out);
     } else {
       reply(sender_app, true);
     }

@@ -517,7 +517,8 @@ bool XmlPatchService::wait_for_module(pid_t pid, int32_t appid,
   }
 }
 
-int XmlPatchService::export_installed_games(const std::string &out_path) const {
+int XmlPatchService::serialize_installed_games(std::string &out_json) const {
+  out_json.clear();
   std::lock_guard<std::mutex> lock(mu_);
   XmlPatchRepository repo(xml_dir_, state_dir_);
   const std::vector<InstalledPatchGame> games = repo.list_installed_games();
@@ -541,15 +542,21 @@ int XmlPatchService::export_installed_games(const std::string &out_path) const {
       return -1;
     }
   }
-  const std::string body = onion_cjson::print_owned(root);
-  if (body.empty()) {
+  out_json = onion_cjson::print_owned(root);
+  return out_json.empty() ? -1 : 0;
+}
+
+int XmlPatchService::export_installed_games(const std::string &out_path) const {
+  std::string body;
+  if (serialize_installed_games(body) < 0) {
     return -1;
   }
   return write_file_atomic(out_path.c_str(), body.data(), body.size()) ? 0 : -1;
 }
 
-int XmlPatchService::export_game_patches(const CheatRequest &request,
-                                       const std::string &out_path) {
+int XmlPatchService::serialize_game_patches(const CheatRequest &request,
+                                            std::string &out_json) {
+  out_json.clear();
   std::lock_guard<std::mutex> lock(mu_);
   if (runtime_ && !is_pid_alive(runtime_->process.pid)) {
     runtime_.reset();
@@ -637,8 +644,14 @@ int XmlPatchService::export_game_patches(const CheatRequest &request,
     }
   }
 
-  const std::string body = onion_cjson::print_owned(root);
-  if (body.empty()) {
+  out_json = onion_cjson::print_owned(root);
+  return out_json.empty() ? -1 : 0;
+}
+
+int XmlPatchService::export_game_patches(const CheatRequest &request,
+                                       const std::string &out_path) {
+  std::string body;
+  if (serialize_game_patches(request, body) < 0) {
     return -1;
   }
   return write_file_atomic(out_path.c_str(), body.data(), body.size()) ? 0 : -1;

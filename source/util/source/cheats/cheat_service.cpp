@@ -246,10 +246,10 @@ int CheatService::ensure_runtime_locked(const CheatRequest &request) {
   return 0;
 }
 
-int CheatService::write_list_json(
+int CheatService::format_list_json(
     const CheatListMetadata &metadata,
     const std::vector<std::unique_ptr<LoadedCheatFile>> &files,
-    const std::string &out_path) const {
+    std::string &out_json) const {
   cJSON *root = cJSON_CreateObject();
   cJSON *authors = nullptr;
   cJSON *cheats = nullptr;
@@ -344,20 +344,13 @@ int CheatService::write_list_json(
     }
   }
 
-  const std::string body = onion_cjson::print_owned(root);
-  if (body.empty()) {
-    return -1;
-  }
-  std::ofstream output(out_path, std::ios::trunc);
-  if (!output) {
-    return -1;
-  }
-  output.write(body.data(), static_cast<std::streamsize>(body.size()));
-  return output.good() ? 0 : -1;
+  out_json = onion_cjson::print_owned(root);
+  return out_json.empty() ? -1 : 0;
 }
 
-int CheatService::export_list(const CheatRequest &request,
-                             const std::string &out_path) {
+int CheatService::serialize_list(const CheatRequest &request,
+                                 std::string &out_json) {
+  out_json.clear();
   std::lock_guard<std::mutex> lock(mu_);
   if (runtime_ && !is_pid_alive(runtime_->process.pid)) {
     LOG_INFO("[service] runtime process pid=%d is gone; clearing session=%s",
@@ -384,16 +377,30 @@ int CheatService::export_list(const CheatRequest &request,
     if (load_sources(sources, files, request.game) < 0) {
       return -1;
     }
-    return write_list_json(
+    return format_list_json(
         {CheatViewMode::Browse, {}, false, request.game.version}, files,
-        out_path);
+        out_json);
   }
   if (ensure_runtime_locked(request) < 0) {
     return -1;
   }
-  return write_list_json(
+  return format_list_json(
       {CheatViewMode::Runtime, runtime_->session_id, true, request.game.version},
-      runtime_->files, out_path);
+      runtime_->files, out_json);
+}
+
+int CheatService::export_list(const CheatRequest &request,
+                             const std::string &out_path) {
+  std::string body;
+  if (serialize_list(request, body) < 0) {
+    return -1;
+  }
+  std::ofstream output(out_path, std::ios::trunc);
+  if (!output) {
+    return -1;
+  }
+  output.write(body.data(), static_cast<std::streamsize>(body.size()));
+  return output.good() ? 0 : -1;
 }
 
 int CheatService::toggle(const std::string &session_id,

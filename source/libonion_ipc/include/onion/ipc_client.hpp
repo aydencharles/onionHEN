@@ -22,6 +22,7 @@ along with this program; see the file COPYING. If not, see
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // ---------------------------------------------------------------------------
@@ -91,9 +92,6 @@ public:
   int open_connection(const char *path);
   bool ipc_open_connection();
   bool ipc_open_if_not_connected();
-  int ipc_receive_data(IPCMessage &msg, std::string &ipc_msg,
-                       int recv_timeout_ms = -1);
-  int ipc_send_data(const IPCMessage &msg);
   int ipc_close_connection();
   // recv_timeout_ms < 0 keeps the connection default. A non-negative value
   // applies only to this exchange.
@@ -113,14 +111,14 @@ public:
   IPC_Ret launch_payload(std::string payload_path, std::string tid);
   bool game_ver_from_tid(std::string tid, std::string &out_ver);
   bool remount(const char *src, const char *dest);
-  bool get_game_cheats(const std::string &tid, std::string &cheats,
+  bool get_game_cheats(const std::string &tid, std::string &out_json,
                        const std::string &mode, int pid = 0, int appid = 0,
                        const std::string &process = {}, uint64_t generation = 0);
   bool toggle_game_cheat(const std::string &session_id,
                          const std::string &cheat_key, bool enabled,
                          std::string &cheat_status);
-  bool list_patch_games(std::string &out_path);
-  bool get_game_patches(const std::string &tid, std::string &out_path,
+  bool list_patch_games(std::string &out_json);
+  bool get_game_patches(const std::string &tid, std::string &out_json,
                         const std::string &mode, int pid = 0, int appid = 0,
                         const std::string &process = {}, uint64_t generation = 0);
   bool set_game_patch(const std::string &tid, const std::string &patch_key,
@@ -166,6 +164,7 @@ private:
   std::string socket_path_override_;
   int socket_fd_;
   std::atomic<int> recv_timeout_ms_;
+  std::atomic<uint32_t> next_request_id_{1};
   mutable std::mutex mu_;
 
   const char *socket_path() const;
@@ -178,10 +177,13 @@ private:
                       bool enabled = false, const std::string &scope = {},
                       std::string *error_out = nullptr);
 
-  /** Unlocked: full-frame send of IPCMessage. */
-  int send_frame_unlocked(const IPCMessage &msg);
-  /** Unlocked: full-frame recv into msg; forces NUL on payload.
-   *  recv_timeout_ms < 0 uses recv_timeout_ms_. Transport failure closes the
-   *  socket so a late frame cannot be read as the next command's reply. */
-  int recv_frame_unlocked(IPCMessage &msg, int recv_timeout_ms = -1);
+  uint32_t next_request_id() noexcept;
+  /** Unlocked: send 24-byte FrameHeader + variable-length JSON request body. */
+  bool send_request_unlocked(DaemonCommands cmd, uint32_t request_id,
+                             std::string_view payload);
+  /** Unlocked: receive variable-length reply matching expected_request_id.
+   *  recv_timeout_ms < 0 uses recv_timeout_ms_. Transport failure or request_id
+   *  mismatch closes the socket so a late frame cannot desynchronize future calls. */
+  int recv_response_unlocked(uint32_t expected_request_id, std::string &ipc_msg,
+                             int recv_timeout_ms = -1);
 };

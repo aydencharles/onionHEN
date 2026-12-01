@@ -15,12 +15,19 @@ projects as recursive Git submodules so every build uses an explicit revision.
 ## Pinned payload sources
 
 - [`kadorna1/kstuff-ng`](https://github.com/kadorna1/kstuff-ng) is pinned to
-  `d6d5e5124c3ac702b12861f5da4ebaaa38303787`. This intentionally uses your
-  fork's startup diagnostics and FPKG behavior rather than silently replacing
-  them with another owner's branch.
+  `ddfbbc5fec112c1bfc601016559031fd37a8bb13` (the 1.0.1 line / source version
+  1.01). This revision includes the updated FPKG profile layout and firmware
+  profiles for retail, testkit, and devkit through firmware 13.60, plus the
+  latest SELF mapping and suspend security-flag fixes.
 - [`kadorna1/elfldr`](https://github.com/kadorna1/elfldr) is pinned to
   `569a642092ede64a5fc15f5f859d810bc20fe6e3` (v0.28 source). Its own nested
   source dependencies are initialized recursively.
+
+The kstuff-ng Makefile and output target remain unchanged in 1.0.1:
+the standard build continues to produce `kstuff.elf`. The updated FPKG
+sources and checked-in embed metadata are compiled directly; the removed
+local `tools/` generator is not a build prerequisite. Its recursive
+BearSSL and isa-l_crypto submodule revisions are unchanged.
 
 The two companion ELFs are copied into `build/bin/` and published alongside
 `OnionHEN.elf`. Kstuff is not embedded into OnionHEN and is not auto-started:

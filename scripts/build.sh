@@ -3,11 +3,12 @@
 #
 # Phases:
 #   1) configure (prospero-cmake / PS5 payload SDK)
-#   2) build libs + shellui
-#   3) stage external dependencies (kstuff is not bundled)
-#   4) build daemon + util
-#   5) build bootstrapper  (-> bin/bootstrapper.elf + .lzma)
-#   6) build unpacker / OnionHEN.elf   (embeds bootstrapper.elf.lzma)
+#   2) build companion payloads (kstuff.elf + elfldr-ps5.elf)
+#   3) build OnionHEN libraries, private loader, daemons and bootstrapper
+#   4) build unpacker / OnionHEN.elf (embeds bootstrapper.elf.lzma)
+#
+# kstuff and the external elfldr are separate companion ELFs, not embedded
+# into OnionHEN.elf. Load kstuff before OnionHEN; elfldr provides the 9021 hop.
 #
 # Usage:
 #   export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
@@ -15,7 +16,7 @@
 #   ./scripts/build.sh --clean      # same as default; kept for compatibility
 #   ./scripts/build.sh --release    # non-interactive Release build
 #   ./scripts/build.sh --jobs 8
-#   ./scripts/build.sh --stub-missing   # compile-only placeholders for missing external ELFs
+#   ./scripts/build.sh --stub-missing   # compatibility flag; no fake companion ELFs are created
 #
 set -euo pipefail
 
@@ -69,8 +70,7 @@ Options:
   --release            Same as --build-type Release
   --build-dir <path>   CMake binary dir (default: <repo>/build)
   --cache-dir <path>   Download cache directory (default: <repo>/.cache/dependencies)
-  --stub-missing       Create tiny placeholder ELFs if external blobs are missing
-                       (links, but NOT for real hardware)
+  --stub-missing       Compatibility option; never creates fake companion ELFs
   --skip-unpacker      Stop after bootstrapper (no OnionHEN.elf unpacker)
   --skip-dependency-sync
                        Do not call scripts/sync_dependencies.sh
@@ -87,11 +87,11 @@ Environment:
 Third-party (pinned source under third_party/ + release fallbacks):
   See third_party/README.md and scripts/sync_dependencies.sh
 
-  kstuff is not bundled. Load the user's kstuff before OnionHEN.
-  External elfldr @ 9021 is required for initial bootstrap but is not vendored.
-  OnionHEN embeds its private runtime loader as onion_elfldr.elf @ 9020.
+  third_party/kstuff-ng and third_party/elfldr are pinned source submodules.
+  The build produces kstuff.elf (user-loaded) and elfldr-ps5.elf (first hop @ 9021).
+  OnionHEN separately builds its hardened private onion_elfldr.elf @ 9020.
 
-  Removed: external elfldr.elf (9021), ps5debug, app-dumper, Byepervisor/hen, Discord RPC
+  Removed: ps5debug, app-dumper, Byepervisor/hen, Discord RPC; no legacy payload blobs are embedded
 
 Built-in outputs (under <repo>/build/):
   build/bin/*.elf           final ELFs (util, daemon, bootstrapper, OnionHEN, …)
@@ -173,6 +173,10 @@ need_cmd() { command -v "$1" >/dev/null 2>&1 || die "missing command: $1"; }
 need_cmd cmake
 need_cmd ninja
 need_cmd python3
+need_cmd git
+need_cmd make
+need_cmd yasm
+need_cmd nasm
 # lzma or xz required later for bootstrapper packing
 if ! command -v lzma >/dev/null 2>&1 && ! command -v xz >/dev/null 2>&1; then
   die "need lzma or xz (e.g. brew install xz)"
@@ -304,6 +308,33 @@ build_targets() {
   cmake --build "${BUILD}" -j"${JOBS}" --target "${targets[@]}"
 }
 
+# Build the independently loadable first-hop loader and kernel payload from
+# the exact submodule commits pinned by this repository.
+build_companion_payloads() {
+  local kstuff_source="${ROOT}/third_party/kstuff-ng"
+  local elfldr_source="${ROOT}/third_party/elfldr"
+
+  [[ -f "${kstuff_source}/Makefile" ]] || die "missing kstuff-ng source; run scripts/sync_dependencies.sh"
+  [[ -f "${elfldr_source}/Makefile" ]] || die "missing elfldr source; run scripts/sync_dependencies.sh"
+  mkdir -p "${BIN}"
+
+  log "Build external elfldr (first-hop loader, :9021)"
+  make -C "${elfldr_source}" clean
+  make -C "${elfldr_source}" -j"${JOBS}" all PS5_PAYLOAD_SDK="${PS5_PAYLOAD_SDK}"
+  [[ -s "${elfldr_source}/elfldr-ps5.elf" ]] || die "elfldr build did not produce elfldr-ps5.elf"
+  cp -f "${elfldr_source}/elfldr-ps5.elf" "${BIN}/elfldr-ps5.elf"
+  chmod 0755 "${BIN}/elfldr-ps5.elf"
+  ok "staged elfldr-ps5.elf"
+
+  log "Build kstuff-ng (separate user-loaded kernel payload)"
+  make -C "${kstuff_source}" clean
+  make -C "${kstuff_source}" -j"${JOBS}" all PS5_PAYLOAD_SDK="${PS5_PAYLOAD_SDK}"
+  [[ -s "${kstuff_source}/kstuff.elf" ]] || die "kstuff-ng build did not produce kstuff.elf"
+  cp -f "${kstuff_source}/kstuff.elf" "${BIN}/kstuff.elf"
+  chmod 0755 "${BIN}/kstuff.elf"
+  ok "staged kstuff.elf"
+}
+
 # ---------------------------------------------------------------------------
 # Main pipeline
 # ---------------------------------------------------------------------------
@@ -325,6 +356,8 @@ main() {
     ok "configure-only done"
     exit 0
   fi
+
+  build_companion_payloads
 
   # Phase 1 — libraries + injectables (all outputs stay under build/bin)
   log "Phase 1/5: libraries + shellui"

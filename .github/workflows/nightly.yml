@@ -16,7 +16,16 @@ on:
         default: false
   pull_request:
     paths:
-      - .github/workflows/nightly.yml # build-only check when this file changes
+      - .github/workflows/nightly.yml
+      - .github/workflows/nightly-build.yml
+      - .gitmodules
+      - scripts/**
+      - source/**
+      - third_party/**
+      - README.md
+      - README_ZH.md
+      - Dockerfile
+      - .dockerignore
 
 permissions:
   contents: read
@@ -60,11 +69,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: recursive
 
       - name: Install host packages
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq "clang-$LLVM_VERSION" "lld-$LLVM_VERSION" "llvm-$LLVM_VERSION" ninja-build cmake xz-utils unzip librsvg2-bin
+          sudo apt-get install -y -qq build-essential nasm yasm "clang-$LLVM_VERSION" "lld-$LLVM_VERSION" "llvm-$LLVM_VERSION" ninja-build cmake xz-utils unzip librsvg2-bin
           {
             echo "LLVM_CONFIG=/usr/bin/llvm-config-$LLVM_VERSION"
             echo "TOOLCHAIN_DIR=$HOME/toolchain" # outside the checkout, cached below
@@ -130,7 +141,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: OnionHEN-nightly
-          path: build/bin/OnionHEN.elf
+          path: |
+            build/bin/OnionHEN.elf
+            build/bin/elfldr-ps5.elf
+            build/bin/kstuff.elf
           if-no-files-found: error
           retention-days: 7
 
@@ -167,6 +181,8 @@ jobs:
               echo "- Changes since $stable: [\`$stable...$short\`]($url/compare/$stable...$GITHUB_SHA)"
             fi
             echo "- \`OnionHEN.elf\` SHA-256: \`$(sha256sum OnionHEN.elf | cut -d' ' -f1)\`"
+            echo "- \`elfldr-ps5.elf\` SHA-256: \`$(sha256sum elfldr-ps5.elf | cut -d' ' -f1)\`"
+            echo "- \`kstuff.elf\` SHA-256: \`$(sha256sum kstuff.elf | cut -d' ' -f1)\`"
           } > notes.md
 
           if gh release view nightly >/dev/null 2>&1; then
@@ -176,10 +192,10 @@ jobs:
               gh release delete-asset nightly "$asset" --yes
             done
             gh release edit nightly --title "Nightly build ($short)" --notes-file notes.md --prerelease
-            gh release upload nightly OnionHEN.elf
+            gh release upload nightly OnionHEN.elf elfldr-ps5.elf kstuff.elf
           else
             # First run (or the release was deleted): drop any stale tag, then create.
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" >/dev/null 2>&1 || true
-            gh release create nightly OnionHEN.elf --target "$GITHUB_SHA" --prerelease \
+            gh release create nightly OnionHEN.elf elfldr-ps5.elf kstuff.elf --target "$GITHUB_SHA" --prerelease \
               --title "Nightly build ($short)" --notes-file notes.md
           fi

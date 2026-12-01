@@ -63,7 +63,7 @@ OnionHEN is a practical homebrew stack for jailbroken PS5 consoles.
 
 - **ShellUI Toolbox** — a settings page injected into the PS5 ShellUI
 - **System preparation** — raise privileges, remount filesystems, and block the update partition
-- **fSELF / fPKG** — uses the kstuff you load yourself; OnionHEN does not bundle or start it
+- **fSELF / fPKG** — uses the companion `kstuff.elf` built from the pinned kstuff-ng source; you load it before OnionHEN, which does not embed or auto-start it
 - **Plugin runtime** — discovers, validates, starts, stops, and removes descriptor-bearing plugin ELFs
 - **PS5 FTP server** — available as the optional external `onionHEN-ftpsrv-plugin`
 - **ShadowMount+** — available as the optional external `onionHEN-shadowmountplus-plugin`
@@ -91,13 +91,14 @@ loader on **9020** for later ELF and user-payload launches.
 ### Requirements
 
 1. A jailbroken PS5
-2. An external [PS5 `elfldr`](https://github.com/ps5-payload-dev/elfldr) listening on port **9021** for the first hop
+2. The companion `elfldr-ps5.elf` built by this repository, running its first-hop service on port **9021**
+3. The companion `kstuff.elf` built by this repository (or another compatible kstuff build)
 
 ### Load OnionHEN
 
-1. Run the kernel exploit and start the external `elfldr` service.
-2. Send `OnionHEN.elf` through the loader your exploit host provides.
-3. Load your own kstuff, then send OnionHEN. If kstuff is not already loaded, OnionHEN stops and shows a notice.
+1. Run the kernel exploit and load `elfldr-ps5.elf` to start the external first-hop service on port **9021**.
+2. Use the exploit host / loader to load `kstuff.elf`; wait for kstuff to finish initializing.
+3. Send `OnionHEN.elf` through the external loader. OnionHEN checks that kstuff is already active and stops with a notice if it is not.
 4. Open PS5 Settings and enter the OnionHEN Toolbox.
 
 Startup is sequential. After the first hop, OnionHEN uses its own
@@ -230,6 +231,7 @@ For example, a `CUSA00001_01.00.xml` file can contain:
 | [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) | Prospero compiler, target headers, runtime, and CMake wrapper |
 | CMake 3.20+ and Ninja | Configure and build the payload graph |
 | Clang / LLVM | Compile the `x86_64-sie-ps5` targets |
+| NASM and Yasm | Assemble kstuff-ng host-side payload components |
 | `lzma` or `xz` | Compress the bootstrapper |
 | Git | Check out the source tree |
 
@@ -240,8 +242,10 @@ export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
 ./scripts/build.sh --jobs 8
 ```
 
-The script configures the project and builds the embed chain in the required
-order. kstuff is not downloaded or embedded.
+The script initializes the pinned source submodules, builds the companion
+`elfldr-ps5.elf` and `kstuff.elf`, then configures OnionHEN and builds its
+private :9020 loader and embed chain. Kstuff is not embedded into or
+auto-started by `OnionHEN.elf`.
 
 For the reproducible Docker build:
 
@@ -257,7 +261,7 @@ docker compose run --rm onionhen-build
 | `--build-type Debug\|Release` | Select the CMake build type |
 | `--build-dir <path>` | Override the default `build/` directory |
 | `--cache-dir <path>` | Override `.cache/dependencies/` |
-| `--stub-missing` | Accepted for compatibility; no external ELF is staged |
+| `--stub-missing` | Compatibility flag; never creates fake companion ELFs |
 | `--skip-unpacker` | Stop after building the bootstrapper |
 
 Run `./scripts/build.sh --help` for the complete option list.
@@ -266,7 +270,9 @@ Run `./scripts/build.sh --help` for the complete option list.
 
 | Path | Description |
 | --- | --- |
-| `build/bin/OnionHEN.elf` | Final payload sent to the console |
+| `build/bin/OnionHEN.elf` | Final OnionHEN payload sent to the console |
+| `build/bin/elfldr-ps5.elf` | External first-hop loader (:9021) |
+| `build/bin/kstuff.elf` | Separate kstuff payload; load before OnionHEN |
 | `build/bin/bootstrapper.elf` | Uncompressed bootstrapper |
 | `build/bin/bootstrapper.elf.lzma` | Bootstrapper embedded by the final payload |
 | `build/bin/daemon.elf` | Critical daemon |

@@ -27,6 +27,7 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+          submodules: recursive
 
       - name: Install build packages
         run: |
@@ -114,10 +115,12 @@ jobs:
       - name: Stage nightly-build
         run: |
           set -euo pipefail
-          test -f build/bin/OnionHEN.elf
+          for payload in OnionHEN.elf elfldr-ps5.elf kstuff.elf; do
+            test -s "build/bin/$payload"
+          done
           rm -rf dist
           mkdir -p dist
-          cp -f build/bin/OnionHEN.elf dist/OnionHEN.elf
+          cp -f build/bin/OnionHEN.elf build/bin/elfldr-ps5.elf build/bin/kstuff.elf dist/
           {
             echo "name=nightly-build"
             echo "branch=${GITHUB_REF_NAME}"
@@ -125,7 +128,7 @@ jobs:
             echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "build_type=Release"
           } > dist/BUILD_INFO.txt
-          (cd dist && sha256sum OnionHEN.elf BUILD_INFO.txt > SHA256SUMS)
+          (cd dist && sha256sum OnionHEN.elf elfldr-ps5.elf kstuff.elf BUILD_INFO.txt > SHA256SUMS)
 
       - name: Upload nightly-build artifact
         uses: actions/upload-artifact@v4
@@ -147,7 +150,7 @@ jobs:
           removeArtifacts: true
           prerelease: true
           makeLatest: false
-          artifacts: dist/OnionHEN.elf,dist/BUILD_INFO.txt,dist/SHA256SUMS
+          artifacts: dist/OnionHEN.elf,dist/elfldr-ps5.elf,dist/kstuff.elf,dist/BUILD_INFO.txt,dist/SHA256SUMS
           body: |
             Rolling **nightly-build** from `dev`.
 
@@ -155,4 +158,6 @@ jobs:
             - Commit: `${{ github.sha }}`
             - Build type: Release
 
-            Download `OnionHEN.elf`. This is not a tagged stable release.
+            Download `OnionHEN.elf`, `elfldr-ps5.elf`, and `kstuff.elf`.
+            Load the external elfldr and kstuff separately as described in the README.
+            This is not a tagged stable release.

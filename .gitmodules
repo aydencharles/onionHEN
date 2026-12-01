@@ -1,0 +1,6 @@
+[submodule "third_party/kstuff-ng"]
+	path = third_party/kstuff-ng
+	url = https://github.com/kadorna1/kstuff-ng.git
+[submodule "third_party/elfldr"]
+	path = third_party/elfldr
+	url = https://github.com/kadorna1/elfldr.git

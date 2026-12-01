@@ -88,13 +88,13 @@ OnionHEN 不内置内核漏洞。第一次引导仍需要外部 **9021** 上的 
 ### 运行要求
 
 1. 一台已越狱的 PS5
-2. 一个监听 **9021**、用于第一次引导的外部 [PS5 `elfldr`](https://github.com/ps5-payload-dev/elfldr)
+2. 一个监听 **9021**、用于第一次引导的外部 [PS5 `elfldr`](https://github.com/kadorna1/elfldr)
 
 ### 加载 OnionHEN
 
-1. 运行内核漏洞利用，并启动外部 `elfldr` 服务。
-2. 用漏洞加载端提供的加载器发送 `OnionHEN.elf`。
-3. 先自己加载 kstuff，再发送 OnionHEN。没检测到 kstuff 时会停下并提示。
+1. 运行内核漏洞利用，并加载构建产物 `elfldr-ps5.elf`，启动外部 **9021** 首次引导服务。
+2. 使用漏洞加载端加载单独构建的 `kstuff.elf`，等待 kstuff 初始化完成。
+3. 通过外部加载器发送 `OnionHEN.elf`。如果 kstuff 尚未启用，OnionHEN 会停止并提示。
 4. 打开 PS5 设置，进入 OnionHEN 工具箱。
 
 启动是按固定顺序进行的。第一次引导之后，OnionHEN 使用自己的
@@ -104,7 +104,7 @@ OnionHEN 不内置内核漏洞。第一次引导仍需要外部 **9021** 上的 
 OnionHEN.elf → bootstrapper → onion_elfldr.elf (:9020) → util.elf → daemon.elf → Toolbox
 ```
 
-外部插件由 daemon 发现并启动。kstuff 得你自己先加载，OnionHEN 不会帮你加载。启动时要是没检测到，就停在这里，不再往下走。
+外部插件由 daemon 发现并启动。标准构建会同时生成 `elfldr-ps5.elf` 和 `kstuff.elf`；kstuff 仍需你单独加载，OnionHEN 不会把它嵌入或自动启动。启动时要是没检测到，就停在这里，不再往下走。
 
 ### FTP 服务器
 

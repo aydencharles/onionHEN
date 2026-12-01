@@ -8,6 +8,7 @@
 #include <onion/ipc_server.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <pthread.h>
@@ -481,6 +482,124 @@ static int test_ipc_per_connection_last_ret_and_worker_concurrency(void) {
   return 0;
 }
 
+static int test_ipc_client_pooled_lanes_eliminate_head_of_line_blocking(void) {
+  char sock_path[96] = {};
+  std::snprintf(sock_path, sizeof(sock_path), "/tmp/oh_hol_%d.sock",
+                static_cast<int>(getpid()));
+  (void)unlink(sock_path);
+
+  onion::IpcServer server(sock_path, isolated_last_ret_handler,
+                          BREW_RETURN_VALUE, "test-hol-kq",
+                          /*worker_threads=*/4);
+  TEST_ASSERT_TRUE(server.start());
+  for (int i = 0; i < 100 && !server.is_listening(); ++i)
+    usleep(5 * 1000);
+  TEST_ASSERT_TRUE(server.is_listening());
+
+  /* ONE shared IPC_Client instance (same as IPC_Client::get_instance). */
+  IPC_Client shared_client(sock_path, /*util_daemon=*/false,
+                           /*recv_timeout_ms=*/25000);
+
+  struct BgSlowCtx {
+    IPC_Client *client;
+    bool ok = false;
+    std::string reply{};
+  } bg{&shared_client, false, {}};
+
+  pthread_t bg_thread{};
+  TEST_ASSERT_EQ_INT(
+      0, pthread_create(
+             &bg_thread, nullptr,
+             +[](void *opaque) -> void * {
+               auto *ctx = static_cast<BgSlowCtx *>(opaque);
+               ctx->ok = ctx->client->ipc_send_command(
+                   BREW_STAT_CMD, ctx->reply, "{\"sleep_ms\":550}");
+               return nullptr;
+             },
+             &bg));
+
+  /* Wait 30ms so background slow RPC is mid-flight on lane 0. */
+  usleep(30 * 1000);
+
+  /* Simulated UI thread with 250ms hard ceiling must NOT block behind bg! */
+  const auto ui_t0 = std::chrono::steady_clock::now();
+  {
+    const onion::UiThreadRpcScope ui_guard(250);
+    for (int i = 0; i < 5; ++i) {
+      std::string pong;
+      TEST_ASSERT_TRUE(
+          shared_client.ipc_send_command(BREW_TEST_CONNECTION, pong));
+      TEST_ASSERT_STREQ("pong", pong.c_str());
+    }
+  }
+  const auto ui_elapsed_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now() - ui_t0)
+          .count();
+  /* 5 UI fast queries finished in << 300ms while 550ms bg RPC is still running. */
+  TEST_ASSERT_TRUE(ui_elapsed_ms < 300);
+
+  TEST_ASSERT_EQ_INT(0, pthread_join(bg_thread, nullptr));
+  TEST_ASSERT_TRUE(bg.ok);
+  TEST_ASSERT_STREQ("op_ok", bg.reply.c_str());
+
+  server.stop();
+  return 0;
+}
+
+static int test_ui_thread_rpc_scope_enforces_hard_timeout_ceiling(void) {
+  TEST_ASSERT_EQ_INT(-1, onion::UiThreadRpcScope::current_max_timeout_ms());
+  {
+    const onion::UiThreadRpcScope outer(800);
+    TEST_ASSERT_EQ_INT(800, onion::UiThreadRpcScope::current_max_timeout_ms());
+    {
+      const onion::UiThreadRpcScope inner_tighter(150);
+      TEST_ASSERT_EQ_INT(150, onion::UiThreadRpcScope::current_max_timeout_ms());
+      const onion::UiThreadRpcScope inner_looser(1200);
+      /* Nested scope never loosens an outer tighter UI timeout cap. */
+      TEST_ASSERT_EQ_INT(150, onion::UiThreadRpcScope::current_max_timeout_ms());
+    }
+    TEST_ASSERT_EQ_INT(800, onion::UiThreadRpcScope::current_max_timeout_ms());
+  }
+  TEST_ASSERT_EQ_INT(-1, onion::UiThreadRpcScope::current_max_timeout_ms());
+
+  char sock_path[96] = {};
+  std::snprintf(sock_path, sizeof(sock_path), "/tmp/oh_uicap_%d.sock",
+                static_cast<int>(getpid()));
+  (void)unlink(sock_path);
+
+  onion::IpcServer server(sock_path, isolated_last_ret_handler,
+                          BREW_RETURN_VALUE, "test-uicap-kq",
+                          /*worker_threads=*/4);
+  TEST_ASSERT_TRUE(server.start());
+  for (int i = 0; i < 100 && !server.is_listening(); ++i)
+    usleep(5 * 1000);
+  TEST_ASSERT_TRUE(server.is_listening());
+
+  IPC_Client client(sock_path, /*util_daemon=*/false, /*recv_timeout_ms=*/25000);
+
+  const auto t0 = std::chrono::steady_clock::now();
+  {
+    const onion::UiThreadRpcScope ui_guard(120);
+    std::string slow_out = "unchanged";
+    TEST_ASSERT_TRUE(!client.ipc_send_command(BREW_STAT_CMD, slow_out,
+                                              "{\"sleep_ms\":700}"));
+    TEST_ASSERT_STREQ("unchanged", slow_out.c_str());
+  }
+  const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::steady_clock::now() - t0)
+                              .count();
+  TEST_ASSERT_TRUE(elapsed_ms < 500);
+
+  /* Timed-out lane was discarded; immediate fast call succeeds on a clean lane. */
+  std::string pong;
+  TEST_ASSERT_TRUE(client.ipc_send_command(BREW_TEST_CONNECTION, pong));
+  TEST_ASSERT_STREQ("pong", pong.c_str());
+
+  server.stop();
+  return 0;
+}
+
 extern "C" int test_ipc_harden_suite(void) {
   int failures = 0;
   failures += onion_test_run("ipc_json_escape", test_json_escape_quotes_and_slash);
@@ -494,5 +613,11 @@ extern "C" int test_ipc_harden_suite(void) {
   failures += onion_test_run(
       "ipc_per_connection_last_ret_and_worker_concurrency",
       test_ipc_per_connection_last_ret_and_worker_concurrency);
+  failures += onion_test_run(
+      "ipc_client_pooled_lanes_no_hol_blocking",
+      test_ipc_client_pooled_lanes_eliminate_head_of_line_blocking);
+  failures += onion_test_run(
+      "ipc_ui_thread_rpc_scope_timeout_ceiling",
+      test_ui_thread_rpc_scope_enforces_hard_timeout_ceiling);
   return failures;
 }

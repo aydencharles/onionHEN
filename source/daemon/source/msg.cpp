@@ -40,7 +40,7 @@ void handle_ipc_adapt(onion::IpcClientArgs *client, std::string &msg,
 
 onion::IpcServer g_crit_ipc_server(CRIT_IPC_SOC, handle_ipc_adapt,
                                    BREW_RETURN_VALUE, "crit",
-                                   /*worker_threads=*/2);
+                                   /*worker_threads=*/4);
 
 std::mutex g_shutdown_mutex;
 std::condition_variable g_shutdown_cv;

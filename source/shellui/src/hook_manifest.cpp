@@ -45,6 +45,7 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString *FileName) {
   const auto orig = rt.hooks.get_manifest_resource_stream;
   if (!shellui_hooks_are_ready())
     return orig ? orig(inst, FileName) : 0;
+  const onion::UiThreadRpcScope ui_rpc_scope;
 
   std::string new_xml_string;
   std::string resourceName = Mono_to_String(FileName);

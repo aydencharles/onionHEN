@@ -22,6 +22,38 @@ OnPressResult external_plugin_control(OnPressContext &ctx) {
     return OnPressResult::Consumed;
   }
 
+  if (onion::shellui::plugin_pages::split_control_id(
+          ctx.id, onion::shellui::plugin_pages::kPluginDeletePrefix, plugin_id,
+          9, 9)) {
+    const std::string phase_label =
+        toolbox_i18n::tr("plugins.external.progress_stopping");
+    const bool launched = async_progress_run(
+        plugin_id, phase_label,
+        [plugin_id](const AsyncProgressCallbacks &cb, uint64_t gen,
+                    std::string &) -> bool {
+          cb.set_progress(gen, 35, {});
+          return IPC_Client::get_instance(false).delete_plugin(plugin_id);
+        },
+        [plugin_id](bool ok, const std::string &) {
+          if (ok) {
+            std::erase_if(g_ui.external_plugins,
+                          [&](const PluginInventoryItem &item) {
+                            return item.plugin_id == plugin_id;
+                          });
+          }
+          const char *key = ok ? "plugins.external.deleted_fmt"
+                               : "plugins.external.operation_failed_fmt";
+          const std::string msg = toolbox_i18n::format(key, plugin_id.c_str());
+          notify("%s", msg.c_str());
+        });
+    if (!launched) {
+      const std::string msg = toolbox_i18n::format(
+          "plugins.external.operation_failed_fmt", plugin_id.c_str());
+      notify("%s", msg.c_str());
+    }
+    return OnPressResult::Consumed;
+  }
+
   const onion::shellui::external_plugins::DispatchResult result =
       onion::shellui::external_plugins::dispatch(ctx.id, ctx.value);
   if (!result.owned) return OnPressResult::NotMine;

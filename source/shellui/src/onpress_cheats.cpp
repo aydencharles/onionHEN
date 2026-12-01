@@ -1,6 +1,8 @@
 /* Copyright (C) 2025 OnionHEN / LightningMods — OnPress cheats domain */
 #include "onpress.hpp"
+#include "plugin_progress.hpp"
 #include "shellui_state.hpp"
+#include "toolbox_i18n.hpp"
 #include "toolbox_route.hpp"
 #include <cstring>
 
@@ -26,24 +28,47 @@ static OnPressResult prefix_id_cheat(OnPressContext &ctx) {
     return OnPressResult::Consumed;
   }
   const std::string cheat_key = payload.substr(separator + 1);
-  std::string reply;
   const bool enabled = ctx.value == "1";
-  if (IPC_Client::get_instance(true).toggle_game_cheat(session_id, cheat_key,
-                                                    enabled, reply)) {
-    g_ui.set_cheat_toggle(ctx.id, enabled);
-    const char *name =
-        !ctx.title.empty() ? ctx.title.c_str() : reply.c_str();
-    notify("notify.cheats.toggle_banner", name,
-           onion_notify_tr(enabled ? "notify.common.on" : "notify.common.off"));
-  } else {
-    LOG_ERROR("Failed to activate cheat key %s: %s", cheat_key.c_str(),
-              reply.empty() ? "no detail" : reply.c_str());
-    if (!reply.empty())
-      notify("notify.cheats.engine_status", reply.c_str());
-    else
-      notify("notify.cheats.activate_failed", ctx.title.c_str());
+  const std::string ctrl_id = ctx.id;
+  const std::string ctrl_title = ctx.title.empty() ? cheat_key : ctx.title;
+  g_ui.set_cheat_toggle(ctrl_id, enabled);
+
+  /* Cheat toggles may scan full game executable segments (AOB) + allocate code
+   * caves via ptrace/DMAP; run off the UI thread behind ProgressAutoReturn. */
+  const bool launched = async_progress_run(
+      ctrl_title, toolbox_i18n::tr("cheats.game_menu"),
+      [session_id, cheat_key, enabled](const AsyncProgressCallbacks &cb,
+                                       uint64_t gen,
+                                       std::string &detail) -> bool {
+        cb.set_progress(gen, 35, {});
+        return IPC_Client::get_instance(true).toggle_game_cheat(
+            session_id, cheat_key, enabled, detail);
+      },
+      [ctrl_id, ctrl_title, cheat_key, enabled](bool ok,
+                                                const std::string &reply) {
+        if (ok) {
+          g_ui.set_cheat_toggle(ctrl_id, enabled);
+          const char *name =
+              !ctrl_title.empty() ? ctrl_title.c_str() : reply.c_str();
+          notify("notify.cheats.toggle_banner", name,
+                 onion_notify_tr(enabled ? "notify.common.on"
+                                         : "notify.common.off"));
+        } else {
+          g_ui.set_cheat_toggle(ctrl_id, !enabled);
+          plugin_progress_queue_element_reset(ctrl_id);
+          LOG_ERROR("Failed to activate cheat key %s: %s", cheat_key.c_str(),
+                    reply.empty() ? "no detail" : reply.c_str());
+          if (!reply.empty())
+            notify("notify.cheats.engine_status", reply.c_str());
+          else
+            notify("notify.cheats.activate_failed", ctrl_title.c_str());
+        }
+      });
+
+  if (!launched) {
+    g_ui.set_cheat_toggle(ctrl_id, !enabled);
+    notify("notify.cheats.activate_failed", ctrl_title.c_str());
   }
-  // Dynamic cheat controls are consumed before stock Settings handling.
   return OnPressResult::Consumed;
 }
 

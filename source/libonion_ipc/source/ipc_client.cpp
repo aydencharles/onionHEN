@@ -31,6 +31,7 @@ along with this program; see the file COPYING. If not, see
 namespace {
 
 OnionIpcNotifyFn g_notify = nullptr;
+thread_local int g_ui_thread_max_timeout_ms = -1;
 
 
 std::string json_object_str(cJSON *j) {
@@ -67,20 +68,41 @@ void maybe_notify(const char *text) {
 
 void onion_ipc_set_notify(OnionIpcNotifyFn fn) { g_notify = fn; }
 
+namespace onion {
+
+UiThreadRpcScope::UiThreadRpcScope(int max_timeout_ms) noexcept
+    : previous_max_timeout_ms_(g_ui_thread_max_timeout_ms) {
+  if (max_timeout_ms > 0 &&
+      (g_ui_thread_max_timeout_ms <= 0 ||
+       max_timeout_ms < g_ui_thread_max_timeout_ms)) {
+    g_ui_thread_max_timeout_ms = max_timeout_ms;
+  }
+}
+
+UiThreadRpcScope::~UiThreadRpcScope() noexcept {
+  g_ui_thread_max_timeout_ms = previous_max_timeout_ms_;
+}
+
+int UiThreadRpcScope::current_max_timeout_ms() noexcept {
+  return g_ui_thread_max_timeout_ms;
+}
+
+} // namespace onion
+
 IPC_Client::IPC_Client(bool util_daemon, int recv_timeout_ms)
-    : util_daemon(util_daemon), util_daemon_(util_daemon), socket_fd_(-1),
+    : util_daemon(util_daemon), util_daemon_(util_daemon),
       recv_timeout_ms_(recv_timeout_ms) {}
 
 IPC_Client::IPC_Client(const char *custom_socket_path, bool util_daemon,
                        int recv_timeout_ms)
     : util_daemon(util_daemon), util_daemon_(util_daemon),
       socket_path_override_(custom_socket_path ? custom_socket_path : ""),
-      socket_fd_(-1), recv_timeout_ms_(recv_timeout_ms) {}
+      recv_timeout_ms_(recv_timeout_ms) {}
 
 IPC_Client::~IPC_Client() { ipc_close_connection(); }
 
 IPC_Client &IPC_Client::get_instance(bool is_util_daemon) {
-  // Independent lifetimes and sockets — never share one object and flip flags.
+  // Independent lifetimes and connection pools — zero single-socket HOL lock.
   static IPC_Client crit(/*util=*/false, /*timeout_ms=*/25 * 1000);
   static IPC_Client util(/*util=*/true, /*timeout_ms=*/25 * 1000);
   return is_util_daemon ? util : crit;
@@ -93,22 +115,73 @@ const char *IPC_Client::socket_path() const {
   return util_daemon_ ? UTIL_IPC_SOC : CRIT_IPC_SOC;
 }
 
-bool IPC_Client::idle_socket_healthy_unlocked() const {
-  if (socket_fd_ < 0) {
+bool IPC_Client::idle_socket_healthy(int socket_fd) noexcept {
+  if (socket_fd < 0) {
     return false;
   }
   struct pollfd pfd {};
-  pfd.fd = socket_fd_;
+  pfd.fd = socket_fd;
   pfd.events = POLLIN;
   for (;;) {
     const int rc = poll(&pfd, 1, 0);
     if (rc < 0 && errno == EINTR) {
       continue;
     }
-    /* On an idle synchronous request-response connection, any pending POLLIN,
-     * POLLHUP, POLLERR, or POLLNVAL means peer EOF/disconnect or desynced bytes. */
-    return rc == 0 && (pfd.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) == 0;
+    /* On an idle request-response lane, any pending POLLIN, POLLHUP, POLLERR,
+     * or POLLNVAL means peer EOF/disconnect or desynchronized leftover bytes. */
+    return rc == 0 &&
+           (pfd.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) == 0;
   }
+}
+
+int IPC_Client::checkout_socket(bool &reused_from_pool) {
+  reused_from_pool = false;
+  for (;;) {
+    int candidate = -1;
+    {
+      std::lock_guard<std::mutex> lock(pool_mu_);
+      if (!idle_sockets_.empty()) {
+        candidate = idle_sockets_.back();
+        idle_sockets_.pop_back();
+      }
+    }
+    if (candidate < 0) {
+      break;
+    }
+    if (idle_socket_healthy(candidate)) {
+      reused_from_pool = true;
+      return candidate;
+    }
+    LOG_DEBUG("Dropping stale/desynchronized %s pooled IPC socket fd=%d",
+              util_daemon_ ? "util" : "crit", candidate);
+    close(candidate);
+  }
+  return open_connection(socket_path());
+}
+
+void IPC_Client::checkin_socket(int socket_fd) noexcept {
+  if (socket_fd < 0) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(pool_mu_);
+    if (idle_sockets_.size() < kMaxIdlePooledSockets) {
+      idle_sockets_.push_back(socket_fd);
+      return;
+    }
+  }
+  close(socket_fd);
+}
+
+int IPC_Client::resolve_timeout_ms(int requested_timeout_ms) const noexcept {
+  int ms = requested_timeout_ms >= 0
+               ? requested_timeout_ms
+               : recv_timeout_ms_.load(std::memory_order_relaxed);
+  const int ui_cap = onion::UiThreadRpcScope::current_max_timeout_ms();
+  if (ui_cap > 0 && (ms <= 0 || ms > ui_cap)) {
+    ms = ui_cap;
+  }
+  return ms;
 }
 
 bool IPC_Client::require_util(const char *what) const {
@@ -137,19 +210,23 @@ int IPC_Client::open_connection(const char *path) {
 }
 
 bool IPC_Client::ipc_open_connection() {
-  if (socket_fd_ >= 0) {
-    close(socket_fd_);
-    socket_fd_ = -1;
+  (void)ipc_close_connection();
+  const int fd = open_connection(socket_path());
+  if (fd < 0) {
+    return false;
   }
-  socket_fd_ = open_connection(socket_path());
-  return socket_fd_ >= 0;
+  checkin_socket(fd);
+  return true;
 }
 
 bool IPC_Client::ipc_open_if_not_connected() {
-  if (socket_fd_ >= 0) {
-    return true;
+  bool reused = false;
+  const int fd = checkout_socket(reused);
+  if (fd < 0) {
+    return false;
   }
-  return ipc_open_connection();
+  checkin_socket(fd);
+  return true;
 }
 
 uint32_t IPC_Client::next_request_id() noexcept {
@@ -160,10 +237,18 @@ uint32_t IPC_Client::next_request_id() noexcept {
   return id;
 }
 
-bool IPC_Client::send_request_unlocked(DaemonCommands cmd, uint32_t request_id,
-                                       std::span<const uint8_t> payload) {
-  if (socket_fd_ < 0 || payload.size() > onion::wire::kMaxDaemonPayloadSize) {
+bool IPC_Client::send_request_on_socket(int socket_fd, DaemonCommands cmd,
+                                        uint32_t request_id,
+                                        std::span<const uint8_t> payload,
+                                        int send_timeout_ms) {
+  if (socket_fd < 0 || payload.size() > onion::wire::kMaxDaemonPayloadSize) {
     return false;
+  }
+  if (send_timeout_ms > 0) {
+    struct timeval tv {};
+    tv.tv_sec = send_timeout_ms / 1000;
+    tv.tv_usec = (send_timeout_ms % 1000) * 1000;
+    (void)setsockopt(socket_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
   }
   onion::wire::FrameHeader header{};
   header.channel = onion::wire::Channel::DaemonRpc;
@@ -171,54 +256,53 @@ bool IPC_Client::send_request_unlocked(DaemonCommands cmd, uint32_t request_id,
   header.request_id = request_id;
   header.status = 0;
   header.payload_size = static_cast<uint32_t>(payload.size());
-  const bool ok = onion::ipc_send_frame(socket_fd_, header, payload);
+  const bool ok = onion::ipc_send_frame(socket_fd, header, payload);
   if (!ok) {
     LOG_ERROR("IPCSendData failed: %s", strerror(errno));
   } else {
-    LOG_DEBUG("IPCSendData sent cmd=0x%X req=%u bytes=%zu",
-              static_cast<unsigned>(cmd), request_id, payload.size());
+    LOG_DEBUG("IPCSendData sent cmd=0x%X req=%u bytes=%zu fd=%d",
+              static_cast<unsigned>(cmd), request_id, payload.size(),
+              socket_fd);
   }
   return ok;
 }
 
-IPC_Ret IPC_Client::recv_response_unlocked(uint32_t expected_request_id,
-                                           std::vector<uint8_t> &payload_out,
-                                           bool *matched_request_out,
-                                           int recv_timeout_ms) {
+IPC_Ret IPC_Client::recv_response_on_socket(int socket_fd,
+                                            uint32_t expected_request_id,
+                                            std::vector<uint8_t> &payload_out,
+                                            bool *matched_request_out,
+                                            int effective_timeout_ms) {
   payload_out.clear();
   if (matched_request_out) {
     *matched_request_out = false;
   }
-  if (socket_fd_ < 0) {
+  if (socket_fd < 0) {
     return IPC_Ret::INVALID;
   }
 
   struct timeval tv {};
-  if (recv_timeout_ms < 0) {
-    recv_timeout_ms = recv_timeout_ms_.load(std::memory_order_relaxed);
-  }
-  tv.tv_sec = recv_timeout_ms / 1000;
-  tv.tv_usec = (recv_timeout_ms % 1000) * 1000;
-  if (setsockopt(socket_fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0) {
+  tv.tv_sec = effective_timeout_ms / 1000;
+  tv.tv_usec = (effective_timeout_ms % 1000) * 1000;
+  if (setsockopt(socket_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0) {
     return IPC_Ret::INVALID;
   }
 
-  LOG_DEBUG("Waiting for daemon response (%s, req=%u)...",
-            util_daemon_ ? "util" : "crit", expected_request_id);
+  LOG_DEBUG("Waiting for daemon response (%s, req=%u, fd=%d, timeout=%dms)...",
+            util_daemon_ ? "util" : "crit", expected_request_id, socket_fd,
+            effective_timeout_ms);
   onion::wire::FrameHeader header{};
-  if (!onion::ipc_recv_frame(socket_fd_, onion::wire::Channel::DaemonRpc,
+  if (!onion::ipc_recv_frame(socket_fd, onion::wire::Channel::DaemonRpc,
                              onion::wire::kMaxDaemonPayloadSize, header,
                              payload_out)) {
-    LOG_ERROR("recv failed or invalid frame: %s", strerror(errno));
+    LOG_ERROR("recv failed or invalid frame (req=%u fd=%d): %s",
+              expected_request_id, socket_fd, strerror(errno));
     payload_out.clear();
-    ipc_close_connection();
     return IPC_Ret::INVALID;
   }
   if (header.request_id != expected_request_id) {
-    LOG_ERROR("IPC request_id mismatch: got %u expected %u", header.request_id,
-              expected_request_id);
+    LOG_ERROR("IPC request_id mismatch: got %u expected %u (fd=%d)",
+              header.request_id, expected_request_id, socket_fd);
     payload_out.clear();
-    ipc_close_connection();
     return IPC_Ret::INVALID;
   }
 
@@ -236,11 +320,19 @@ IPC_Ret IPC_Client::recv_response_unlocked(uint32_t expected_request_id,
 }
 
 int IPC_Client::ipc_close_connection() {
-  if (socket_fd_ < 0) {
+  std::vector<int> to_close;
+  {
+    std::lock_guard<std::mutex> lock(pool_mu_);
+    to_close.swap(idle_sockets_);
+  }
+  if (to_close.empty()) {
     return -1;
   }
-  close(socket_fd_);
-  socket_fd_ = -1;
+  for (int fd : to_close) {
+    if (fd >= 0) {
+      close(fd);
+    }
+  }
   return 0;
 }
 
@@ -248,62 +340,72 @@ bool IPC_Client::ipc_call_raw(DaemonCommands cmd,
                               std::span<const uint8_t> request,
                               std::vector<uint8_t> &response,
                               IPC_Ret *status_out, int recv_timeout_ms) {
-  std::lock_guard<std::mutex> lock(mu_);
   response.clear();
   if (status_out) {
     *status_out = IPC_Ret::INVALID;
   }
 
-  LOG_DEBUG("Sending command to %s daemon: 0x%X (%zu bytes)",
+  const int effective_timeout_ms = resolve_timeout_ms(recv_timeout_ms);
+  LOG_DEBUG("Sending command to %s daemon: 0x%X (%zu bytes, timeout=%dms)",
             util_daemon_ ? "util" : "crit", static_cast<unsigned>(cmd),
-            request.size());
+            request.size(), effective_timeout_ms);
 
-  bool reused_existing_socket = (socket_fd_ >= 0);
-  if (reused_existing_socket && !idle_socket_healthy_unlocked()) {
-    LOG_DEBUG("Dropping stale/desynchronized %s IPC socket before send",
-              util_daemon_ ? "util" : "crit");
-    ipc_close_connection();
-    reused_existing_socket = false;
-  }
-
-  if (!ipc_open_if_not_connected()) {
+  bool reused_from_pool = false;
+  int lane_fd = checkout_socket(reused_from_pool);
+  if (lane_fd < 0) {
     LOG_ERROR("Failed to open connection to daemon");
     return false;
   }
 
   const uint32_t request_id = next_request_id();
-  if (!send_request_unlocked(cmd, request_id, request)) {
-    ipc_close_connection();
-    if (!reused_existing_socket || !ipc_open_connection() ||
-        !send_request_unlocked(cmd, request_id, request)) {
+  if (!send_request_on_socket(lane_fd, cmd, request_id, request,
+                              effective_timeout_ms)) {
+    close(lane_fd);
+    lane_fd = -1;
+    if (!reused_from_pool) {
       LOG_ERROR("Failed to send message to daemon");
       maybe_notify("Failed to send message to daemon");
-      ipc_close_connection();
       return false;
     }
-    LOG_DEBUG("Reconnected %s IPC socket after stale send failure",
+    lane_fd = open_connection(socket_path());
+    if (lane_fd < 0 ||
+        !send_request_on_socket(lane_fd, cmd, request_id, request,
+                                effective_timeout_ms)) {
+      if (lane_fd >= 0) {
+        close(lane_fd);
+      }
+      LOG_ERROR("Failed to send message to daemon after reconnect");
+      maybe_notify("Failed to send message to daemon");
+      return false;
+    }
+    LOG_DEBUG("Reconnected %s IPC lane after stale send failure",
               util_daemon_ ? "util" : "crit");
   }
 
   if (cmd == BREW_KILL_DAEMON || cmd == BREW_SHUTDOWN_STACK) {
     LOG_DEBUG("Daemon teardown cmd 0x%X sent", static_cast<unsigned>(cmd));
+    close(lane_fd);
     if (status_out) {
       *status_out = IPC_Ret::NO_ERROR;
     }
-    /* Peer may exit before a full reply frame arrives. */
     return true;
   }
 
   bool matched_request = false;
-  const IPC_Ret status = recv_response_unlocked(
-      request_id, response, &matched_request, recv_timeout_ms);
+  const IPC_Ret status = recv_response_on_socket(
+      lane_fd, request_id, response, &matched_request, effective_timeout_ms);
   if (status_out) {
     *status_out = status;
   }
   if (!matched_request) {
+    /* Never return a timed-out or desynced socket to the idle pool. */
+    close(lane_fd);
     response.clear();
     return false;
   }
+
+  checkin_socket(lane_fd);
+
   if (status == IPC_Ret::NO_ERROR) {
     LOG_DEBUG("Daemon reply status for command 0x%X: NO_ERROR",
               static_cast<unsigned>(cmd));

@@ -122,7 +122,7 @@ struct IpcServerOptions {
   std::atomic<int> *server_fd = nullptr;
   // Bounded joinable worker pool size for executing assembled RPC frames while
   // kqueue multiplexes listener + idle/reading client sockets (0 = inline).
-  size_t worker_threads = 2;
+  size_t worker_threads = 4;
 };
 
 // pthread-compatible entry: arg must be IpcServerOptions* with static lifetime.
@@ -155,7 +155,7 @@ class IpcServer final {
 public:
   IpcServer(const char *socket_path, IpcCommandHandler handler,
             DaemonCommands reply_cmd, const char *tag = "ipc",
-            size_t worker_threads = 2) noexcept;
+            size_t worker_threads = 4) noexcept;
   ~IpcServer();
 
   IpcServer(const IpcServer &) = delete;

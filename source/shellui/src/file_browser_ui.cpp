@@ -8,6 +8,7 @@
 
 #include "file_browser.hpp"
 #include "pkg_installer.hpp"
+#include "plugin_progress.hpp"
 #include "settings_page_refresh.hpp"
 #include "toolbox_i18n.hpp"
 #include "toolbox_route.hpp"
@@ -18,7 +19,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <string>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -212,6 +215,7 @@ void notify_import_status(ImportStatus status, const std::string &name) {
 
 void handle_file_action(const DirTarget &target, const BrowserEntry &entry,
                         MonoObject *page_instance) {
+  (void)page_instance;
   const std::string system_dir =
       join_path(target.root.system_path, target.rel_path);
   const std::string system_file = join_path(system_dir, entry.name);
@@ -223,8 +227,8 @@ void handle_file_action(const DirTarget &target, const BrowserEntry &entry,
     return;
   }
 
-  auto execute_with_shellui_file = [&](const std::string &shellui_file) {
-    if (entry.kind == FileKind::Pkg) {
+  if (entry.kind == FileKind::Pkg) {
+    auto launch_pkg = [&](const std::string &shellui_file) {
       const PkgInstallerResult result =
           install_pkg_file(system_file, shellui_file, entry.name);
       if (result.started) {
@@ -235,46 +239,100 @@ void handle_file_action(const DirTarget &target, const BrowserEntry &entry,
       } else {
         notify("notify.pkg.install_failed", result.error_code);
       }
-      return;
-    }
+    };
 
-    const ImportStatus status = import_file_to_destination(
-        shellui_file, entry.name, entry.kind, g_destinations,
-        entry.already_installed);
-    if (status == ImportStatus::Completed || status == ImportStatus::Replaced) {
-      if (entry.kind == FileKind::Sprx) {
-        std::string reload_err;
-        (void)IPC_Client::get_instance(false).reload_sprx(&reload_err);
-      } else if (entry.kind == FileKind::Plugin && !entry.plugin_id.empty()) {
-        (void)IPC_Client::get_instance(false).reload_plugin(entry.plugin_id);
-      }
-    }
-    notify_import_status(status, entry.name);
-    settings::refresh(page_instance);
-  };
-
-  if (target.root.is_usb) {
-    const auto it = g_usb_devices.find(target.root.usb_index);
-    if (it == g_usb_devices.end()) {
-      notify("notify.file_browser.import_failed_fmt", entry.name.c_str());
-      return;
-    }
-    bool ran = false;
-    usb_storage::with_device(it->second, [&](const usb_storage::Mapping &view) {
-      if (view.usb_index != target.root.usb_index)
+    if (target.root.is_usb) {
+      const auto it = g_usb_devices.find(target.root.usb_index);
+      if (it == g_usb_devices.end()) {
+        notify("notify.file_browser.import_failed_fmt", entry.name.c_str());
         return;
-      ran = true;
-      execute_with_shellui_file(
-          join_path(join_path(view.path, target.rel_path), entry.name));
-    });
-    if (!ran)
-      notify("notify.file_browser.import_failed_fmt", entry.name.c_str());
+      }
+      bool ran = false;
+      usb_storage::with_device(it->second,
+                               [&](const usb_storage::Mapping &view) {
+                                 if (view.usb_index != target.root.usb_index)
+                                   return;
+                                 ran = true;
+                                 launch_pkg(join_path(
+                                     join_path(view.path, target.rel_path),
+                                     entry.name));
+                               });
+      if (!ran)
+        notify("notify.file_browser.import_failed_fmt", entry.name.c_str());
+      return;
+    }
+
+    launch_pkg(join_path(join_path(target.root.shellui_path, target.rel_path),
+                         entry.name));
     return;
   }
 
-  execute_with_shellui_file(
-      join_path(join_path(target.root.shellui_path, target.rel_path),
-                entry.name));
+  /* File imports (up to 128 MB SPRX/ELF copy + daemon catalog reload) run off
+   * the Mono UI thread behind ProgressAutoReturn so USB/disk I/O never stalls
+   * SceShellUI. */
+  const bool is_usb = target.root.is_usb;
+  const std::string local_shellui_file =
+      is_usb ? std::string{}
+             : join_path(join_path(target.root.shellui_path, target.rel_path),
+                         entry.name);
+  auto status_holder =
+      std::make_shared<ImportStatus>(ImportStatus::WriteFailed);
+  const std::string phase_label = toolbox_i18n::tr("file_browser.title");
+
+  const bool launched = async_progress_run(
+      entry.name, phase_label,
+      [entry, is_usb, system_file, local_shellui_file,
+       status_holder](const AsyncProgressCallbacks &cb, uint64_t gen,
+                      std::string &) -> bool {
+        cb.set_progress(gen, 20, {});
+        std::string source_for_import = local_shellui_file;
+        std::string staged_shellui_tmp;
+
+        if (is_usb) {
+          const std::string suffix = std::to_string(gen) + ".tmp";
+          const std::string staged_system_tmp =
+              "/data/OnionHEN/.fb_import_stage_" + suffix;
+          staged_shellui_tmp = "/user/data/OnionHEN/.fb_import_stage_" + suffix;
+          if (IPC_Client::get_instance(false).copy_file(
+                  system_file, staged_system_tmp) != IPC_Ret::NO_ERROR) {
+            *status_holder = ImportStatus::ReadFailed;
+            (void)unlink(staged_shellui_tmp.c_str());
+            return false;
+          }
+          source_for_import = staged_shellui_tmp;
+        }
+
+        cb.set_progress(gen, 65, {});
+        const ImportStatus st = import_file_to_destination(
+            source_for_import, entry.name, entry.kind, g_destinations,
+            entry.already_installed);
+        if (!staged_shellui_tmp.empty()) {
+          (void)unlink(staged_shellui_tmp.c_str());
+        }
+        *status_holder = st;
+
+        if (st == ImportStatus::Completed || st == ImportStatus::Replaced) {
+          cb.set_progress(gen, 85, {});
+          if (entry.kind == FileKind::Sprx) {
+            std::string reload_err;
+            (void)IPC_Client::get_instance(false).reload_sprx(&reload_err);
+          } else if (entry.kind == FileKind::Plugin &&
+                     !entry.plugin_id.empty()) {
+            (void)IPC_Client::get_instance(false).reload_plugin(
+                entry.plugin_id);
+          }
+          return true;
+        }
+
+        return st == ImportStatus::AlreadySameFile;
+      },
+      [name = entry.name, status_holder](bool, const std::string &) {
+        notify_import_status(*status_holder, name);
+      });
+
+  if (!launched) {
+    notify("notify.file_browser.import_failed_fmt", entry.name.c_str());
+  }
 }
 
 } // namespace

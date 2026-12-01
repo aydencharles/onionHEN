@@ -106,6 +106,7 @@ OnPressResult dispatch_toolbox_press(toolbox::OnPressDomain domain,
 int OnPress_Hook(MonoObject *Instance, MonoObject *element, MonoObject *e) {
   if (!shellui_hooks_are_ready())
     return call_original(Instance, element, e);
+  const onion::UiThreadRpcScope ui_rpc_scope;
 
   if (!Instance || !element) {
     LOG_DEBUG("[LM HOOK] OnPress_Hook: args are null");

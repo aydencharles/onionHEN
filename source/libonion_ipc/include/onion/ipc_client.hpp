@@ -45,6 +45,32 @@ along with this program; see the file COPYING. If not, see
 using OnionIpcNotifyFn = void (*)(const char *text);
 void onion_ipc_set_notify(OnionIpcNotifyFn fn);
 
+namespace onion {
+
+/** Hard upper bound for any synchronous RPC issued from the ShellUI UI thread. */
+inline constexpr int kUiThreadMaxRpcTimeoutMs = 800;
+
+/**
+ * Thread-local RAII guard clamping synchronous IPC_Client timeouts on UI/render
+ * threads so slow or wedged peers can never trigger SceSysCore watchdog kills.
+ */
+class UiThreadRpcScope final {
+public:
+  explicit UiThreadRpcScope(
+      int max_timeout_ms = kUiThreadMaxRpcTimeoutMs) noexcept;
+  ~UiThreadRpcScope() noexcept;
+
+  UiThreadRpcScope(const UiThreadRpcScope &) = delete;
+  UiThreadRpcScope &operator=(const UiThreadRpcScope &) = delete;
+
+  static int current_max_timeout_ms() noexcept;
+
+private:
+  int previous_max_timeout_ms_ = -1;
+};
+
+} // namespace onion
+
 struct PluginInventoryItem {
   std::string plugin_id;
   std::string version;
@@ -168,17 +194,22 @@ public:
   const bool util_daemon;
 
 private:
+  static constexpr size_t kMaxIdlePooledSockets = 4;
+
   explicit IPC_Client(bool util_daemon, int recv_timeout_ms);
 
   bool util_daemon_;
   std::string socket_path_override_;
-  int socket_fd_;
   std::atomic<int> recv_timeout_ms_;
   std::atomic<uint32_t> next_request_id_{1};
-  mutable std::mutex mu_;
+  mutable std::mutex pool_mu_;
+  std::vector<int> idle_sockets_;
 
   const char *socket_path() const;
-  bool idle_socket_healthy_unlocked() const;
+  static bool idle_socket_healthy(int socket_fd) noexcept;
+  int checkout_socket(bool &reused_from_pool);
+  void checkin_socket(int socket_fd) noexcept;
+  int resolve_timeout_ms(int requested_timeout_ms) const noexcept;
   bool require_util(const char *what) const;
   bool require_crit(const char *what) const;
   bool plugin_operation(DaemonCommands command,
@@ -188,14 +219,12 @@ private:
                       std::string *error_out = nullptr);
 
   uint32_t next_request_id() noexcept;
-  /** Unlocked: send 24-byte FrameHeader + raw request body. */
-  bool send_request_unlocked(DaemonCommands cmd, uint32_t request_id,
-                             std::span<const uint8_t> payload);
-  /** Unlocked: receive variable-length reply matching expected_request_id.
-   *  recv_timeout_ms < 0 uses recv_timeout_ms_. Transport failure or request_id
-   *  mismatch closes the socket so a late frame cannot desynchronize future calls. */
-  IPC_Ret recv_response_unlocked(uint32_t expected_request_id,
-                                 std::vector<uint8_t> &payload_out,
-                                 bool *matched_request_out = nullptr,
-                                 int recv_timeout_ms = -1);
+  static bool send_request_on_socket(int socket_fd, DaemonCommands cmd,
+                                     uint32_t request_id,
+                                     std::span<const uint8_t> payload,
+                                     int send_timeout_ms);
+  IPC_Ret recv_response_on_socket(int socket_fd, uint32_t expected_request_id,
+                                  std::vector<uint8_t> &payload_out,
+                                  bool *matched_request_out,
+                                  int effective_timeout_ms);
 };

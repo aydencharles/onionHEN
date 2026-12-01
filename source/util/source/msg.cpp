@@ -77,7 +77,7 @@ static void handle_ipc_adapt(onion::IpcClientArgs *client, std::string &msg,
 
 static onion::IpcServer g_util_ipc_server(UTIL_IPC_SOC, handle_ipc_adapt,
                                           BREW_UTIL_RETURN_VALUE, "util",
-                                          /*worker_threads=*/2);
+                                          /*worker_threads=*/4);
 
 bool start_util_ipc_server() { return g_util_ipc_server.start(); }
 

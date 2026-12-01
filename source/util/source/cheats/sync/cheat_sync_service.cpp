@@ -11,12 +11,18 @@
 #include <onion/notify.h>
 #include <onion/notify_i18n.h>
 
+#include <dirent.h>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 
+#include <cctype>
+#include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace onion::cheats::sync {
 namespace {
@@ -46,6 +52,121 @@ SyncStatus flatten_existing(const char *root,
   if (result == ONION_CHEAT_FLATTEN_CANCELLED)
     return SyncStatus::Cancelled;
   return result == ONION_CHEAT_FLATTEN_OK ? SyncStatus::Ok : SyncStatus::Io;
+}
+
+bool has_xml_ext(const char *name) {
+  if (!name)
+    return false;
+  const size_t len = std::strlen(name);
+  if (len < 5 || name[0] == '.')
+    return false;
+  return name[len - 4] == '.' &&
+         std::tolower(static_cast<unsigned char>(name[len - 3])) == 'x' &&
+         std::tolower(static_cast<unsigned char>(name[len - 2])) == 'm' &&
+         std::tolower(static_cast<unsigned char>(name[len - 1])) == 'l';
+}
+
+bool collect_xml_files(const std::string &dir_path,
+                       std::vector<std::pair<std::string, std::string>> &out,
+                       SyncCancelFn should_cancel, void *cancel_user) {
+  if (should_cancel && should_cancel(cancel_user))
+    return false;
+  DIR *dir = opendir(dir_path.c_str());
+  if (!dir)
+    return true;
+  struct dirent *ent = nullptr;
+  while ((ent = readdir(dir)) != nullptr) {
+    if (should_cancel && should_cancel(cancel_user)) {
+      closedir(dir);
+      return false;
+    }
+    if (std::strcmp(ent->d_name, ".") == 0 ||
+        std::strcmp(ent->d_name, "..") == 0)
+      continue;
+    const std::string child = dir_path + "/" + ent->d_name;
+    struct stat st {};
+    if (lstat(child.c_str(), &st) != 0)
+      continue;
+    if (S_ISDIR(st.st_mode)) {
+      if (!collect_xml_files(child, out, should_cancel, cancel_user)) {
+        closedir(dir);
+        return false;
+      }
+    } else if (S_ISREG(st.st_mode) && has_xml_ext(ent->d_name)) {
+      out.emplace_back(child, ent->d_name);
+    }
+  }
+  closedir(dir);
+  return true;
+}
+
+bool copy_file_bytes(const std::string &src_path, const std::string &dst_path) {
+  FILE *in = std::fopen(src_path.c_str(), "rb");
+  if (!in)
+    return false;
+  FILE *out = std::fopen(dst_path.c_str(), "wb");
+  if (!out) {
+    std::fclose(in);
+    return false;
+  }
+  char buf[8192];
+  bool ok = true;
+  while (true) {
+    const size_t n = std::fread(buf, 1, sizeof(buf), in);
+    if (n > 0 && std::fwrite(buf, 1, n, out) != n) {
+      ok = false;
+      break;
+    }
+    if (n < sizeof(buf)) {
+      if (std::ferror(in))
+        ok = false;
+      break;
+    }
+  }
+  if (std::fclose(out) != 0)
+    ok = false;
+  std::fclose(in);
+  return ok;
+}
+
+SyncStatus install_xml_patches(const char *root,
+                               CheatSyncEngine::InstallProgressFn progress,
+                               void *progress_user, SyncCancelFn should_cancel,
+                               void *cancel_user) {
+  (void)mkdir(ONION_DATA_ROOT, 0777);
+  (void)mkdir(ONION_PATCHES_DIR, 0777);
+  (void)mkdir(ONION_PATCHES_XML_DIR, 0777);
+
+  const std::string base = root && root[0] ? root : "";
+  if (base.empty())
+    return SyncStatus::Io;
+  std::string scan_root = base + "/patches";
+  struct stat st {};
+  if (stat(scan_root.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
+    scan_root = base;
+
+  std::vector<std::pair<std::string, std::string>> files;
+  if (!collect_xml_files(scan_root, files, should_cancel, cancel_user))
+    return SyncStatus::Cancelled;
+
+  const size_t total = files.size();
+  if (progress)
+    progress(0, total, progress_user);
+
+  size_t copied = 0;
+  for (size_t i = 0; i < total; ++i) {
+    if (should_cancel && should_cancel(cancel_user))
+      return SyncStatus::Cancelled;
+    const std::string dst =
+        std::string(ONION_PATCHES_XML_DIR) + "/" + files[i].second;
+    if (copy_file_bytes(files[i].first, dst))
+      ++copied;
+    if (progress)
+      progress(i + 1, total, progress_user);
+  }
+  LOG_INFO("[xml-patch] installed %zu/%zu patch file(s) to %s", copied, total,
+           ONION_PATCHES_XML_DIR);
+  return copied > 0 ? SyncStatus::Ok : SyncStatus::Io;
 }
 
 bool enough_free_space(const char *path, unsigned long long min_bytes) {
@@ -238,6 +359,11 @@ void CheatSyncService::worker(onion::Settings settings, std::string catalog_id,
   const int system_lang = util_cached_system_language();
   CheatMirrorPick pick =
       CheatMirrorFactory::create(pref, settings.ui_lang, system_lang);
+  if (catalog->is_xml_patch_catalog() &&
+      pick.primary->id() != CheatMirrorId::Github && pick.fallback &&
+      pick.fallback->id() == CheatMirrorId::Github) {
+    pick.primary = std::move(pick.fallback);
+  }
 
   onion_notify(true, "notify.cheats.sync.start", pick.primary->name());
   LOG_INFO("cheat sync started catalog=%s mirror=%s", catalog->id(),
@@ -247,7 +373,9 @@ void CheatSyncService::worker(onion::Settings settings, std::string catalog_id,
             pick.fallback ? pick.fallback->name() : "-",
             pick.primary->archive_url(*catalog).c_str());
 
-  CheatSyncEngine engine(http_transport(), flatten_existing);
+  CheatSyncEngine engine(
+      http_transport(),
+      catalog->is_xml_patch_catalog() ? install_xml_patches : flatten_existing);
   engine.set_progress_handler(on_sync_progress, this);
   engine.set_cancel_handler(should_cancel_sync, this);
   CheatSyncEngine::Result result =

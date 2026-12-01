@@ -29,6 +29,9 @@ public:
 
   /** Relative archive directories handed to the existing flatten installer. */
   virtual const char *const *flatten_roots(size_t *count) const = 0;
+
+  /** True when the catalog installs XML game patches instead of cheat files. */
+  virtual bool is_xml_patch_catalog() const { return false; }
 };
 
 } // namespace onion::cheats::sync

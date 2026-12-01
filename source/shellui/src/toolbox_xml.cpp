@@ -844,6 +844,11 @@ void append_toolbox_game_group(ps5ui::Group& g) {
               kIconDownload, ps5ui::Style::None,
               toolbox_i18n::tr("cheats.repo.download.confirm"),
               toolbox_i18n::tr("cheats.repo.download.confirm_phrase"))
+      .button("id_download_patches", toolbox_i18n::tr("patches.repo.download"),
+              toolbox_i18n::tr("patches.repo.download.desc"), std::nullopt,
+              kIconDownload, ps5ui::Style::None,
+              toolbox_i18n::tr("patches.repo.download.confirm"),
+              toolbox_i18n::tr("patches.repo.download.confirm_phrase"))
       .toggle("id_force_120hz", toolbox_i18n::tr("display.force_120hz"),
               toolbox_on("id_force_120hz"),
               toolbox_i18n::tr("display.force_120hz.sub"), std::nullopt,

@@ -65,13 +65,14 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
   }
   
   bool uri_boot_hook(MonoString* uri, int opt, MonoString* titleIdForBootAction) {
+    const auto orig = onion::shellui::runtime().hooks.boot_3;
     if (!shellui_hooks_are_ready())
-      return boot_orig ? boot_orig(uri, opt, titleIdForBootAction) : false;
+      return orig ? orig(uri, opt, titleIdForBootAction) : false;
 
     if(handle_uri_boot_common(uri, opt, titleIdForBootAction)) {
-      return boot_orig(
+      return orig ? orig(
           mono_string_new(Root_Domain, shellui_debug_settings_toolbox_uri()), opt,
-          titleIdForBootAction);
+          titleIdForBootAction) : false;
     }
 
     // On 11.6+, appdb Debug Settings and other deeplinks must avoid the RN screen.
@@ -79,39 +80,42 @@ bool handle_uri_boot_common(MonoString* uri, int opt, MonoString* titleIdForBoot
     const std::string rewritten = shellui_rewrite_debug_settings_route(original_uri);
     if (rewritten != original_uri) {
       LOG_DEBUG("Boot: rewrite debug_settings → old: %s", rewritten.c_str());
-      return boot_orig(mono_string_new(Root_Domain, rewritten.c_str()), opt,
-                       titleIdForBootAction);
+      return orig ? orig(mono_string_new(Root_Domain, rewritten.c_str()), opt,
+                         titleIdForBootAction) : false;
     }
 
-    return boot_orig(uri, opt, titleIdForBootAction);
+    return orig ? orig(uri, opt, titleIdForBootAction) : false;
   }
   
   bool uri_boot_hook_2(MonoString* uri, int opt) {
+    const auto orig = onion::shellui::runtime().hooks.boot_2;
     if (!shellui_hooks_are_ready())
-      return boot_orig_2 ? boot_orig_2(uri, opt) : false;
+      return orig ? orig(uri, opt) : false;
 
     const std::string original_uri = Mono_to_String(uri);
     LOG_DEBUG("uri_boot_hook_2: %s, opt: %i", original_uri.c_str(), opt);
 
     if(handle_uri_boot_common(uri, opt, nullptr)) {
       // Redirect to debug settings (no titleId parameter for older fw).
-      return boot_orig_2(
+      return orig ? orig(
           mono_string_new(Root_Domain,
                           shellui_debug_settings_toolbox_uri_simple()),
-          opt);
+          opt) : false;
     }
 
     const std::string rewritten = shellui_rewrite_debug_settings_route(original_uri);
     if (rewritten != original_uri) {
       LOG_DEBUG("Boot2: rewrite debug_settings → old: %s", rewritten.c_str());
-      return boot_orig_2(mono_string_new(Root_Domain, rewritten.c_str()), opt);
+      return orig ? orig(mono_string_new(Root_Domain, rewritten.c_str()), opt)
+                  : false;
     }
 
-    return boot_orig_2(uri, opt);
+    return orig ? orig(uri, opt) : false;
   }
 
   GamePadData GetData_hook(int deviceIndex) {
-    GamePadData result = GetData ? GetData(deviceIndex) : GamePadData{};
+    const auto orig = onion::shellui::runtime().hooks.gamepad_get_data;
+    GamePadData result = orig ? orig(deviceIndex) : GamePadData{};
 
     /*
      * During startup hook installation and staggered RNPS reloads, return an

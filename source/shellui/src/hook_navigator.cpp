@@ -85,16 +85,17 @@ static void navigate_legacy_debug_settings(const char *reason) {
     return;
   }
 
-  if (boot_orig) {
-    const bool ok = boot_orig(uri, 0, nullptr);
+  const auto &hooks = onion::shellui::runtime().hooks;
+  if (hooks.boot_3) {
+    const bool ok = hooks.boot_3(uri, 0, nullptr);
     LOG_DEBUG("[DBG-NAV] BootHelper.Boot(3) → legacy (%s) ret=%d", reason, ok ? 1 : 0);
     // If BootHelper failed, allow an immediate retry on next GetModel/nav tick.
     if (!ok)
       clear_legacy_nav_debounce("Boot(3) failed");
     return;
   }
-  if (boot_orig_2) {
-    const bool ok = boot_orig_2(uri, 0);
+  if (hooks.boot_2) {
+    const bool ok = hooks.boot_2(uri, 0);
     LOG_DEBUG("[DBG-NAV] BootHelper.Boot(2) → legacy (%s) ret=%d", reason, ok ? 1 : 0);
     if (!ok)
       clear_legacy_nav_debounce("Boot(2) failed");
@@ -107,17 +108,18 @@ static void navigate_legacy_debug_settings(const char *reason) {
 
 void ReactNavigatorManager_UpdateNavigationState_Hook(MonoObject *instance,
                                                       MonoObject *state) {
+  const auto orig = onion::shellui::runtime().hooks.update_navigation_state;
   if (!shellui_hooks_are_ready()) {
-    if (ReactNavigatorManager_UpdateNavigationState_Orig)
-      ReactNavigatorManager_UpdateNavigationState_Orig(instance, state);
+    if (orig)
+      orig(instance, state);
     return;
   }
 
   std::string state_text = MonoObjectToString(state);
 
   if (!shellui_debug_settings_uses_old_route()) {
-    if (ReactNavigatorManager_UpdateNavigationState_Orig)
-      ReactNavigatorManager_UpdateNavigationState_Orig(instance, state);
+    if (orig)
+      orig(instance, state);
     return;
   }
 
@@ -144,21 +146,22 @@ void ReactNavigatorManager_UpdateNavigationState_Hook(MonoObject *instance,
     return;
   }
 
-  if (ReactNavigatorManager_UpdateNavigationState_Orig)
-    ReactNavigatorManager_UpdateNavigationState_Orig(instance, state);
+  if (orig)
+    orig(instance, state);
 }
 
 void DebugSettings_GetModel_Hook(MonoObject *instance, MonoObject *param,
                                  MonoObject *promise) {
+  const auto orig = onion::shellui::runtime().hooks.debug_settings_get_model;
   if (!shellui_hooks_are_ready()) {
-    if (DebugSettings_GetModel_Orig)
-      DebugSettings_GetModel_Orig(instance, param, promise);
+    if (orig)
+      orig(instance, param, promise);
     return;
   }
 
   if (!shellui_debug_settings_uses_old_route()) {
-    if (DebugSettings_GetModel_Orig)
-      DebugSettings_GetModel_Orig(instance, param, promise);
+    if (orig)
+      orig(instance, param, promise);
     return;
   }
 
@@ -215,6 +218,6 @@ void DebugSettings_GetModel_Hook(MonoObject *instance, MonoObject *param,
     return;
   }
 
-  if (DebugSettings_GetModel_Orig)
-    DebugSettings_GetModel_Orig(instance, param, promise);
+  if (orig)
+    orig(instance, param, promise);
 }

@@ -225,6 +225,12 @@ void *server_thread(void *) {
 bool start(plugin_ui::ProtocolBroker &broker, plugin_ui::Registry &registry) {
   bool expected = false;
   if (!g_started.compare_exchange_strong(expected, true)) return true;
+  {
+    std::lock_guard<std::mutex> publish_lock(g_publish_mutex);
+    std::lock_guard<std::mutex> snap_lock(g_snapshot_mutex);
+    g_snapshot.clear();
+    g_snapshot_generation = 0;
+  }
   g_broker = &broker;
   broker.set_snapshot_sink(publish_snapshot, nullptr);
   publish_snapshot(registry.snapshot(), nullptr);

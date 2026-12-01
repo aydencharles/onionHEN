@@ -1,30 +1,18 @@
 /* Copyright (C) 2025 OnionHEN / LightningMods — OnPress overlay domain */
 #include "onpress.hpp"
+#include "overlay_runtime.hpp"
 #include <cstdlib>
 #include <unistd.h>
-
-void RemoveGameWidget(RemoveWidget widget);
-bool CreateGameWidget(CreateWidget widget);
 
 /** Tear down all segments, recompute horizontal packing, rebuild enabled ones. */
 void rebuild_overlay_bar() {
   RemoveGameWidget(REMOVE_ALL_OVERLAYS);
   apply_overlay_layout();
-  const onion::Settings cfg = shellui_settings();
-  if (!cfg.overlay_enabled)
-    return;
-  if (cfg.overlay_fps)
-    CreateGameWidget(CREATE_FPS_OVERLAY);
-  if (cfg.overlay_cpu || cfg.all_cpu_usage)
-    CreateGameWidget(CREATE_CPU_OVERLAY);
-  if (cfg.overlay_gpu)
-    CreateGameWidget(CREATE_GPU_OVERLAY);
-  if (cfg.overlay_ram)
-    CreateGameWidget(CREATE_RAM_OVERLAY);
-  if (cfg.overlay_ip)
-    CreateGameWidget(CREATE_IP_OVERLAY);
-  if (cfg.overlay_fan)
-    CreateGameWidget(CREATE_FAN_OVERLAY);
+  const ShelluiOverlaySnapshot snap = shellui_overlay_snapshot();
+  if (snap.settings.overlay_enabled) {
+    (void)onion::shellui::shellui_create_enabled_overlay_widgets(snap);
+  }
+  onion::shellui::shellui_overlay_notify_rebuilt(shellui_overlay_snapshot());
 }
 
 static OnPressResult toggle_overlay_flag(OnPressContext &ctx, bool &flag) {

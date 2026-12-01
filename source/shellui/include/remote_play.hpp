@@ -37,3 +37,6 @@ void remote_play_bind_page(MonoObject *page);
 
 /** Stop page-owned work when the bound Remote Play page leaves the stack. */
 bool remote_play_handle_popping(MonoObject *outgoing);
+
+/** Stop active pairing thread and release bound page GCHandle on teardown. */
+void remote_play_teardown(void);

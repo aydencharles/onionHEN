@@ -35,7 +35,8 @@ UiManager resolve_manager() {
       !mono_runtime_invoke)
     return out;
 
-  MonoImage *legacy_image = getDLLimage(legacy_dec.c_str());
+  MonoImage *legacy_image =
+      getDLLimage(onion::shellui::runtime().names.legacy_dec.c_str());
   if (!legacy_image)
     return out;
 

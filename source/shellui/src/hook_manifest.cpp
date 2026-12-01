@@ -17,10 +17,6 @@
 #include <onion/platform.h>
 #include <string>
 
-extern MonoClass *MemoryStream_IO;
-extern MonoObject *MemoryStream_Instance;
-extern std::string payloads_xml, debug_settings_xml, cheats_xml;
-extern std::string UI3_dec, legacy_dec;
 void generate_payload_xml(std::string &xml_buffer);
 void generate_payload_config_xml(std::string &xml_buffer,
                                  const std::string &payload_id);
@@ -45,10 +41,10 @@ static MonoDomain *current_mono_domain() {
 }
 
 uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString *FileName) {
+  auto &rt = onion::shellui::runtime();
+  const auto orig = rt.hooks.get_manifest_resource_stream;
   if (!shellui_hooks_are_ready())
-    return GetManifestResourceStream_Original
-               ? GetManifestResourceStream_Original(inst, FileName)
-               : 0;
+    return orig ? orig(inst, FileName) : 0;
 
   std::string new_xml_string;
   std::string resourceName = Mono_to_String(FileName);
@@ -71,9 +67,9 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString *FileName) {
         .resource = resourceName,
         .names =
             {
-                .payloads_xml = payloads_xml,
-                .debug_settings_xml = debug_settings_xml,
-                .cheats_xml = cheats_xml,
+                .payloads_xml = rt.names.payloads_xml,
+                .debug_settings_xml = rt.names.debug_settings_xml,
+                .cheats_xml = rt.names.cheats_xml,
             },
         .cheats_shortcut = g_ui.cheats_shortcut_activated,
         .cheats_shortcut_not_open = g_ui.cheats_shortcut_activated_not_open,
@@ -87,39 +83,38 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString *FileName) {
   if (route.page == toolbox::Page::RedirectOgDebug) {
     MonoString *debug_resource =
         (domain && mono_string_new)
-            ? mono_string_new(domain, debug_settings_xml.c_str())
+            ? mono_string_new(domain, rt.names.debug_settings_xml.c_str())
             : FileName;
-    return GetManifestResourceStream_Original(
-        inst, debug_resource);
+    return orig ? orig(inst, debug_resource) : 0;
   }
 
   if (!dynamic_page && (route.page == toolbox::Page::None ||
                         route.page == toolbox::Page::SuperuserPass)) {
-    return GetManifestResourceStream_Original(inst, FileName);
+    return orig ? orig(inst, FileName) : 0;
   }
 
-  if (!MemoryStream_IO) {
+  if (!rt.mono.memory_stream_io) {
     if (!domain) {
       LOG_DEBUG("GetManifestResourceStream_Hook: no mono domain");
-      return GetManifestResourceStream_Original(inst, FileName);
+      return orig ? orig(inst, FileName) : 0;
     }
     MonoAssembly *Assembly = mono_domain_assembly_open(
         domain, "/system_ex/common_ex/lib/mscorlib.dll");
     if (!Assembly) {
       LOG_ERROR("Failed to open mscorlib assembly");
-      return GetManifestResourceStream_Original(inst, FileName);
+      return orig ? orig(inst, FileName) : 0;
     }
     MonoImage *mscorelib_image = mono_assembly_get_image(Assembly);
     if (!mscorelib_image) {
       LOG_ERROR("Failed to get mscorelib image");
-      return GetManifestResourceStream_Original(inst, FileName);
+      return orig ? orig(inst, FileName) : 0;
     }
 
-    MemoryStream_IO =
+    rt.mono.memory_stream_io =
         mono_class_from_name(mscorelib_image, "System.IO", "MemoryStream");
-    if (!MemoryStream_IO) {
+    if (!rt.mono.memory_stream_io) {
       LOG_ERROR("Failed to open class MemoryStream");
-      return GetManifestResourceStream_Original(inst, FileName);
+      return orig ? orig(inst, FileName) : 0;
     }
   }
 
@@ -220,14 +215,14 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString *FileName) {
     generate_remote_play_xml(new_xml_string);
     break;
   default:
-    return GetManifestResourceStream_Original(inst, FileName);
+    return orig ? orig(inst, FileName) : 0;
     }
   }
 
-  MemoryStream_Instance = New_Mono_XML_From_String(new_xml_string, domain);
-  if (!MemoryStream_Instance) {
-    return GetManifestResourceStream_Original(inst, FileName);
+  MonoObject *stream = New_Mono_XML_From_String(new_xml_string, domain);
+  if (!stream) {
+    return orig ? orig(inst, FileName) : 0;
   }
 
-  return (uint64_t)MemoryStream_Instance;
+  return reinterpret_cast<uint64_t>(stream);
 }

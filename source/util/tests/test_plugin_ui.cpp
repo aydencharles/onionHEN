@@ -4,6 +4,7 @@
 #include "dynamic_ui_runtime.hpp"
 #include "ps5_settings_ui.hpp"
 #include "plugin_ipc_server.hpp"
+#include "plugin_ui_bridge_client.hpp"
 #include "plugin_ui_bridge_server.hpp"
 #include <onion/ipc_server.hpp>
 #include <onion/plugin_session.hpp>
@@ -16,6 +17,7 @@
 #include <map>
 #include <string>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -1000,6 +1002,89 @@ int test_plugin_ipc_disconnect_owner_unblocks_fast_reload(void) {
   return 0;
 }
 
+int test_plugin_ui_bridge_client_stoppable_lifecycle() {
+  onion::shellui::dynamic_ui::configure(0x09000000);
+  onion::shellui::dynamic_ui::replace_snapshot({});
+  mkdir(ONION_SYSTEM_TMP_ROOT, 0777);
+  mkdir(ONION_SYSTEM_TMP_IPC_ROOT, 0777);
+  (void)unlink(ONION_SYSTEM_TMP_SHELLUI_PLUGIN_SOCKET);
+
+  /* Case 1: Stop while backing off with no daemon listener must wake and join
+   * promptly instead of sleeping out a full 1s backoff or spinning forever. */
+  TEST_ASSERT_TRUE(onion::shellui::plugin_ui_bridge::start());
+  TEST_ASSERT_TRUE(onion::shellui::plugin_ui_bridge::is_running());
+  usleep(30 * 1000);
+  const auto stop_t0 = std::chrono::steady_clock::now();
+  onion::shellui::plugin_ui_bridge::stop();
+  const auto stop_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now() - stop_t0)
+                           .count();
+  TEST_ASSERT_TRUE(!onion::shellui::plugin_ui_bridge::is_running());
+  TEST_ASSERT_TRUE(stop_ms < 500);
+
+  /* Case 2: Full end-to-end connect, snapshot receive, action dispatch, and
+   * clean stop/join while blocked in recv(). */
+  onion::plugin_ui::Registry registry;
+  onion::plugin_ui::ProtocolBroker broker(registry);
+  const auto reg_resp = broker.dispatch(
+      "TEST00001", static_cast<uint16_t>(onion::plugin_ui::WireCommand::Register),
+      make_document());
+  TEST_ASSERT_EQ_INT(static_cast<int>(onion::plugin_ui::Status::Ok),
+                     static_cast<int>(reg_resp.status));
+  TEST_ASSERT_EQ_U64(8u, reg_resp.data.size());
+  const uint64_t handle = read_u64(reg_resp.data);
+  const auto snap = registry.snapshot();
+  const auto *entry = snap.find(handle);
+  TEST_ASSERT_TRUE(entry && entry->document);
+
+  TEST_ASSERT_TRUE(onion::daemon::plugin_ui_bridge::start(broker, registry));
+  TEST_ASSERT_TRUE(onion::shellui::plugin_ui_bridge::start());
+
+  bool synced = false;
+  for (int i = 0; i < 100; ++i) {
+    if (!onion::shellui::dynamic_ui::plugin_settings_links().empty()) {
+      synced = true;
+      break;
+    }
+    usleep(10 * 1000);
+  }
+  TEST_ASSERT_TRUE(synced);
+
+  /* Render advanced page -> dispatch reload action over live bridge client ->
+   * verify daemon event queue receives it. */
+  std::string xml;
+  const std::string advanced_res =
+      onion::shellui::dynamic_ui::resource_name(*entry->document, "advanced");
+  TEST_ASSERT_TRUE(
+      onion::shellui::dynamic_ui::render_resource(advanced_res, xml));
+  const std::string reload_id =
+      onion::shellui::dynamic_ui::control_id(*entry->document, "reload");
+  const auto dispatch_res =
+      onion::shellui::dynamic_ui::dispatch_control(reload_id, "");
+  TEST_ASSERT_EQ_INT(
+      static_cast<int>(onion::shellui::dynamic_ui::DispatchResult::Accepted),
+      static_cast<int>(dispatch_res));
+
+  bool action_delivered = false;
+  for (int i = 0; i < 100; ++i) {
+    const auto polled =
+        onion::daemon::plugin_ui_bridge::event_source().poll("TEST00001");
+    if (polled.status == onion::plugin_ui::Status::Ok) {
+      action_delivered = true;
+      break;
+    }
+    usleep(10 * 1000);
+  }
+  TEST_ASSERT_TRUE(action_delivered);
+
+  onion::shellui::plugin_ui_bridge::stop();
+  TEST_ASSERT_TRUE(!onion::shellui::plugin_ui_bridge::is_running());
+  TEST_ASSERT_TRUE(onion::shellui::dynamic_ui::plugin_settings_links().empty());
+
+  onion::daemon::plugin_ui_bridge::stop();
+  return 0;
+}
+
 } // namespace
 
 extern "C" int test_plugin_ui_suite(void) {
@@ -1032,5 +1117,8 @@ extern "C" int test_plugin_ui_suite(void) {
   failures += onion_test_run(
       "plugin_ui_disconnect_owner_fast_reload",
       test_plugin_ipc_disconnect_owner_unblocks_fast_reload);
+  failures += onion_test_run(
+      "plugin_ui_bridge_client_stoppable_lifecycle",
+      test_plugin_ui_bridge_client_stoppable_lifecycle);
   return failures;
 }

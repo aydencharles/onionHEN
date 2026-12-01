@@ -6,86 +6,9 @@
  */
 #pragma once
 #include "shellui_types.hpp"
+#include "shellui_runtime.hpp"
 #include "hook_lifecycle.hpp"
 #include <cstdint>
-
-enum GamePadButtons
-	{
-        None = 0,
-		// Token: 0x040000D0 RID: 208
-		Left = 1U,
-		// Token: 0x040000D1 RID: 209
-		Up = 2U,
-		// Token: 0x040000D2 RID: 210
-		Right = 4U,
-		// Token: 0x040000D3 RID: 211
-		Down = 8U,
-		// Token: 0x040000D4 RID: 212
-		Square = 16U,
-		// Token: 0x040000D5 RID: 213
-		Triangle = 32U,
-		// Token: 0x040000D6 RID: 214
-		Circle = 64U,
-		// Token: 0x040000D7 RID: 215
-		Cross = 128U,
-		// Token: 0x040000D8 RID: 216
-		Start = 256U,
-		// Token: 0x040000D9 RID: 217
-		Select = 512U,
-		// Token: 0x040000DA RID: 218
-		Option = 256U,
-		// Token: 0x040000DB RID: 219
-		L1 = 1024U,
-		// Token: 0x040000DC RID: 220
-		R1 = 2048U,
-		// Token: 0x040000DD RID: 221
-		L2 = 4096U,
-		// Token: 0x040000DE RID: 222
-		R2 = 8192U,
-		// Token: 0x040000DF RID: 223
-		L3 = 16384U,
-		// Token: 0x040000E0 RID: 224
-		R3 = 32768U,
-		// Token: 0x040000E1 RID: 225
-		Enter = 65536U,
-		// Token: 0x040000E2 RID: 226
-		Back = 131072U,
-		// Token: 0x040000E3 RID: 227
-		TouchPad = 262144U,
-		// Token: 0x040000E4 RID: 228
-		Move = 524288U,
-		// Token: 0x040000E5 RID: 229
-		Intercepted = 2147483648U
-    };
-
-struct GamePadData
-{
-  // Token: 0x040000E6 RID: 230
-   bool Skip = false;
-
-  // Token: 0x040000E7 RID: 231
-   GamePadButtons Buttons = GamePadButtons(0);
-
-  // Token: 0x040000E8 RID: 232
-   GamePadButtons ButtonsPrev = GamePadButtons(0);
-
-  // Token: 0x040000E9 RID: 233
-   GamePadButtons ButtonsDown = GamePadButtons(0);
-
-  // Token: 0x040000EA RID: 234
-   GamePadButtons ButtonsUp = GamePadButtons(0);
-
-  // Token: 0x040000EB RID: 235
-   float AnalogLeftX = 0.0f;
-
-  // Token: 0x040000EC RID: 236
-   float AnalogLeftY = 0.0f;
-
-  // Token: 0x040000ED RID: 237
-   float AnalogRightX = 0.0f;
-  // Token: 0x040000EE RID: 238
-   float AnalogRightY = 0.0f;
-};
 
 struct ioctl_C0105203_args
 {
@@ -95,7 +18,6 @@ struct ioctl_C0105203_args
 };
 
 void __syscall();
-extern bool is_patches_plugin_running;
 
 /* Minimal DIR surface used by payload scanners (not full BSD dirent). */
 typedef struct _dirdesc {
@@ -116,18 +38,6 @@ extern "C" struct dirent* readdir(DIR*);
 extern "C" int closedir(DIR*);
 
 void notify(const char* text, ...);
-
-extern uint64_t(*GetManifestResourceStream_Original)(uint64_t inst, MonoString* FileName);
-extern void (*DebugSettings_GetModel_Orig)(MonoObject* instance, MonoObject* param, MonoObject* promise);
-extern void (*ReactNavigatorManager_UpdateNavigationState_Orig)(MonoObject* instance, MonoObject* state);
-extern  void (*OnShareButton_orig)(MonoObject* data);
-extern void (*CaptureScreen_orig_old)(MonoObject * inst, int userId, long deviceId, int capType, MonoObject* capacityInfo);
-extern void (*CaptureScreen_orig_new)(MonoObject* inst, int userId, long deviceId, int capType,  MonoString* format, MonoObject* capInfo);
-extern int (*LaunchApp_orig)(MonoString* titleId, uint64_t* args, int argsSize, LaunchAppParam *param);
-extern void (*OnRender_orig)(MonoObject* instance);
-extern void (*Orig_ReloadApp)(MonoString* str);
-extern MonoMethod* set_value_method;
-extern MonoImage * react_common_img;
 
 /* =============================== mono utils =============================================================================*/
 std::string Mono_to_String(MonoString* str);
@@ -191,6 +101,9 @@ void shellui_poll_cheat_progress(void);
 
 /** UI-thread ticker for the external plugin progress page. */
 void shellui_poll_plugin_progress(void);
+
+/** Release rooted MemoryStream GCHandles during module teardown. */
+void shellui_release_xml_stream_handles(void);
 
 bool SetVersionString(const char* str);
 int SendShelluiNotify();
@@ -336,44 +249,8 @@ result Invoke(MonoImage* Assembly_Image, MonoClass* klass, MonoObject* Instance,
 }
 
 
-/* ================================= ORIG HOOKED MONO FUNCS ============================================= */
-extern int (*oOnPress)(MonoObject* Instance, MonoObject* element, MonoObject* e);
-extern int (*oOnPreCreate)(MonoObject* Instance, MonoObject* element);
-extern void (*oSettingPageOnActivated)(MonoObject *, int);
-extern void (*oSettingListCleanup)(MonoObject *);
-extern void (*oUserCustomElementReset)(MonoObject* Instance, MonoObject* item);
-extern void (*oSettingPageStackOnPopping)(MonoObject* Instance,
-                                          MonoObject* outgoing,
-                                          MonoObject* incoming);
-extern MonoString* (*CxmlUri)(MonoObject* obj,MonoString* uri);
-
-extern bool (*boot_orig)(MonoString* uri, int opt, MonoString* titleIdForBootAction);
-extern bool (*boot_orig_2)(MonoString* uri, int opt);
-extern GamePadData (*GetData)(int deviceIndex);
-extern MonoString *(*oGetString)(MonoObject *Instance, MonoString *str);
-extern void (*createJson)(MonoObject*, MonoObject* array, MonoString* id, MonoString* label, MonoString* actionUrl, MonoString* actionId, MonoString* messageId, MonoObject* subMenu, bool enable);
-
-extern int (*__sys_regmgr_call)(long, long, int*, int*, long);
-
 /* ================================= HOOKED MONO FUNCS ============================================= */
 #include "shellui_state.hpp"
-
-extern  std::string cheats_xml;
-extern  std::string UI3_dec;
-extern  std::string legacy_dec;
-extern  std::string appsystem_dll;
-extern  std::string uilib;
-extern  std::string Sysinfo;
-extern  std::string display_info;
-extern  std::string uilib_dll;
-
-extern  std::string payloads_xml;
-extern  std::string debug_settings_xml;
-extern MonoImage* pui_img;
-extern MonoImage* AppSystem_img;
-extern MonoObject* Game;
-
-
 
 MonoObject* CreateUIColor(float r, float g, float b, float a);
 MonoObject* CreateUIFont(int size, int style, int weight);

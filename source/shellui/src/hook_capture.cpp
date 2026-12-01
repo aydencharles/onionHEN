@@ -35,9 +35,10 @@ bool CaptureScreen(){
   return false;
 }
 void CaptureScreen_old(MonoObject *inst, int userId, long deviceId, int capType, MonoObject* capInfo){
+  const auto orig = onion::shellui::runtime().hooks.capture_screen_old;
   if (!shellui_hooks_are_ready()) {
-    if (CaptureScreen_orig_old)
-      CaptureScreen_orig_old(inst, userId, deviceId, capType, capInfo);
+    if (orig)
+      orig(inst, userId, deviceId, capType, capInfo);
     return;
   }
 
@@ -47,14 +48,16 @@ void CaptureScreen_old(MonoObject *inst, int userId, long deviceId, int capType,
     LOG_DEBUG("CaptureScreen: Shortcut activated, redirecting");
     return;
   }
-  CaptureScreen_orig_old(inst, userId, deviceId, capType, capInfo);
+  if (orig)
+    orig(inst, userId, deviceId, capType, capInfo);
 
 }
 
 void CaptureScreen_new(MonoObject * inst, int userId, long deviceId, int capType, MonoString* format, MonoObject* capInfo) {
+  const auto orig = onion::shellui::runtime().hooks.capture_screen_new;
   if (!shellui_hooks_are_ready()) {
-    if (CaptureScreen_orig_new)
-      CaptureScreen_orig_new(inst, userId, deviceId, capType, format, capInfo);
+    if (orig)
+      orig(inst, userId, deviceId, capType, format, capInfo);
     return;
   }
 
@@ -63,7 +66,8 @@ void CaptureScreen_new(MonoObject * inst, int userId, long deviceId, int capType
     LOG_DEBUG("CaptureScreen_new: Shortcut activated, redirecting");
     return;
   }
-  CaptureScreen_orig_new(inst, userId, deviceId, capType, format, capInfo);
+  if (orig)
+    orig(inst, userId, deviceId, capType, format, capInfo);
 }
 
 void OnShareButton(MonoObject * data) {
@@ -71,9 +75,10 @@ void OnShareButton(MonoObject * data) {
     return;
   }
 
+  const auto orig = onion::shellui::runtime().hooks.on_share_button;
   if (!shellui_hooks_are_ready()) {
-    if (OnShareButton_orig)
-      OnShareButton_orig(data);
+    if (orig)
+      orig(data);
     return;
   }
 
@@ -91,5 +96,6 @@ void OnShareButton(MonoObject * data) {
     return;
   }
 
-  OnShareButton_orig(data);
+  if (orig)
+    orig(data);
 }

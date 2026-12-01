@@ -19,6 +19,7 @@ along with this program; see the file COPYING. If not, see
 
 /* ====================================== Global vars ======================================================*/
 MonoDomain* Root_Domain = nullptr;
+bool has_hv_bypass = false;
 
 /* ====================================== Dynamic SystemService Symbols ===================================*/
 int (*sceSystemServiceGetAppIdOfRunningBigApp)(void) = nullptr;
@@ -100,6 +101,7 @@ MonoObject* (*mono_vtable_get_static_field_data)(MonoVTable* vt) = nullptr;
 void* (*mono_object_unbox)(MonoObject* obj) = nullptr;
 int(*ioctl)(int, int, void*) = nullptr;
 int (*sceRegMgrGetInt)(long, int*) = nullptr;
+int (*__sys_regmgr_call)(long, long, int*, int*, long) = nullptr;
 int (*sceRemoteplayInitialize)(void*, size_t) = nullptr;
 int (*sceRemoteplayGeneratePinCode)(uint32_t*) = nullptr;
 int (*sceRemoteplayConfirmDeviceRegist)(int*, int*) = nullptr;

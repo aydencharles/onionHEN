@@ -305,26 +305,28 @@ ProgressPresentation presentation_locked() {
 }
 
 MonoMethod *ui3_property_setter(const char *class_name, const char *name) {
-  if (!pui_img || !class_name || !name || !mono_class_from_name ||
+  MonoImage *pui = onion::shellui::runtime().mono.pui_img;
+  if (!pui || !class_name || !name || !mono_class_from_name ||
       !mono_class_get_property_from_name || !mono_property_get_set_method) {
     return nullptr;
   }
 
   MonoClass *klass =
-      mono_class_from_name(pui_img, kPuiUi3Namespace, class_name);
+      mono_class_from_name(pui, kPuiUi3Namespace, class_name);
   MonoProperty *property =
       klass ? mono_class_get_property_from_name(klass, name) : nullptr;
   return property ? mono_property_get_set_method(property) : nullptr;
 }
 
 MonoMethod *ui3_property_getter(const char *class_name, const char *name) {
-  if (!pui_img || !class_name || !name || !mono_class_from_name ||
+  MonoImage *pui = onion::shellui::runtime().mono.pui_img;
+  if (!pui || !class_name || !name || !mono_class_from_name ||
       !mono_class_get_property_from_name || !mono_property_get_get_method) {
     return nullptr;
   }
 
   MonoClass *klass =
-      mono_class_from_name(pui_img, kPuiUi3Namespace, class_name);
+      mono_class_from_name(pui, kPuiUi3Namespace, class_name);
   MonoProperty *property =
       klass ? mono_class_get_property_from_name(klass, name) : nullptr;
   return property ? mono_property_get_get_method(property) : nullptr;
@@ -414,7 +416,8 @@ MonoObject *new_update_progress_panel() {
     return nullptr;
   }
 
-  MonoImage *legacy_image = getDLLimage(legacy_dec.c_str());
+  MonoImage *legacy_image =
+      getDLLimage(onion::shellui::runtime().names.legacy_dec.c_str());
   MonoClass *klass =
       legacy_image ? mono_class_from_name(legacy_image, kUpdatePanelNamespace,
                                           kUpdatePanelClass)
@@ -434,13 +437,14 @@ MonoObject *new_update_progress_panel() {
 }
 
 MonoObject *widget_child_at(MonoObject *root, int index) {
-  if (!pui_img || !root || index < 0 || !mono_class_from_name ||
+  MonoImage *pui = onion::shellui::runtime().mono.pui_img;
+  if (!pui || !root || index < 0 || !mono_class_from_name ||
       !mono_class_get_method_from_name || !mono_runtime_invoke) {
     return nullptr;
   }
 
   MonoClass *widget_class =
-      mono_class_from_name(pui_img, kPuiUi3Namespace, "Widget");
+      mono_class_from_name(pui, kPuiUi3Namespace, "Widget");
   MonoMethod *get_child =
       widget_class
           ? mono_class_get_method_from_name(widget_class, "GetChildAt", 1)
@@ -469,14 +473,15 @@ MonoObject *widget_child_at(MonoObject *root, int index) {
 }
 
 int widget_children_count(MonoObject *widget) {
-  if (!pui_img || !widget || !mono_class_from_name ||
+  MonoImage *pui = onion::shellui::runtime().mono.pui_img;
+  if (!pui || !widget || !mono_class_from_name ||
       !mono_class_get_property_from_name || !mono_property_get_get_method ||
       !mono_runtime_invoke || !mono_object_unbox) {
     return -1;
   }
 
   MonoClass *widget_class =
-      mono_class_from_name(pui_img, kPuiUi3Namespace, "Widget");
+      mono_class_from_name(pui, kPuiUi3Namespace, "Widget");
   MonoProperty *property = widget_class
                                ? mono_class_get_property_from_name(
                                      widget_class, "ChildrenCount")
@@ -506,15 +511,20 @@ bool pin_widget(BoundWidget &bound, MonoObject *object, const char *name) {
 
 MonoMethod *widget_append_child_method() {
   static MonoMethod *method = nullptr;
+  MonoImage *pui = onion::shellui::runtime().mono.pui_img;
+  if (!pui) {
+    method = nullptr;
+    return nullptr;
+  }
   if (method)
     return method;
-  if (!pui_img || !mono_class_from_name || !mono_method_desc_new ||
+  if (!mono_class_from_name || !mono_method_desc_new ||
       !mono_method_desc_search_in_class || !mono_method_desc_free) {
     return nullptr;
   }
 
   MonoClass *widget_class =
-      mono_class_from_name(pui_img, kPuiUi3Namespace, "Widget");
+      mono_class_from_name(pui, kPuiUi3Namespace, "Widget");
   MonoMethodDesc *description = mono_method_desc_new(
       ":AppendChild(Sce.PlayStation.PUI.UI3.Widget)", 1);
   if (widget_class && description)
@@ -867,5 +877,11 @@ void shellui_poll_cheat_progress(void) {
   }
 
   g_cheat_auto_return.poll(outcome);
+}
+
+void cheat_progress_teardown(void) {
+  g_session_generation.fetch_add(1, std::memory_order_acq_rel);
+  std::lock_guard<std::mutex> lock(g_progress.mu);
+  reset_progress_locked();
 }
 

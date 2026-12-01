@@ -35,3 +35,6 @@ bool cheat_progress_handle_popping(MonoObject *outgoing);
 
 /** Apply pending status and percentage to real UI3 widgets on the UI thread. */
 void shellui_poll_cheat_progress(void);
+
+/** Invalidate active cheat sync polling and release all pinned UI3 GCHandles. */
+void cheat_progress_teardown(void);

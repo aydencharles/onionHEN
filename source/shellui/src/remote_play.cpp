@@ -214,6 +214,17 @@ bool remote_play_handle_popping(MonoObject *outgoing) {
   return true;
 }
 
+void remote_play_teardown(void) {
+  release_remote_play_page();
+  if (remote_play::try_finish_pairing(g_pairing_state,
+                                      remote_play::PairingState::Cancelled)) {
+    invalidate_pin_registration("teardown");
+  }
+  join_confirm_registration_thread();
+  g_remote_play_info.clear();
+  g_remote_play_info.shrink_to_fit();
+}
+
 void generate_remote_play_xml(std::string &xml_buffer) {
   char account_id[16]{};
   uint64_t decoded_account_id = 0;

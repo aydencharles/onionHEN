@@ -11,7 +11,8 @@
 namespace {
 
 int call_original(MonoObject *instance, MonoObject *element, MonoObject *event) {
-  return oOnPress ? oOnPress(instance, element, event) : 0;
+  const auto orig = onion::shellui::runtime().hooks.on_press;
+  return orig ? orig(instance, element, event) : 0;
 }
 
 static OnPressResult try_exact(const OnPressExactEntry *table, size_t n,

@@ -53,6 +53,35 @@ int test_rejects_invalid_arguments() {
   return 0;
 }
 
+int test_restore_patch_inverts_installed_patch() {
+  uint8_t original[ONION_X64_ATOMIC_PATCH_SIZE];
+  for (size_t i = 0; i < sizeof(original); ++i)
+    original[i] = static_cast<uint8_t>(0x30 + i);
+
+  onion_x64_atomic_patch installed{};
+  TEST_ASSERT_TRUE(
+      onion_x64_build_atomic_patch(0x4000, original, 0xfeedfacecafebeefULL,
+                                   &installed));
+
+  onion_x64_atomic_patch restore{};
+  TEST_ASSERT_TRUE(
+      onion_x64_build_restore_patch(0x4000, &installed, &restore));
+  TEST_ASSERT_MEMEQ(installed.desired, restore.expected,
+                    ONION_X64_ATOMIC_PATCH_SIZE);
+  TEST_ASSERT_MEMEQ(original, restore.desired, ONION_X64_ATOMIC_PATCH_SIZE);
+
+  /* In-place aliasing is safe, and unaligned/null arguments fail closed. */
+  TEST_ASSERT_TRUE(
+      onion_x64_build_restore_patch(0x4000, &restore, &restore));
+  TEST_ASSERT_MEMEQ(original, restore.expected, ONION_X64_ATOMIC_PATCH_SIZE);
+  TEST_ASSERT_TRUE(
+      !onion_x64_build_restore_patch(0x4008, &installed, &restore));
+  TEST_ASSERT_TRUE(!onion_x64_build_restore_patch(0x4000, nullptr, &restore));
+  TEST_ASSERT_TRUE(
+      !onion_x64_build_restore_patch(0x4000, &installed, nullptr));
+  return 0;
+}
+
 } // namespace
 
 extern "C" int test_hotpatch_suite(void) {
@@ -63,5 +92,7 @@ extern "C" int test_hotpatch_suite(void) {
       onion_test_run("hotpatch.alignment", test_rejects_unaligned_target);
   failures +=
       onion_test_run("hotpatch.arguments", test_rejects_invalid_arguments);
+  failures += onion_test_run("hotpatch.restore",
+                             test_restore_patch_inverts_installed_patch);
   return failures;
 }

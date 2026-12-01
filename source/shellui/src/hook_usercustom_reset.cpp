@@ -16,8 +16,9 @@
 namespace {
 
 void call_original(MonoObject *instance, MonoObject *item) {
-  if (oUserCustomElementReset)
-    oUserCustomElementReset(instance, item);
+  const auto orig = onion::shellui::runtime().hooks.user_custom_element_reset;
+  if (orig)
+    orig(instance, item);
 }
 
 MonoObject *get_setting_element(MonoObject *instance) {
@@ -27,9 +28,10 @@ MonoObject *get_setting_element(MonoObject *instance) {
     return nullptr;
   }
 
-  MonoImage *legacy_image = getDLLimage(legacy_dec.c_str());
+  const auto &names = onion::shellui::runtime().names;
+  MonoImage *legacy_image = getDLLimage(names.legacy_dec.c_str());
   MonoClass *base_class =
-      legacy_image ? mono_class_from_name(legacy_image, UI3_dec.c_str(),
+      legacy_image ? mono_class_from_name(legacy_image, names.ui3_dec.c_str(),
                                           "ElementUIBase")
                    : nullptr;
   MonoProperty *property = base_class

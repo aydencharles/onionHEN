@@ -24,3 +24,21 @@ bool onion_x64_build_atomic_patch(
               sizeof(hook_address));
   return true;
 }
+
+bool onion_x64_build_restore_patch(
+    uintptr_t target_address,
+    const struct onion_x64_atomic_patch *installed,
+    struct onion_x64_atomic_patch *restore) {
+  if (!installed || !restore ||
+      (target_address % ONION_X64_ATOMIC_PATCH_SIZE) != 0) {
+    return false;
+  }
+
+  struct onion_x64_atomic_patch inverse{};
+  std::memcpy(inverse.expected, installed->desired,
+              ONION_X64_ATOMIC_PATCH_SIZE);
+  std::memcpy(inverse.desired, installed->expected,
+              ONION_X64_ATOMIC_PATCH_SIZE);
+  *restore = inverse;
+  return true;
+}

@@ -19,21 +19,23 @@ void save_appid(int value, const char* filename) {
     std::ofstream file(filename);
     file << value;
 }
-bool app_launched = false;
+
 int LaunchApp(MonoString* titleId, uint64_t* args, int argsSize, LaunchAppParam *param){
+  auto &rt = onion::shellui::runtime();
+  const auto orig = rt.hooks.launch_app;
   if (!shellui_hooks_are_ready())
-    return LaunchApp_orig ? LaunchApp_orig(titleId, args, argsSize, param) : -1;
+    return orig ? orig(titleId, args, argsSize, param) : -1;
 
 #if 1
    if(!if_exists(ONION_SYSTEM_TMP_PATCH_PLUGIN)) {
       LOG_DEBUG("patch payload not running .. returning with orig");
-	  unsigned int ret = LaunchApp_orig(titleId, args, argsSize, param);
+      int ret = orig ? orig(titleId, args, argsSize, param) : -1;
       if (ret < 0) {
          notify("notify.app.launch_failed", ret);
          return ret;
       }
 
-      app_launched = true;
+      rt.app_launched = true;
       return ret;
 
    }
@@ -41,13 +43,13 @@ int LaunchApp(MonoString* titleId, uint64_t* args, int argsSize, LaunchAppParam 
   LOG_DEBUG("LaunchApp called with titleId: %s, argsSize: %d, param->size: %d", mono_string_to_utf8(titleId), argsSize, param->size);
   notify("notify.app.launching", mono_string_to_utf8(titleId));
 
-  unsigned int ret = LaunchApp_orig(titleId, args, argsSize, param);
+  int ret = orig ? orig(titleId, args, argsSize, param) : -1;
   if (ret < 0) {
     notify("notify.app.launch_failed", ret);
     return ret;
   }
 
-  app_launched = true;
+  rt.app_launched = true;
 
   notify("notify.app.launch_returned", ret);
 
@@ -101,11 +103,11 @@ static std::string extractTIDFromURI(const std::string& url) {
 }
 
 void createJson_hook(MonoObject* inst, MonoObject* array, MonoString* id, MonoString* label, MonoString* actionUrl, MonoString* actionId, MonoString* messageId, MonoObject* subMenu, bool enable) {
-
+    const auto orig = onion::shellui::runtime().hooks.create_json;
     if (!shellui_hooks_are_ready()) {
-        if (createJson)
-            createJson(inst, array, id, label, actionUrl, actionId, messageId,
-                       subMenu, enable);
+        if (orig)
+            orig(inst, array, id, label, actionUrl, actionId, messageId,
+                 subMenu, enable);
         return;
     }
 
@@ -119,7 +121,8 @@ void createJson_hook(MonoObject* inst, MonoObject* array, MonoString* id, MonoSt
                Mono_to_String(messageId).c_str());
 
     if(!shellui_settings().onionhen_game_opts) {
-        createJson(inst, array, id, label, actionUrl, actionId, messageId, subMenu, enable);
+        if (orig)
+            orig(inst, array, id, label, actionUrl, actionId, messageId, subMenu, enable);
         return;
     }
 
@@ -132,20 +135,23 @@ void createJson_hook(MonoObject* inst, MonoObject* array, MonoString* id, MonoSt
     }
     if(id_str == "MENU_ID_CHECK_PATCH"){  
       //createJson_hook: 8815fec90 id: MENU_ID_CHECK_PATCH, label: , actionUrl: pspatchcheck:check-for-update?titleid=CUSA01127, actionId: , messageId: msgid_check_update
-        createJson(inst, array,
-                   mono_string_new(Root_Domain, "MENU_ID_PATCHES"),
-                   mono_string_new(Root_Domain,
-                                   toolbox_i18n::tr("patches.game_menu")),
-                   mono_string_new(Root_Domain, "OnionHEN?Patches_not_open"),
-                   actionId, nullptr, subMenu, enable);
-        createJson(inst, array,
-                   mono_string_new(Root_Domain, "MENU_ID_CHEATS"),
-                   mono_string_new(Root_Domain,
-                                   toolbox_i18n::tr("cheats.game_menu")),
-                   mono_string_new(Root_Domain, "OnionHEN?Cheats_not_open"),
-                   actionId, nullptr, subMenu, enable);
+        if (orig) {
+            orig(inst, array,
+                 mono_string_new(Root_Domain, "MENU_ID_PATCHES"),
+                 mono_string_new(Root_Domain,
+                                 toolbox_i18n::tr("patches.game_menu")),
+                 mono_string_new(Root_Domain, "OnionHEN?Patches_not_open"),
+                 actionId, nullptr, subMenu, enable);
+            orig(inst, array,
+                 mono_string_new(Root_Domain, "MENU_ID_CHEATS"),
+                 mono_string_new(Root_Domain,
+                                 toolbox_i18n::tr("cheats.game_menu")),
+                 mono_string_new(Root_Domain, "OnionHEN?Cheats_not_open"),
+                 actionId, nullptr, subMenu, enable);
+        }
         return;
     }
 
-    createJson(inst, array, id, label, actionUrl, actionId, messageId, subMenu, enable);
+    if (orig)
+        orig(inst, array, id, label, actionUrl, actionId, messageId, subMenu, enable);
 }

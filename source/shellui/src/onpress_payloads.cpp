@@ -169,12 +169,13 @@ static OnPressResult set_payload_schedule(OnPressContext &ctx, bool priority) {
   MonoDomain *domain = mono_domain_get ? mono_domain_get() : Root_Domain;
   if (!domain)
     domain = Root_Domain;
-  if (ctx.element && domain && set_value_method && mono_string_new && mono_runtime_invoke) {
+  MonoMethod *set_value = onion::shellui::runtime().mono.set_value_method;
+  if (ctx.element && domain && set_value && mono_string_new && mono_runtime_invoke) {
     MonoString *text = mono_string_new(domain, saved.c_str());
     if (text) {
       void *args[] = {text};
       MonoObject *exception = nullptr;
-      mono_runtime_invoke(set_value_method, ctx.element, args, &exception);
+      mono_runtime_invoke(set_value, ctx.element, args, &exception);
       if (exception)
         LOG_ERROR("Failed to restore payload config control value");
     }

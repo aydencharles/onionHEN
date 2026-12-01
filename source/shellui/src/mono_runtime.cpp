@@ -49,33 +49,39 @@ MonoObject* New_Object(MonoClass* Klass)
 
 MonoObject* CreateUIColor(float r, float g, float b, float a)
 {
-    MonoClass* uIColor = mono_class_from_name(pui_img, "Sce.PlayStation.PUI", "UIColor");
+    MonoImage* pui = onion::shellui::runtime().mono.pui_img;
+    MonoClass* uIColor = mono_class_from_name(pui, "Sce.PlayStation.PUI", "UIColor");
 
     // Allocates memory for our new instance of a class.
     MonoObject* uIColorInstance = New_Object(uIColor);
     MonoObject* realInstance = (MonoObject*)mono_object_unbox(uIColorInstance);
 
-    Invoke<void>(pui_img, uIColor, realInstance, ".ctor", r, g, b, a);
+    Invoke<void>(pui, uIColor, realInstance, ".ctor", r, g, b, a);
 
     return realInstance;
 }
 
 MonoObject* CreateUIFont(int size, int style, int weight)
 {
-    MonoClass* uIFont = mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "UIFont");
+    MonoImage* pui = onion::shellui::runtime().mono.pui_img;
+    MonoClass* uIFont = mono_class_from_name(pui, "Sce.PlayStation.PUI.UI2", "UIFont");
 
     // Allocates memory for our new instance of a class.
     MonoObject* uIFontInstance = New_Object(uIFont);
     MonoObject* realInstance = (MonoObject*)mono_object_unbox(uIFontInstance);
 
-    Invoke<void>(pui_img, uIFont, realInstance, ".ctor", size, style, weight);
+    Invoke<void>(pui, uIFont, realInstance, ".ctor", size, style, weight);
 
     return realInstance;
 }
 
 MonoObject* CreateLabel(const char* name, float x, float y, const char* text, MonoObject* font, int horzAlign, int vertAlign, float r, float g, float b, float a)
 {
-    MonoClass* labelClass = mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label");
+    MonoImage* pui = onion::shellui::runtime().mono.pui_img;
+    MonoDomain* dom = mono_domain_get ? mono_domain_get() : nullptr;
+    if (!dom)
+        dom = Root_Domain;
+    MonoClass* labelClass = mono_class_from_name(pui, "Sce.PlayStation.PUI.UI2", "Label");
 
     // Allocates memory for our new instance of a class.
     MonoObject* labelInstance = New_Object(labelClass);
@@ -83,11 +89,11 @@ MonoObject* CreateLabel(const char* name, float x, float y, const char* text, Mo
     // Call Constructor.
     mono_runtime_object_init(labelInstance);
 
-    Set_Property(labelClass, labelInstance, "Name", mono_string_new(Root_Domain, name));
+    Set_Property(labelClass, labelInstance, "Name", mono_string_new(dom, name));
     Set_Property(labelClass, labelInstance, "PositionType", 1);
     Set_Property(labelClass, labelInstance, "MarginLeft", x);
     Set_Property(labelClass, labelInstance, "MarginTop", y);
-    Set_Property(labelClass, labelInstance, "Text", mono_string_new(Root_Domain, text));
+    Set_Property(labelClass, labelInstance, "Text", mono_string_new(dom, text));
     Set_Property_Invoke(labelClass, labelInstance, "Font", font);
     Set_Property(labelClass, labelInstance, "HorizontalAlignment", horzAlign);
     Set_Property(labelClass, labelInstance, "VerticalAlignment", vertAlign);
@@ -104,7 +110,8 @@ MonoObject* CreateLabel(const char* name, float x, float y, const char* text, Mo
 
 void Widget_Append_Child(MonoObject* widget, MonoObject* child)
 {
-    MonoClass* widgetClass = mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget");
+    MonoImage* pui = onion::shellui::runtime().mono.pui_img;
+    MonoClass* widgetClass = mono_class_from_name(pui, "Sce.PlayStation.PUI.UI2", "Widget");
     MonoMethod* appendChild = mono_class_get_method_from_name(widgetClass, "AppendChild", 1);
 
     void* args[1];
@@ -264,8 +271,21 @@ static uint32_t root_xml_stream(MonoObject *stream)
   return handle;
 }
 
+void shellui_release_xml_stream_handles(void)
+{
+  std::lock_guard<std::mutex> lock(g_xml_stream_gchandle_lock);
+  for (size_t i = 0; i < kXmlStreamHandleSlots; ++i) {
+    if (g_xml_stream_gchandles[i] != 0 && mono_gchandle_free)
+      mono_gchandle_free(g_xml_stream_gchandles[i]);
+    g_xml_stream_gchandles[i] = 0;
+  }
+  g_xml_stream_gchandle_cursor = 0;
+  g_home_reload_pending.store(false, std::memory_order_release);
+}
+
 MonoObject *New_Mono_XML_From_String(std::string xml_doc, MonoDomain *domain)
 {
+  auto &rt = onion::shellui::runtime();
   if (!domain)
     domain = (mono_domain_get ? mono_domain_get() : nullptr);
   if (!domain)
@@ -273,7 +293,7 @@ MonoObject *New_Mono_XML_From_String(std::string xml_doc, MonoDomain *domain)
 
   LOG_DEBUG("[GMRS] New_Mono_XML_From_String: xml_size=%zu domain=%p Root_Domain=%p MemoryStream_IO=%p",
               xml_doc.size(), (void *)domain, (void *)Root_Domain,
-              (void *)MemoryStream_IO);
+              (void *)rt.mono.memory_stream_io);
 
   if (xml_doc.empty()) {
     LOG_DEBUG("[GMRS] New_Mono_XML_From_String: empty xml_doc");
@@ -283,7 +303,7 @@ MonoObject *New_Mono_XML_From_String(std::string xml_doc, MonoDomain *domain)
     LOG_DEBUG("[GMRS] New_Mono_XML_From_String: domain is null");
     return nullptr;
   }
-  if (!MemoryStream_IO) {
+  if (!rt.mono.memory_stream_io) {
     LOG_DEBUG("[GMRS] New_Mono_XML_From_String: MemoryStream_IO is null");
     return nullptr;
   }
@@ -306,15 +326,15 @@ MonoObject *New_Mono_XML_From_String(std::string xml_doc, MonoDomain *domain)
    * a notification (Hermes/RN still busy). Mono byte[] is already writable. */
   memcpy(Array_addr, xml_doc.data(), xml_doc.size());
 
-  MonoObject *stream = mono_object_new(domain, MemoryStream_IO);
+  MonoObject *stream = mono_object_new(domain, rt.mono.memory_stream_io);
   if (!stream)
   {
-    MemoryStream_IO = nullptr;
+    rt.mono.memory_stream_io = nullptr;
     LOG_ERROR("[GMRS] New_Mono_XML_From_String: Failed to create MemoryStream_Instance");
     return nullptr;
   }
   void *args[] = {Array};
-  InvokeByDesc(MemoryStream_IO, ":.ctor(byte[])", stream, args);
+  InvokeByDesc(rt.mono.memory_stream_io, ":.ctor(byte[])", stream, args);
 
   uint32_t gchandle = root_xml_stream(stream);
 
@@ -325,13 +345,15 @@ MonoObject *New_Mono_XML_From_String(std::string xml_doc, MonoDomain *domain)
 
 bool SetVersionString(const char *str)
 {
-  MonoAssembly *Assembly = mono_domain_assembly_open(Root_Domain, uilib_dll.c_str());
+  const auto &names = onion::shellui::runtime().names;
+  MonoAssembly *Assembly = mono_domain_assembly_open(Root_Domain, names.uilib_dll.c_str());
   if (!Assembly)
   {
     LOG_ERROR("SetVersionString: Failed to open assembly.");
     return false;
   }
-  MonoClass *SystemSoftwareVersionInfo = mono_class_from_name(mono_assembly_get_image(Assembly), uilib.c_str(), Sysinfo.c_str());
+  MonoClass *SystemSoftwareVersionInfo = mono_class_from_name(
+      mono_assembly_get_image(Assembly), names.uilib.c_str(), names.sysinfo.c_str());
   if (!SystemSoftwareVersionInfo)
   {
     LOG_ERROR("SetVersionString: Failed to open class.");
@@ -345,7 +367,8 @@ bool SetVersionString(const char *str)
     return false;
   }
 
-  MonoMethod *Set_Method = mono_class_get_method_from_name(SystemSoftwareVersionInfo, display_info.c_str(), 1);
+  MonoMethod *Set_Method = mono_class_get_method_from_name(
+      SystemSoftwareVersionInfo, names.display_info.c_str(), 1);
   if (Set_Method == nullptr)
   {
     LOG_DEBUG("SetVersionString: Could not find set method.");
@@ -368,7 +391,8 @@ bool SetVersionString(const char *str)
 }
 
 void ReloadRNPSApp(const char* title_id){
-    void (*ReloadApp)(MonoString* tid) = (void(*)(MonoString*))Get_Address_of_Method(react_common_img, "ReactNative.Vsh.Common", "ReactApplicationSceneManager", "ReloadApp", 1);
+    MonoImage* react_common = onion::shellui::runtime().mono.react_common_img;
+    void (*ReloadApp)(MonoString* tid) = (void(*)(MonoString*))Get_Address_of_Method(react_common, "ReactNative.Vsh.Common", "ReactApplicationSceneManager", "ReloadApp", 1);
     if (ReloadApp) {
         MonoDomain *dom = (mono_domain_get ? mono_domain_get() : nullptr);
         if (!dom)

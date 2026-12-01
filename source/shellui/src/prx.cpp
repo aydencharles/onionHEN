@@ -42,29 +42,8 @@ along with this program; see the file COPYING. If not, see
 #include <vector>
 
 // ---------------------------------------------------------------------------
-// Globals (referenced by other shellui translation units)
+// Syscall trampoline (referenced by inline asm)
 // ---------------------------------------------------------------------------
-
-std::string UI3_dec;
-std::string legacy_dec;
-std::string appsystem_dll;
-std::string uilib;
-std::string Sysinfo;
-std::string display_info;
-std::string uilib_dll;
-std::string payloads_xml;
-std::string debug_settings_xml;
-std::string cheats_xml;
-
-MonoImage* pui_img = nullptr;
-MonoImage* AppSystem_img = nullptr;
-MonoObject* Game = nullptr;
-MonoImage* react_common_img = nullptr;
-
-bool hooked = false;
-bool has_hv_bypass = false;
-bool is_6xx = false;
-bool is_3xx = false;
 
 extern "C" long ptr_syscall = 0;
 
@@ -81,16 +60,7 @@ void __syscall() {
       "  ret\n");
 }
 
-void (*OnRender_orig)(MonoObject* instance);
-void (*oUserCustomElementReset)(MonoObject* instance, MonoObject* item) = nullptr;
-void (*oSettingPageStackOnPopping)(MonoObject* instance, MonoObject* outgoing,
-                                   MonoObject* incoming) = nullptr;
-MonoObject* rootWidget = nullptr;
-MonoObject* font = nullptr;
-void (*Orig_ReloadApp)(MonoString* str) = nullptr;
-
-// Defined in prx_install / prx_overlay
-void ReloadApp(MonoString* str);
+// Defined in prx_overlay
 void OnRender_Hook(MonoObject* instance);
 int KillAppWithReason_Hook(int appId, int reason);
 
@@ -105,13 +75,9 @@ constexpr size_t kMprotectProbeSize = 100;
 constexpr int kProtRwx = 0x7; // PROT_READ | PROT_WRITE | PROT_EXEC
 constexpr uint32_t kFw3xxMaxExclusive = 0x4000042;
 constexpr uint32_t kFw6xxMin = 0x6000000;
-// Same magnitude as the previous sleep(0x100000) keep-alive.
-constexpr unsigned kKeepAliveSleepSec = 0x100000;
 constexpr uint64_t kMainThreadHandoffTimeoutMs = 2000;
 constexpr uint64_t kReloadWaitCapMs = 5000;
 constexpr useconds_t kStartupWaitPollUs = 20 * 1000;
-
-OrbisKernelSwVersion g_boot_sw{};
 
 // XOR key material used for version string + toolbox XML (base64 of "SISTR0_I_SEE_YOU").
 constexpr const char* kXorKeyB64 = "U0lTVFIwX0lfU0VFX1lPVQ==";
@@ -133,8 +99,9 @@ bool install_detour(const char* name, uint64_t target, void* hook, Fn& out_orig,
     return !required;
   }
 
-  if (!InstallDetour(target, hook, reinterpret_cast<void**>(&out_orig),
-                     required)) {
+  DetourHandle handle{};
+  if (!InstallDetourWithHandle(target, hook, reinterpret_cast<void**>(&out_orig),
+                               &handle, required)) {
     if (required) {
       LOG_ERROR("Detour failed: %s", name);
       notify("notify.hook.install");
@@ -144,6 +111,7 @@ bool install_detour(const char* name, uint64_t target, void* hook, Fn& out_orig,
     return !required;
   }
 
+  onion::shellui::runtime().record_detour(name, handle);
   return true;
 }
 
@@ -334,31 +302,32 @@ bool resolve_mono_symbols(pid_t pid) {
 // ---------------------------------------------------------------------------
 
 void init_resource_names() {
+  auto& names = onion::shellui::runtime().names;
   // Manifest resource paths (used by GetManifestResourceStream hook)
-  payloads_xml = base64_decode(
+  names.payloads_xml = base64_decode(
       "U2NlLlZzaC5TaGVsbFVJLkxlZ2FjeS5zcmMuU2NlLlZzaC5T"
       "aGVsbFVJLlNldHRpbmdzLlBsdWdpbnMucGF5bG9hZHMueG1s");
-  cheats_xml = base64_decode(
+  names.cheats_xml = base64_decode(
       "U2NlLlZzaC5TaGVsbFVJLkxlZ2FjeS5zcmMuU2NlLlZzaC5Ta"
       "GVsbFVJLlNldHRpbmdzLlBsdWdpbnMuY2hlYXRzLnhtbA==");
-  debug_settings_xml = base64_decode(
+  names.debug_settings_xml = base64_decode(
       "U2NlLlZzaC5TaGVsbFVJLkxlZ2FjeS5zcmMuU2NlLlZzaC5TaGVsbFVJLlNldHRpbmdzLlBs"
       "dWdpbnMuRGVidWdTZXR0aW5ncy5kYXRhLmRlYnVnX3NldHRpbmdzLnhtbA==");
 
   // Assembly / type names used across hooks
-  legacy_dec = base64_decode("U2NlLlZzaC5TaGVsbFVJLkxlZ2FjeS5kbGw="); // Legacy.dll
-  UI3_dec = base64_decode("U2NlLlZzaC5TaGVsbFVJLlNldHRpbmdzLkNvcmVVSTM="); // Settings.CoreUI3
-  appsystem_dll = base64_decode("U2NlLlZzaC5TaGVsbFVJLkFwcFN5c3RlbS5kbGw=");
-  uilib = base64_decode("U2NlLlZzaC5VSUxpYg==");
-  Sysinfo = base64_decode("U3lzdGVtU29mdHdhcmVWZXJzaW9uSW5mbw==");
-  display_info = base64_decode("c2V0X0Rpc3BsYXlWZXJzaW9u");
-  uilib_dll = base64_decode(
+  names.legacy_dec = base64_decode("U2NlLlZzaC5TaGVsbFVJLkxlZ2FjeS5kbGw="); // Legacy.dll
+  names.ui3_dec = base64_decode("U2NlLlZzaC5TaGVsbFVJLlNldHRpbmdzLkNvcmVVSTM="); // Settings.CoreUI3
+  names.appsystem_dll = base64_decode("U2NlLlZzaC5TaGVsbFVJLkFwcFN5c3RlbS5kbGw=");
+  names.uilib = base64_decode("U2NlLlZzaC5VSUxpYg==");
+  names.sysinfo = base64_decode("U3lzdGVtU29mdHdhcmVWZXJzaW9uSW5mbw==");
+  names.display_info = base64_decode("c2V0X0Rpc3BsYXlWZXJzaW9u");
+  names.uilib_dll = base64_decode(
       "L3N5c3RlbV9leC9jb21tb25fZXgvbGliL1NjZS5Wc2guVUlMaWIuZGxs");
 
   LOG_DEBUG("[GMRS-INIT] expected resource names:");
-  LOG_DEBUG("[GMRS-INIT]   debug_settings_xml=\"%s\"", debug_settings_xml.c_str());
-  LOG_DEBUG("[GMRS-INIT]   payloads_xml=\"%s\"", payloads_xml.c_str());
-  LOG_DEBUG("[GMRS-INIT]   cheats_xml=\"%s\"", cheats_xml.c_str());
+  LOG_DEBUG("[GMRS-INIT]   debug_settings_xml=\"%s\"", names.debug_settings_xml.c_str());
+  LOG_DEBUG("[GMRS-INIT]   payloads_xml=\"%s\"", names.payloads_xml.c_str());
+  LOG_DEBUG("[GMRS-INIT]   cheats_xml=\"%s\"", names.cheats_xml.c_str());
 }
 
 // ---------------------------------------------------------------------------
@@ -398,10 +367,11 @@ bool init_version_string(const OrbisKernelSwVersion& sw) {
 // ---------------------------------------------------------------------------
 
 bool load_shell_images(ShellImages& out) {
-  out.legacy = require_dll(legacy_dec.c_str());
+  auto& rt = onion::shellui::runtime();
+  out.legacy = require_dll(rt.names.legacy_dec.c_str());
   out.mscorlib = require_dll("mscorlib.dll");
   out.react_pui = require_dll("ReactNative.PUI.dll");
-  out.app_system = require_dll(appsystem_dll.c_str());
+  out.app_system = require_dll(rt.names.appsystem_dll.c_str());
   out.core = require_dll("Sce.PlayStation.Core.dll");
   out.capture_menu = require_dll("Sce.Vsh.ShellUI.CaptureMenu.dll");
 
@@ -415,9 +385,9 @@ bool load_shell_images(ShellImages& out) {
   out.pui = require_dll("Sce.PlayStation.PUI.dll");
 
   // Publish images other modules need
-  AppSystem_img = out.app_system;
-  react_common_img = out.react_common;
-  pui_img = out.pui;
+  rt.mono.app_system_img = out.app_system;
+  rt.mono.react_common_img = out.react_common;
+  rt.mono.pui_img = out.pui;
 
   return out.legacy && out.mscorlib && out.react_pui && out.app_system && out.core &&
          out.capture_menu && out.react_common && out.rn_shell && out.pui;
@@ -448,18 +418,18 @@ bool resolve_game_container(MonoImage* app_system) {
   MonoString* path_arg = mono_string_new(dom, "Game");
   void* args[1] = {path_arg};
   MonoObject* exception = nullptr;
-  Game = mono_runtime_invoke(find, nullptr, args, &exception);
+  MonoObject* game_scene = mono_runtime_invoke(find, nullptr, args, &exception);
 
   if (exception) {
     notify("notify.hook.find_scene_exc");
     return false;
   }
-  if (!Game) {
+  if (!game_scene || !onion::shellui::runtime().bind_game_scene(game_scene)) {
     notify("notify.hook.game_scene");
     return false;
   }
 
-  LOG_DEBUG("Game ContainerScene: %p", static_cast<void *>(Game));
+  LOG_DEBUG("Game ContainerScene: %p", static_cast<void *>(game_scene));
   return true;
 }
 
@@ -495,7 +465,8 @@ bool install_mono_hook(const MonoHookSpec& h, bool expected_missing = false) {
   }
   LOG_DEBUG("Installing mono hook: %s target=%#02lx hook=%p", h.name, addr,
               h.hook);
-  if (!InstallDetour(addr, h.hook, h.orig, h.required)) {
+  DetourHandle handle{};
+  if (!InstallDetourWithHandle(addr, h.hook, h.orig, &handle, h.required)) {
     if (h.required) {
       LOG_ERROR("Detour failed: %s", h.name);
       notify("notify.hook.install");
@@ -504,6 +475,7 @@ bool install_mono_hook(const MonoHookSpec& h, bool expected_missing = false) {
     }
     return !h.required;
   }
+  onion::shellui::runtime().record_detour(h.name, handle);
   return true;
 }
 
@@ -516,11 +488,13 @@ bool install_optional_diag(const char* tag, MonoImage* image, const char* ns,
     LOG_WARN("%s unavailable (non-fatal)", tag);
     return false;
   }
-  const bool installed = InstallDetour(addr, hook, orig, false);
+  DetourHandle handle{};
+  const bool installed = InstallDetourWithHandle(addr, hook, orig, &handle, false);
   if (!installed) {
     LOG_WARN("%s detour unavailable (non-fatal)", tag);
     return false;
   }
+  onion::shellui::runtime().record_detour(tag, handle);
   LOG_DEBUG("%s hooked", tag);
   return true;
 }
@@ -532,6 +506,7 @@ void probe_hv_bypass() {
 }
 
 bool install_early_guard_hooks() {
+  auto& rt = onion::shellui::runtime();
   /*
    * Arm the input gate (GamePad.GetData) first so controller events are
    * neutralized while remaining hooks and initial RNPS reloads run.
@@ -541,7 +516,7 @@ bool install_early_guard_hooks() {
     (void)install_mono_hook(
         {"GamePad.GetData", core_img, "Sce.PlayStation.Core.Input", "GamePad",
          "GetData", 1, reinterpret_cast<void*>(&GetData_hook),
-         reinterpret_cast<void**>(&GetData), false});
+         reinterpret_cast<void**>(&rt.hooks.gamepad_get_data), false});
   } else {
     LOG_WARN("Early guard: Sce.PlayStation.Core.dll unavailable; will retry");
   }
@@ -556,15 +531,19 @@ bool install_early_guard_hooks() {
     LOG_WARN("Early guard: Sce.PlayStation.PUI.dll unavailable; worker fallback");
     return false;
   }
-  pui_img = early_pui;
+  rt.mono.pui_img = early_pui;
   const bool render_hooked = install_mono_hook(
       {"PUI.Application.Update", early_pui, "Sce.PlayStation.PUI",
        "Application", "Update", 0, reinterpret_cast<void*>(&OnRender_Hook),
-       reinterpret_cast<void**>(&OnRender_orig), false});
-  return render_hooked && OnRender_orig != nullptr;
+       reinterpret_cast<void**>(&rt.hooks.on_render), false});
+  return render_hooked && rt.hooks.on_render != nullptr;
 }
 
 bool install_hooks(const ShellImages& img) {
+  auto& rt = onion::shellui::runtime();
+  auto& hooks = rt.hooks;
+  const char* ui3_ns = rt.names.ui3_dec.c_str();
+
   Patch_Main_thread_Check(img.core);
 
   // --- Native (required) ---
@@ -575,52 +554,51 @@ bool install_hooks(const ShellImages& img) {
   if (!install_detour_native("sceRegMgrGetInt",
                              reinterpret_cast<void*>(sceRegMgrGetInt),
                              reinterpret_cast<void*>(&sceRegMgrGetInt_hook),
-                             sceRegMgrGetInt, true))
+                             hooks.regmgr_get_int, true))
     return false;
 
   // Retry GamePad.GetData if Core.Input was not ready during the early pass.
-  if (!GetData) {
+  if (!hooks.gamepad_get_data) {
     (void)install_mono_hook(
         {"GamePad.GetData", img.core, "Sce.PlayStation.Core.Input", "GamePad",
          "GetData", 1, reinterpret_cast<void*>(&GetData_hook),
-         reinterpret_cast<void**>(&GetData), false});
+         reinterpret_cast<void**>(&hooks.gamepad_get_data), false});
   }
 
   // --- Standard mono hooks ---
-  // UI3_dec / Settings types use runtime-decoded namespace strings.
   const MonoHookSpec mono_hooks[] = {
       {"OptionMenu.createJson", img.rn_shell, "ReactNative.Modules.ShellUI.HomeUI",
        "OptionMenu", "createJson", 8, reinterpret_cast<void*>(&createJson_hook),
-       reinterpret_cast<void**>(&createJson), true},
-      {"SettingsPlugin.CxmlUri", img.legacy, UI3_dec.c_str(), "SettingsPlugin",
+       reinterpret_cast<void**>(&hooks.create_json), true},
+      {"SettingsPlugin.CxmlUri", img.legacy, ui3_ns, "SettingsPlugin",
        "CxmlUri", 1, reinterpret_cast<void*>(&CxmlUri_Hook),
-       reinterpret_cast<void**>(&CxmlUri), false},
-      {"SettingPage.OnPressed", img.legacy, UI3_dec.c_str(), "SettingPage", "OnPressed",
-       2, reinterpret_cast<void*>(&OnPress_Hook), reinterpret_cast<void**>(&oOnPress),
+       reinterpret_cast<void**>(&hooks.cxml_uri), false},
+      {"SettingPage.OnPressed", img.legacy, ui3_ns, "SettingPage", "OnPressed",
+       2, reinterpret_cast<void*>(&OnPress_Hook), reinterpret_cast<void**>(&hooks.on_press),
        false},
-      {"SettingPage.OnCreating", img.legacy, UI3_dec.c_str(), "SettingPage",
+      {"SettingPage.OnCreating", img.legacy, ui3_ns, "SettingPage",
        "OnCreating", 1, reinterpret_cast<void*>(&OnPreCreate_Hook),
-       reinterpret_cast<void**>(&oOnPreCreate), false},
-      {"SettingPage.OnActivated", img.legacy, UI3_dec.c_str(), "SettingPage",
+       reinterpret_cast<void**>(&hooks.on_pre_create), false},
+      {"SettingPage.OnActivated", img.legacy, ui3_ns, "SettingPage",
        "OnActivated", 1, reinterpret_cast<void *>(&SettingPageOnActivated_Hook),
-       reinterpret_cast<void **>(&oSettingPageOnActivated), false},
-      {"SettingList.Cleanup", img.legacy, UI3_dec.c_str(), "SettingList",
+       reinterpret_cast<void **>(&hooks.setting_page_on_activated), false},
+      {"SettingList.Cleanup", img.legacy, ui3_ns, "SettingList",
        "Cleanup", 0, reinterpret_cast<void *>(&SettingListCleanup_Hook),
-       reinterpret_cast<void **>(&oSettingListCleanup), false},
-      {"UserCustomElementUI.Reset", img.legacy, UI3_dec.c_str(),
+       reinterpret_cast<void **>(&hooks.setting_list_cleanup), false},
+      {"UserCustomElementUI.Reset", img.legacy, ui3_ns,
        "UserCustomElementUI", "Reset", 1,
        reinterpret_cast<void*>(&UserCustomElementReset_Hook),
-       reinterpret_cast<void**>(&oUserCustomElementReset), false},
-      {"SettingPageStack.OnPopping", img.legacy, UI3_dec.c_str(),
+       reinterpret_cast<void**>(&hooks.user_custom_element_reset), false},
+      {"SettingPageStack.OnPopping", img.legacy, ui3_ns,
        "SettingPageStack", "OnPopping", 2,
        reinterpret_cast<void *>(&SettingPageStackOnPopping_Hook),
-       reinterpret_cast<void **>(&oSettingPageStackOnPopping), false},
-      {"SettingsPlugin.GetString", img.legacy, UI3_dec.c_str(), "SettingsPlugin",
+       reinterpret_cast<void **>(&hooks.setting_page_stack_on_popping), false},
+      {"SettingsPlugin.GetString", img.legacy, ui3_ns, "SettingsPlugin",
        "GetString", 1, reinterpret_cast<void*>(&GetString_Hook),
-       reinterpret_cast<void**>(&oGetString), true},
+       reinterpret_cast<void**>(&hooks.get_string), true},
       {"EventManager.OnShareButton", img.capture_menu, "Sce.Vsh.ShellUI.CaptureMenu",
        "EventManager", "OnShareButton", 1, reinterpret_cast<void*>(&OnShareButton),
-       reinterpret_cast<void**>(&OnShareButton_orig), false},
+       reinterpret_cast<void**>(&hooks.on_share_button), false},
   };
 
   for (const MonoHookSpec& h : mono_hooks) {
@@ -633,7 +611,7 @@ bool install_hooks(const ShellImages& img) {
       "[DBG-NAV] UpdateNavigationState", img.react_pui, "ReactNative.Views.UI3.View",
       "ReactNavigatorManager", "UpdateNavigationState", 1,
       reinterpret_cast<void*>(&ReactNavigatorManager_UpdateNavigationState_Hook),
-      reinterpret_cast<void**>(&ReactNavigatorManager_UpdateNavigationState_Orig));
+      reinterpret_cast<void**>(&hooks.update_navigation_state));
 
   install_onion_icon_source_hook(img.react_pui);
 
@@ -641,26 +619,31 @@ bool install_hooks(const ShellImages& img) {
       "[DBG-GETMODEL] GetModel", img.rn_shell, "ReactNative.Modules.ShellUI.Settings",
       "DebugSettingsModule", "GetModel", 2,
       reinterpret_cast<void*>(&DebugSettings_GetModel_Hook),
-      reinterpret_cast<void**>(&DebugSettings_GetModel_Orig));
+      reinterpret_cast<void**>(&hooks.debug_settings_get_model));
 
   // --- LncUtil (optional image) ---
   if (img.lnc) {
     (void)install_mono_hook(
         {"LncUtilWrapper.LaunchApp", img.lnc, "Sce.Vsh.LncUtil", "LncUtilWrapper",
          "LaunchApp", 4, reinterpret_cast<void*>(&LaunchApp),
-         reinterpret_cast<void**>(&LaunchApp_orig), false});
+         reinterpret_cast<void**>(&hooks.launch_app), false});
     const uint64_t kill_addr = Get_Address_of_Method(
         img.lnc, "Sce.Vsh.LncUtil", "LncUtilWrapper", "KillAppWithReason", 2,
         false);
     if (!kill_addr) {
       LOG_WARN("Optional hook target unavailable: "
                "LncUtilWrapper.KillAppWithReason");
-    } else if (!DetourFunction(
-                   kill_addr,
-                   reinterpret_cast<void*>(&KillAppWithReason_Hook), false)) {
-      LOG_WARN("Optional hook detour failed: "
-               "LncUtilWrapper.KillAppWithReason");
-      notify("notify.hook.kill_app");
+    } else {
+      DetourHandle kill_handle{};
+      if (!DetourFunctionWithHandle(
+              kill_addr, reinterpret_cast<void*>(&KillAppWithReason_Hook),
+              &kill_handle, false)) {
+        LOG_WARN("Optional hook detour failed: "
+                 "LncUtilWrapper.KillAppWithReason");
+        notify("notify.hook.kill_app");
+      } else {
+        rt.record_detour("LncUtilWrapper.KillAppWithReason", kill_handle);
+      }
     }
   }
 
@@ -670,23 +653,26 @@ bool install_hooks(const ShellImages& img) {
     return false;
   }
   LOG_DEBUG("Found ioctl at %p", reinterpret_cast<void *>(ioctl));
-  if (!DetourFunction(reinterpret_cast<uintptr_t>(ioctl),
-                      reinterpret_cast<void*>(&ioctl_hook))) {
+  DetourHandle ioctl_handle{};
+  if (!DetourFunctionWithHandle(reinterpret_cast<uintptr_t>(ioctl),
+                                reinterpret_cast<void*>(&ioctl_hook),
+                                &ioctl_handle)) {
     notify("notify.hook.rnps_detour");
     return false;
   }
+  rt.record_detour("ioctl", ioctl_handle);
   LOG_DEBUG("Detoured ioctl to ioctl_hook");
 
   // --- BootHelper.Boot: 3-arg then 2-arg ---
   if (!install_mono_hook({"BootHelper.Boot(3)", img.app_system, "Sce.Vsh.ShellUI.AppSystem",
                           "BootHelper", "Boot", 3, reinterpret_cast<void*>(&uri_boot_hook),
-                          reinterpret_cast<void**>(&boot_orig), false}, true) ||
-      !boot_orig) {
+                          reinterpret_cast<void**>(&hooks.boot_3), false}, true) ||
+      !hooks.boot_3) {
     if (!install_mono_hook(
             {"BootHelper.Boot(2)", img.app_system, "Sce.Vsh.ShellUI.AppSystem",
              "BootHelper", "Boot", 2, reinterpret_cast<void*>(&uri_boot_hook_2),
-             reinterpret_cast<void**>(&boot_orig_2), false}, true) ||
-        !boot_orig_2) {
+             reinterpret_cast<void**>(&hooks.boot_2), false}, true) ||
+        !hooks.boot_2) {
       LOG_WARN("No supported BootHelper.Boot overload could be hooked "
                "(3 or 2 arguments)");
       notify("notify.hook.boot");
@@ -698,14 +684,14 @@ bool install_hooks(const ShellImages& img) {
           {"CaptureScreen(4)", img.capture_menu, "Sce.Vsh.ShellUI.CaptureMenu",
            "CaptureController", "CaptureScreen", 4,
            reinterpret_cast<void*>(&CaptureScreen_old),
-           reinterpret_cast<void**>(&CaptureScreen_orig_old), false}, true) ||
-      !CaptureScreen_orig_old) {
+           reinterpret_cast<void**>(&hooks.capture_screen_old), false}, true) ||
+      !hooks.capture_screen_old) {
     if (!install_mono_hook(
             {"CaptureScreen(5)", img.capture_menu, "Sce.Vsh.ShellUI.CaptureMenu",
              "CaptureController", "CaptureScreen", 5,
              reinterpret_cast<void*>(&CaptureScreen_new),
-             reinterpret_cast<void**>(&CaptureScreen_orig_new), false}, true) ||
-        !CaptureScreen_orig_new) {
+             reinterpret_cast<void**>(&hooks.capture_screen_new), false}, true) ||
+        !hooks.capture_screen_new) {
       LOG_WARN("No supported CaptureScreen overload could be hooked "
                "(4 or 5 arguments)");
       notify("notify.hook.capture");
@@ -714,7 +700,7 @@ bool install_hooks(const ShellImages& img) {
 
   // --- GetManifestResourceStream (class name differs on 3.xx) ---
   {
-    const char* klass = is_3xx ? "Assembly" : "RuntimeAssembly";
+    const char* klass = rt.is_3xx ? "Assembly" : "RuntimeAssembly";
     const uint64_t method = Get_Address_of_Method(
         img.mscorlib, "System.Reflection", klass, "GetManifestResourceStream", 1);
     if (!method) {
@@ -725,18 +711,18 @@ bool install_hooks(const ShellImages& img) {
         {"GetManifestResourceStream", img.mscorlib, "System.Reflection", klass,
          "GetManifestResourceStream", 1,
          reinterpret_cast<void*>(&GetManifestResourceStream_Hook),
-         reinterpret_cast<void**>(&GetManifestResourceStream_Original), false});
+         reinterpret_cast<void**>(&hooks.get_manifest_resource_stream), false});
   }
 
   /*
    * PUI.Application.Update is normally installed early for main-thread startup
    * handoff; install it here only if the early pass skipped or failed it.
    */
-  if (!OnRender_orig) {
+  if (!hooks.on_render) {
     (void)install_mono_hook(
         {"PUI.Application.Update", img.pui, "Sce.PlayStation.PUI",
          "Application", "Update", 0, reinterpret_cast<void*>(&OnRender_Hook),
-         reinterpret_cast<void**>(&OnRender_orig), false});
+         reinterpret_cast<void**>(&hooks.on_render), false});
   }
 
   return true;
@@ -764,9 +750,10 @@ void setup_proc_hooks() {
 }
 
 bool run_deferred_shellui_init(const char* thread_tag) {
+  auto& rt = onion::shellui::runtime();
   LOG_DEBUG("Running ShellUI Mono init & hooks on %s...", thread_tag);
 
-  if (!init_version_string(g_boot_sw))
+  if (!init_version_string(rt.boot_sw))
     return false;
 
   ShellImages images;
@@ -794,13 +781,17 @@ bool run_deferred_shellui_init(const char* thread_tag) {
 }
 
 void run_keep_alive() {
-  // Publish the initialized SceShellUI process instance.  The daemon keeps
+  auto& rt = onion::shellui::runtime();
+  // Publish the initialized SceShellUI process instance. The daemon keeps
   // this marker so a restart cannot inject a second Toolbox into the same PID.
   onion_ready_signal_pid(ONION_READY_TOOLBOX, getpid());
 
-  while (true) {
-    LOG_DEBUG("sleeping ....");
-    sleep(kKeepAliveSleepSec);
+  LOG_DEBUG("ShellUI keep-alive waiting for shutdown signal");
+  rt.wait_for_shutdown();
+  rt.teardown();
+  if (mono_thread_current && mono_thread_detach) {
+    if (MonoThread* self = mono_thread_current())
+      mono_thread_detach(self);
   }
 }
 
@@ -847,9 +838,11 @@ int main(int argc, char const* argv[]) {
   (void)argc;
   (void)argv;
 
-  if (hooked)
+  auto& rt = onion::shellui::runtime();
+  if (rt.hooked.load(std::memory_order_acquire))
     return 0;
 
+  rt.prepare_for_start();
   const pid_t pid = getpid();
 
   /*
@@ -889,23 +882,26 @@ int main(int argc, char const* argv[]) {
 
   OrbisKernelSwVersion sw{};
   sceKernelGetProsperoSystemSwVersion(&sw);
-  g_boot_sw = sw;
-  is_3xx = (sw.version < kFw3xxMaxExclusive);
-  is_6xx = (sw.version >= kFw6xxMin);
+  rt.boot_sw = sw;
+  rt.is_3xx = (sw.version < kFw3xxMaxExclusive);
+  rt.is_6xx = (sw.version >= kFw6xxMin);
   shellui_configure_debug_settings_route(sw.version);
   onion::shellui::dynamic_ui::configure(sw.version);
   if (!onion::shellui::plugin_ui_bridge::start())
     LOG_ERROR("Failed to start dynamic plugin UI bridge");
   LOG_DEBUG("System Software Version: %s is_3xx: %s debug_settings_old: %s",
-              sw.version_str, is_3xx ? "Yes" : "No",
+              sw.version_str, rt.is_3xx ? "Yes" : "No",
               shellui_debug_settings_uses_old_route() ? "Yes" : "No");
 
-  if (!mono_get_root_domain)
+  if (!mono_get_root_domain) {
+    rt.teardown();
     return -1;
+  }
 
   LOG_DEBUG("loading settings");
   if (!load_settings()) {
     LOG_ERROR("Failed to load settings");
+    rt.teardown();
     return -1;
   }
   LOG_DEBUG("Settings loaded successfully");
@@ -913,6 +909,7 @@ int main(int argc, char const* argv[]) {
   Root_Domain = mono_get_root_domain();
   if (!Root_Domain) {
     LOG_ERROR("failed to get shellui root domain");
+    rt.teardown();
     return -1;
   }
   LOG_DEBUG("Shellui Root Domain: %p", static_cast<void *>(Root_Domain));
@@ -947,8 +944,8 @@ int main(int argc, char const* argv[]) {
     if (run_deferred_shellui_init("inject worker fallback")) {
       coordinator.mark_worker_fallback_done();
     } else {
-      shellui_hooks_publish_failed();
       coordinator.mark_failed();
+      rt.teardown();
       return -1;
     }
   }
@@ -972,11 +969,12 @@ int main(int argc, char const* argv[]) {
   }
 
   if (coordinator.is_failed()) {
+    rt.teardown();
     return -1;
   }
 
   LOG_DEBUG("Startup guard complete; publishing Toolbox readiness");
-  hooked = true;
+  rt.hooked.store(true, std::memory_order_release);
   run_keep_alive();
   return 0;
 }

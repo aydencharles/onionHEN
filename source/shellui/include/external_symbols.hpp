@@ -452,7 +452,7 @@ extern SceLncUtilLaunchAppType sceLncUtilLaunchApp_dyn;
 uint32_t sceLncUtilLaunchApp(const char* tid, const char* argv[], LncAppParam* param);
 /* ====================================== Global vars ======================================================*/
 extern MonoDomain* Root_Domain;
-extern MonoClass* MemoryStream_IO;
+extern bool has_hv_bypass;
 
 /* ====================================== Dynamic SystemService Symbols ===================================*/
 extern  int (*sceSystemServiceGetAppIdOfRunningBigApp)(void);
@@ -484,6 +484,7 @@ extern  int (*sceKernelJitCreateAliasOfSharedMemory)(int handle, int protection,
 extern  int (*sceKernelJitMapSharedMemory)(int handle, int protection, void **destination);
 extern int(*ioctl)(int, int, void*);
 extern int (*sceRegMgrGetInt)(long, int*);
+extern int (*__sys_regmgr_call)(long, long, int*, int*, long);
 
 /* ====================================== Dynamic Remote Play Symbols ===================================*/
 extern int (*sceRemoteplayInitialize)(void*, size_t);

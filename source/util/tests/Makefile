@@ -167,6 +167,7 @@ TEST_CXX_SRCS := \
   test_toolbox_injection.cpp \
   test_overlay_text_metrics.cpp \
   test_overlay_layout.cpp \
+  test_overlay_bar_cache.cpp \
 	test_fps_formula.cpp \
 	test_app_lifecycle.cpp \
 	test_sprx_loader.cpp \
@@ -246,6 +247,7 @@ PROD_CXX_OBJS += $(BUILD_DIR)/prod/daemon/plugin_ui_bridge_server.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/daemon/plugin_host_services.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/dynamic_ui_xml.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/dynamic_ui_runtime.o
+PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/plugin_ui_bridge_client.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/progress_auto_return.o
 
 TEST_C_OBJS := $(patsubst %.c,$(BUILD_DIR)/tests/%.o,$(TEST_C_SRCS))
@@ -351,6 +353,10 @@ $(BUILD_DIR)/prod/shellui/dynamic_ui_xml.o: $(REPO_ROOT)/source/shellui/src/dyna
 	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/prod/shellui/dynamic_ui_runtime.o: $(REPO_ROOT)/source/shellui/src/dynamic_ui_runtime.cpp | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/prod/shellui/plugin_ui_bridge_client.o: $(REPO_ROOT)/source/shellui/src/plugin_ui_bridge_client.cpp | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 

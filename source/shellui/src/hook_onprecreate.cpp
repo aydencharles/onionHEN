@@ -26,15 +26,17 @@ std::string GetPropertyValue(MonoObject *element, const char *propertyName);
 namespace {
 
 int call_original(MonoObject *instance, MonoObject *element) {
-  return oOnPreCreate ? oOnPreCreate(instance, element) : 0;
+  const auto orig = onion::shellui::runtime().hooks.on_pre_create;
+  return orig ? orig(instance, element) : 0;
 }
 
 bool ensure_set_value_method() {
-  if (set_value_method)
+  auto &rt = onion::shellui::runtime();
+  if (rt.mono.set_value_method)
     return true;
 
   MonoAssembly *Legacy_assembly =
-      mono_domain_assembly_open(Root_Domain, legacy_dec.c_str());
+      mono_domain_assembly_open(Root_Domain, rt.names.legacy_dec.c_str());
   if (!Legacy_assembly) {
     LOG_ERROR("Failed to open assembly.");
     return false;
@@ -47,7 +49,7 @@ bool ensure_set_value_method() {
   }
 
   MonoClass *klass =
-      mono_class_from_name(leg_img, UI3_dec.c_str(), "SettingElement");
+      mono_class_from_name(leg_img, rt.names.ui3_dec.c_str(), "SettingElement");
   if (!klass) {
     sceKernelDebugOutText(0, "Failed to find class\n");
     return false;
@@ -59,8 +61,8 @@ bool ensure_set_value_method() {
     return false;
   }
 
-  set_value_method = mono_property_get_set_method(s_Property);
-  if (!set_value_method) {
+  rt.mono.set_value_method = mono_property_get_set_method(s_Property);
+  if (!rt.mono.set_value_method) {
     LOG_ERROR("Failed to find set method");
     return false;
   }
@@ -110,8 +112,8 @@ int OnPreCreate_Hook(MonoObject *Instance, MonoObject *element) {
     MonoString *text =
         (dom && mono_string_new) ? mono_string_new(dom, value.c_str()) : nullptr;
     if (text) {
-      mono_runtime_invoke(set_value_method, element,
-                          reinterpret_cast<void **>(&text), nullptr);
+      mono_runtime_invoke(onion::shellui::runtime().mono.set_value_method,
+                          element, reinterpret_cast<void **>(&text), nullptr);
     }
   }
 

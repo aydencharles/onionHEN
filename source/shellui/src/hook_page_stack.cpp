@@ -56,16 +56,15 @@ void SettingPageStackOnPopping_Hook(MonoObject *instance,
     }
   }
 
-  if (oSettingPageStackOnPopping)
-    oSettingPageStackOnPopping(instance, outgoing, incoming);
+  const auto &hooks = onion::shellui::runtime().hooks;
+  if (hooks.setting_page_stack_on_popping)
+    hooks.setting_page_stack_on_popping(instance, outgoing, incoming);
 }
 
-void (*oSettingPageOnActivated)(MonoObject *, int) = nullptr;
-void (*oSettingListCleanup)(MonoObject *) = nullptr;
-
 void SettingPageOnActivated_Hook(MonoObject *page, int transition) {
-  if (oSettingPageOnActivated)
-    oSettingPageOnActivated(page, transition);
+  const auto &hooks = onion::shellui::runtime().hooks;
+  if (hooks.setting_page_on_activated)
+    hooks.setting_page_on_activated(page, transition);
   // Firmware TransitionType.Pop = 2. This is reached after stack transition completion.
   if (shellui_hooks_are_ready() && page && transition == 2)
     onion::shellui::settings::refresh(page);
@@ -73,5 +72,7 @@ void SettingPageOnActivated_Hook(MonoObject *page, int transition) {
 
 void SettingListCleanup_Hook(MonoObject *page) {
   onion::shellui::settings::release(page);
-  if (oSettingListCleanup) oSettingListCleanup(page);
+  const auto &hooks = onion::shellui::runtime().hooks;
+  if (hooks.setting_list_cleanup)
+    hooks.setting_list_cleanup(page);
 }

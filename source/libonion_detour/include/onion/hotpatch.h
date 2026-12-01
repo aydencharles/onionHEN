@@ -28,6 +28,15 @@ bool onion_x64_build_atomic_patch(
     uintptr_t destination,
     struct onion_x64_atomic_patch *patch);
 
+/*
+ * Build the inverse 16-byte compare/exchange image that atomically restores
+ * `installed->expected` only if `installed->desired` is still present.
+ */
+bool onion_x64_build_restore_patch(
+    uintptr_t target_address,
+    const struct onion_x64_atomic_patch *installed,
+    struct onion_x64_atomic_patch *restore);
+
 #ifdef __cplusplus
 }
 #endif

@@ -34,3 +34,6 @@ bool plugin_progress_handle_popping(MonoObject *outgoing);
 
 /** Apply pending status and percentage to real UI3 widgets on the UI thread. */
 void shellui_poll_plugin_progress(void);
+
+/** Cancel active generation and release all pinned UI3 GCHandles. */
+void plugin_progress_teardown(void);

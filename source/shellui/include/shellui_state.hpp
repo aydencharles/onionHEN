@@ -128,6 +128,10 @@ struct ToolboxUiState {
     return true;
   }
 
+  void reset() {
+    *this = ToolboxUiState{};
+  }
+
 };
 
 extern ToolboxUiState g_ui;

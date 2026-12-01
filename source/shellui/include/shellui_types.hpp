@@ -22,6 +22,44 @@
 #define SCE_REGMGR_INT_SIZE 4
 #define SCE_REGMGR_ERROR_PRM_REGID 0x800D0203
 
+enum GamePadButtons {
+  None = 0,
+  Left = 1U,
+  Up = 2U,
+  Right = 4U,
+  Down = 8U,
+  Square = 16U,
+  Triangle = 32U,
+  Circle = 64U,
+  Cross = 128U,
+  Start = 256U,
+  Select = 512U,
+  Option = 256U,
+  L1 = 1024U,
+  R1 = 2048U,
+  L2 = 4096U,
+  R2 = 8192U,
+  L3 = 16384U,
+  R3 = 32768U,
+  Enter = 65536U,
+  Back = 131072U,
+  TouchPad = 262144U,
+  Move = 524288U,
+  Intercepted = 2147483648U
+};
+
+struct GamePadData {
+  bool Skip = false;
+  GamePadButtons Buttons = GamePadButtons(0);
+  GamePadButtons ButtonsPrev = GamePadButtons(0);
+  GamePadButtons ButtonsDown = GamePadButtons(0);
+  GamePadButtons ButtonsUp = GamePadButtons(0);
+  float AnalogLeftX = 0.0f;
+  float AnalogLeftY = 0.0f;
+  float AnalogRightX = 0.0f;
+  float AnalogRightY = 0.0f;
+};
+
 typedef struct {
     char key[MAX_LINE];
     char value[MAX_LINE];

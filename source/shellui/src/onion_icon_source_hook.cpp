@@ -25,11 +25,6 @@ namespace {
 
 constexpr const char *kOnionHenIconPath = "/system_ex/vsh_asset/onionhen.png";
 
-void (*g_set_icon_source_orig)(MonoObject *instance, MonoObject *source) =
-    nullptr;
-void (*g_set_inverted_icon_source)(MonoObject *instance, MonoObject *source) =
-    nullptr;
-
 /*
  * Crash history was from Fps body hijack on game-close remount, not from this
  * mirror itself. Still harden: path filter, exception-safe ToString, re-entry
@@ -51,18 +46,19 @@ bool is_onionhen_icon_source(MonoObject *source) {
 
 void set_icon_source_hook(MonoObject *instance, MonoObject *source) {
   thread_local int depth = 0;
+  auto &hooks = onion::shellui::runtime().hooks;
 
-  if (g_set_icon_source_orig) {
-    g_set_icon_source_orig(instance, source);
+  if (hooks.set_icon_source) {
+    hooks.set_icon_source(instance, source);
   }
 
   if (depth > 0 || !shellui_hooks_are_ready() || !instance || !source ||
-      !g_set_inverted_icon_source || !is_onionhen_icon_source(source)) {
+      !hooks.set_inverted_icon_source || !is_onionhen_icon_source(source)) {
     return;
   }
 
   ++depth;
-  g_set_inverted_icon_source(instance, source);
+  hooks.set_inverted_icon_source(instance, source);
   --depth;
 #if SHELL_DEBUG == 1
   LOG_DEBUG("onion_icon_source_hook: mirrored OnionHEN icon to invertedIcon");
@@ -80,12 +76,13 @@ void install_onion_icon_source_hook(MonoImage *react_pui) {
     return;
   }
 
-  g_set_inverted_icon_source =
+  auto &rt = onion::shellui::runtime();
+  rt.hooks.set_inverted_icon_source =
       reinterpret_cast<void (*)(MonoObject *, MonoObject *)>(
           Get_Address_of_Method(react_pui, "ReactNative.Views.UI3.View",
                                 "ReactButtonShadowNode",
                                 "SetinvertedIconSource", 1));
-  if (!g_set_inverted_icon_source) {
+  if (!rt.hooks.set_inverted_icon_source) {
     LOG_ERROR("onion_icon_source_hook: SetinvertedIconSource missing; "
               "focused icon may be blank");
   }
@@ -98,9 +95,12 @@ void install_onion_icon_source_hook(MonoImage *react_pui) {
     return;
   }
 
-  const bool installed = InstallDetour(
+  DetourHandle handle{};
+  const bool installed = InstallDetourWithHandle(
       target, reinterpret_cast<void *>(&set_icon_source_hook),
-      reinterpret_cast<void **>(&g_set_icon_source_orig));
+      reinterpret_cast<void **>(&rt.hooks.set_icon_source), &handle);
+  if (installed)
+    rt.record_detour("ReactButtonShadowNode.SetIconSource", handle);
   LOG_DEBUG(installed ? "onion_icon_source_hook: SetIconSource hooked "
                         "(invertedIcon mirror for OnionHEN)"
                       : "onion_icon_source_hook: SetIconSource detour failed");

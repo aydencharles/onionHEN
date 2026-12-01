@@ -1,156 +1,48 @@
 /* Copyright (C) 2025 OnionHEN / LightningMods — P0 split. */
 
-
+#include "external_symbols.hpp"
 #include "hooked_funcs.hpp"
 #include "ipc.hpp"
-#include "external_symbols.hpp"
+#include "overlay_runtime.hpp"
 #include "overlay_text_metrics.hpp"
+#include "plugin_progress.hpp"
+#include "shellui_runtime.hpp"
+#include "shellui_state.hpp"
+#include "startup_guard.hpp"
+
 #include <onion/fps_sample.h>
 #include <onion/net.h>
 #include <onion/settings.hpp>
-#include "plugin_progress.hpp"
-#include "startup_guard.hpp"
+
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <vector>
-
-extern MonoObject* rootWidget;
-extern MonoObject* font;
-#include "shellui_state.hpp"
-void RemoveGameWidget(RemoveWidget widget);
-bool CreateGameWidget(CreateWidget widget);
-MonoObject* CreateLabel(const char* name, float x, float y, const char* text, MonoObject* fontObj, int horzAlign, int vertAlign, float r, float g, float b, float a);
-void Widget_Append_Child(MonoObject* widget, MonoObject* child);
-MonoObject* CreateUIFont(int size, int style, int weight);
+#include <memory>
 
 struct OrbisKernelTimespec {
-    int64_t tv_sec;
-    int64_t tv_nsec;
+  int64_t tv_sec;
+  int64_t tv_nsec;
 };
 
-struct Proc_Stats
-{
-    int32_t lo_data;								//0x00
-    uint32_t td_tid;						//0x04
-    OrbisKernelTimespec user_cpu_usage_time;	//0x08
-    OrbisKernelTimespec system_cpu_usage_time;  //0x18
-}; //0x28
+struct ProcStats {
+  int32_t lo_data;                         // 0x00
+  uint32_t td_tid;                         // 0x04
+  OrbisKernelTimespec user_cpu_usage_time; // 0x08
+  OrbisKernelTimespec system_cpu_usage_time; // 0x18
+}; // 0x28
 
 extern "C" {
-    int sceKernelGetSocSensorTemperature(int sensorId, int* soctime);
-    int get_page_table_stats(int vm, int type, int* total, int* free);
-    int sceKernelGetCpuUsage(struct Proc_Stats* out, int32_t* size);
-    int sceKernelGetThreadName(uint32_t id, char* out);
-	int sceKernelGetCpuTemperature(int* cputemp);
-    int sceKernelClockGettime(int clockId, OrbisKernelTimespec* tp);
+int sceKernelGetSocSensorTemperature(int sensorId, int *soctime);
+int get_page_table_stats(int vm, int type, int *total, int *free);
+int sceKernelGetCpuUsage(struct ProcStats *out, int32_t *size);
+int sceKernelGetThreadName(uint32_t id, char *out);
+int sceKernelGetCpuTemperature(int *cputemp);
+int sceKernelClockGettime(int clockId, OrbisKernelTimespec *tp);
+int sceLncUtilKillAppWithReason(int appId, int reason);
 }
 
-struct Memory
-{
-    int Used;
-    int Free;
-    int Total;
-    float Percentage;
-};
-
-struct thread_usages
-{
-    OrbisKernelTimespec current_time;	//0x00
-    int Thread_Count;					//0x10
-    char padding0[0x4];					//0x14
-    Proc_Stats Threads[3072];			//0x18
-};
-
-int Thread_Count = 0;
-float Usage[8] = { 0 };
-float Average_Usage;
-Memory RAM;
-Memory VRAM;
-
-Proc_Stats Stat_Data[3072];
-thread_usages gThread_Data[2];
-
-
-extern "C" int sceLncUtilKillAppWithReason(int appId, int reason);
-
-int KillAppWithReason_Hook(int appId, int reason)
-{
-    return sceLncUtilKillAppWithReason(appId, reason);
-}
-
-void Get_Page_Table_Stats(int vm, int type, int* Used, int* Free, int* Total)
-{
-    int _Total = 0, _Free = 0;
-
-    if (get_page_table_stats(vm, type, &_Total, &_Free) == -1) {
-        LOG_ERROR("get_page_table_stats() Failed.");
-        return;
-    }
-
-    if (Used)
-        *Used = (_Total - _Free);
-
-    if (Free)
-        *Free = _Free;
-
-    if (Total)
-        *Total = _Total;
-}
-
-void calc_usage(unsigned int idle_tid[8], thread_usages* cur, thread_usages* prev, float usage_out[8])
-{
-    if (cur->Thread_Count <= 0 || prev->Thread_Count <= 0) //Make sure our banks have threads
-        return;
-
-    //Calculate the Current time difference from the last bank to the current bank.
-    float Current_Time_Total = ((prev->current_time.tv_sec + (prev->current_time.tv_nsec / 1000000000.0f)) - (cur->current_time.tv_sec + (cur->current_time.tv_nsec / 1000000000.0f)));
-
-    //Here this could use to be improved but essetially what its doing is finding the thread information for the idle threads using their thread Index stored from before.
-    struct Data_s
-    {
-        Proc_Stats* Cur;
-        Proc_Stats* Prev;
-    }Data[8];
-
-    for (int i = 0; i < cur->Thread_Count; i++)
-    {
-        for (int j = 0; j < 8; j++)
-        {
-            if (idle_tid[j] == cur->Threads[i].td_tid)
-                Data[j].Cur = &cur->Threads[i];
-        }
-    }
-
-    for (int i = 0; i < prev->Thread_Count; i++)
-    {
-        for (int j = 0; j < 8; j++)
-        {
-            if (idle_tid[j] == prev->Threads[i].td_tid)
-                Data[j].Prev = &prev->Threads[i];
-        }
-    }
-
-    //Here we loop through each core to calculate the total usage time as its split into user/sustem
-    for (int i = 0; i < 8; i++)
-    {
-        float Prev_Usage_Time = (Data[i].Prev->system_cpu_usage_time.tv_sec + (Data[i].Prev->system_cpu_usage_time.tv_nsec / 1000000.0f));
-        Prev_Usage_Time += (Data[i].Prev->user_cpu_usage_time.tv_sec + (Data[i].Prev->user_cpu_usage_time.tv_nsec / 1000000.0f));
-
-        float Cur_Usage_Time = (Data[i].Cur->system_cpu_usage_time.tv_sec + (Data[i].Cur->system_cpu_usage_time.tv_nsec / 1000000.0f));
-        Cur_Usage_Time += (Data[i].Cur->user_cpu_usage_time.tv_sec + (Data[i].Cur->user_cpu_usage_time.tv_nsec / 1000000.0f));
-
-        //We calculate the usage using usage time difference between the two samples divided by the current time difference.
-        float Idle_Usage = ((Prev_Usage_Time - Cur_Usage_Time) / Current_Time_Total);
-
-        if (Idle_Usage > 1.0f)
-            Idle_Usage = 1.0f;
-
-        if (Idle_Usage < 0.0f)
-            Idle_Usage = 0.0f;
-
-        //Get inverse of idle percentage and express in percent.
-        usage_out[i] = (1.0f - Idle_Usage) * 100.0f;
-    }
+int KillAppWithReason_Hook(int appId, int reason) {
+  return sceLncUtilKillAppWithReason(appId, reason);
 }
 
 namespace {
@@ -166,415 +58,319 @@ constexpr int kVmSystem = 1;
 constexpr int kPageTableRam = 1;
 constexpr int kPageTableVram = 2;
 
-MonoObject *find_label(const char *widget_name) {
-  MonoObject *root = Get_Property<MonoObject *>(
-      pui_img, "Sce.PlayStation.PUI.UI2", "Scene", Game, "RootWidget");
-  MonoClass *widget_cls =
-      mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Widget");
-  return Invoke<MonoObject *>(pui_img, widget_cls, root, "FindWidgetByName",
-                              mono_string_new(Root_Domain, widget_name));
-}
+struct PageTableMemory {
+  int used = 0;
+  int free = 0;
+  int total = 0;
+};
 
-void set_label_text(const char *widget_name, const char *text) {
-  MonoClass *label_cls =
-      mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label");
-  MonoObject *label = find_label(widget_name);
-  if (label)
-    Set_Property(label_cls, label, "Text", mono_string_new(Root_Domain, text));
-}
-
-void set_label_layout(const OverlayLayout &layout, const char *widget_name,
-                      float margin_left, float margin_top, float width) {
-  MonoClass *label_cls =
-      mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Label");
-  MonoClass *panel_cls =
-      mono_class_from_name(pui_img, "Sce.PlayStation.PUI.UI2", "Panel");
-  MonoObject *label = find_label(widget_name);
-  if (!label)
-    return;
-
-  char cell_name[96];
-  std::snprintf(cell_name, sizeof(cell_name), "%s_cell", widget_name);
-  MonoObject *cell = find_label(cell_name);
-  if (cell) {
-    Set_Property(panel_cls, cell, "X", margin_left);
-    Set_Property(panel_cls, cell, "Y", layout.bar_y);
-    Set_Property(panel_cls, cell, "Width", width);
-    Set_Property(panel_cls, cell, "Height", layout.bar_h);
-  }
-
-  Set_Property(label_cls, label, "PositionType", 1);
-  Set_Property(label_cls, label, "MarginLeft", 0.0f);
-  Set_Property(label_cls, label, "MarginTop", margin_top);
-  Set_Property(label_cls, label, "Width", width);
-  Set_Property(label_cls, label, "HorizontalAlignment", 0);
-  Set_Property(label_cls, label, "VerticalAlignment", 0);
-  Set_Property(label_cls, label, "FitWidthToText", false);
-  Set_Property(label_cls, label, "FitHeightToText", true);
-  Set_Property(label_cls, label, "NumberOfLines", 1);
-}
+struct ThreadUsageBank {
+  OrbisKernelTimespec current_time{};
+  int thread_count = 0;
+  ProcStats threads[kMaxProcThreads]{};
+};
 
 /**
- * Lay out metrics as slots packed left/center/right on the full-width bar.
- * Labels use PositionType + margins layout.
- * Horizontal: label + value(s) + " | " between items (not after the last).
- *
- * Width is measured from the live text so groups (esp. RAM / IP / all-CPU)
- * expand instead of wrapping when every metric is enabled.
+ * Heap-allocated on demand only while CPU usage monitoring is active; freed as
+ * soon as CPU monitoring is disabled or ShellUI tears down (eliminates ~360 KB
+ * of permanent static .bss inside SceShellUI).
  */
-void layout_bar_labels(const ShelluiOverlaySnapshot &snap, const char *fps_str,
-                       const char *cpu_temp, const char *cpu_usage,
-                       const char *gpu_temp, const char *gpu_usage,
-                       const char *ram_str, const char *ip_str,
-                       const char *fan_str) {
-  const onion::Settings &cfg = snap.settings;
-  const OverlayLayout &layout = snap.layout;
-  const float font_pt =
-      static_cast<float>(onion::overlay_font_pt(cfg.overlay_font_size));
-  const float scale = font_pt / onion::overlay::kRefFontSize;
-  const float kPairGap = 8.0f * scale;   /* label → first value */
-  const float kValGap = 10.0f * scale;   /* value → value (temp / usage) */
-  const float kSepGap = 10.0f * scale;   /* last value → "|" */
-  const float kAfterSep = 16.0f * scale; /* "|" → next group label */
-  constexpr float kOff = -4096.0f;
+struct CpuUsageSampler {
+  unsigned int idle_tid[kCpuCores] = {};
+  bool idle_discovered = false;
+  int current_bank = 0;
+  ThreadUsageBank banks[2]{};
+};
 
-  struct Piece {
-    const char *id;
-    const char *text;
-    float width;
-    bool is_label; /* group title (CPU/GPU/…) */
-    bool is_sep;   /* trailing pipe after an item */
-  };
-  std::vector<Piece> pieces;
-  pieces.reserve(24);
+struct OverlaySessionState {
+  bool inited = false;
+  int frames_until_init = kOverlayInitDelayFrames;
+  int frames_until_update = 0;
+  int frames_until_fps = 0;
+  uint64_t last_gen = 0;
+  onion::Settings last_cfg{};
+  uint64_t built_gen = 0;
+  onion::Settings built_cfg{};
+  bool has_built_cfg = false;
 
-  struct GroupSpec {
-    bool on;
-    const char *id_l;
-    const char *lab;
-    const char *id_v0;
-    const char *v0;
-    const char *id_v1;
-    const char *v1;
-    const char *id_sep;
-  };
-  GroupSpec specs[onion::kOverlayMetricCount]{};
-  specs[onion::kOverlayMetricFps] = {cfg.overlay_fps && fps_str,
-                                     "id_fps_label",
-                                     "FPS",
-                                     "id_fps_value",
-                                     fps_str,
-                                     nullptr,
-                                     nullptr,
-                                     "id_fps_sep"};
-  specs[onion::kOverlayMetricCpu] = {
-      (cfg.overlay_cpu || cfg.all_cpu_usage) && cpu_temp,
-      "id_cpu_label",
-      "CPU",
-      "id_cpu_temp_value",
-      cpu_temp,
-      "id_cpu_usage_value",
-      cpu_usage,
-      "id_cpu_sep"};
-  specs[onion::kOverlayMetricGpu] = {cfg.overlay_gpu && gpu_temp,
-                                     "id_gpu_label",
-                                     "GPU",
-                                     "id_gpu_temp_value",
-                                     gpu_temp,
-                                     "id_gpu_usage_value",
-                                     gpu_usage,
-                                     "id_gpu_sep"};
-  specs[onion::kOverlayMetricMemory] = {cfg.overlay_ram && ram_str,
-                                        "id_ram_label",
-                                        "RAM",
-                                        "id_ram_value",
-                                        ram_str,
-                                        nullptr,
-                                        nullptr,
-                                        "id_ram_sep"};
-  specs[onion::kOverlayMetricIp] = {cfg.overlay_ip && ip_str,
-                                    "id_ip_label",
-                                    "IP",
-                                    "id_ip_value",
-                                    ip_str,
-                                    nullptr,
-                                    nullptr,
-                                    "id_ip_sep"};
-  specs[onion::kOverlayMetricFan] = {cfg.overlay_fan && fan_str,
-                                     "id_fan_label",
-                                     "FAN",
-                                     "id_fan_value",
-                                     fan_str,
-                                     nullptr,
-                                     nullptr,
-                                     "id_fan_sep"};
+  char gpu_temp[32] = {};
+  char gpu_usage[32] = {};
+  char cpu_temp[32] = {};
+  char cpu_usage[120] = {};
+  char ram_str[32] = {};
+  char ip_address[64] = {};
+  char fan_str[32] = "--%";
+  char fps_str[16] = "--";
 
-  auto order = cfg.overlay_order;
-  onion::overlay_normalize_order(order);
-  GroupSpec groups[onion::kOverlayMetricCount];
-  int ng = 0;
-  for (int metric : order) {
-    if (metric < 0 || metric >= onion::kOverlayMetricCount)
-      continue;
-    if (!specs[metric].on)
-      continue;
-    groups[ng++] = specs[metric];
+  std::unique_ptr<CpuUsageSampler> cpu_sampler;
+};
+
+OverlaySessionState g_overlay{};
+
+bool read_page_table_stats(int vm, int type, PageTableMemory *out) {
+  int total = 0;
+  int free_mem = 0;
+  if (get_page_table_stats(vm, type, &total, &free_mem) == -1) {
+    LOG_ERROR("get_page_table_stats() Failed.");
+    return false;
   }
+  if (out) {
+    out->total = total;
+    out->free = free_mem;
+    out->used = total - free_mem;
+  }
+  return true;
+}
 
-  if (ng == 0)
+void calc_cpu_usage(const unsigned int idle_tid[kCpuCores],
+                    const ThreadUsageBank *cur, const ThreadUsageBank *prev,
+                    float usage_out[kCpuCores]) {
+  if (!cur || !prev || cur->thread_count <= 0 || prev->thread_count <= 0)
     return;
 
-  for (int g = 0; g < ng; ++g) {
-    const GroupSpec &gs = groups[g];
-    if (!gs.v0 || !gs.v0[0])
+  const float current_time_total =
+      ((prev->current_time.tv_sec +
+        (prev->current_time.tv_nsec / 1000000000.0f)) -
+       (cur->current_time.tv_sec +
+        (cur->current_time.tv_nsec / 1000000000.0f)));
+  if (!std::isfinite(current_time_total) ||
+      std::fabs(current_time_total) < 1e-6f) {
+    return;
+  }
+
+  struct IdlePair {
+    const ProcStats *cur = nullptr;
+    const ProcStats *prev = nullptr;
+  };
+  IdlePair data[kCpuCores]{};
+
+  for (int i = 0; i < cur->thread_count && i < kMaxProcThreads; ++i) {
+    for (int j = 0; j < kCpuCores; ++j) {
+      if (idle_tid[j] != 0 && idle_tid[j] == cur->threads[i].td_tid)
+        data[j].cur = &cur->threads[i];
+    }
+  }
+
+  for (int i = 0; i < prev->thread_count && i < kMaxProcThreads; ++i) {
+    for (int j = 0; j < kCpuCores; ++j) {
+      if (idle_tid[j] != 0 && idle_tid[j] == prev->threads[i].td_tid)
+        data[j].prev = &prev->threads[i];
+    }
+  }
+
+  for (int i = 0; i < kCpuCores; ++i) {
+    if (!data[i].cur || !data[i].prev) {
+      usage_out[i] = 0.0f;
       continue;
-    pieces.push_back({gs.id_l, gs.lab,
-                      onion::overlay::estimate_text_width(gs.lab, font_pt), true,
-                      false});
-    pieces.push_back({gs.id_v0, gs.v0,
-                      onion::overlay::estimate_text_width(gs.v0, font_pt), false,
-                      false});
-    if (gs.id_v1 && gs.v1 && gs.v1[0])
-      pieces.push_back(
-          {gs.id_v1, gs.v1,
-           onion::overlay::estimate_text_width(gs.v1, font_pt), false, false});
-    /* Pipe after every item except the last. */
-    if (g + 1 < ng)
-      pieces.push_back({gs.id_sep, "|",
-                        onion::overlay::estimate_text_width("|", font_pt), false,
-                        true});
-  }
+    }
 
-  if (pieces.empty())
-    return;
+    float prev_usage_time =
+        (data[i].prev->system_cpu_usage_time.tv_sec +
+         (data[i].prev->system_cpu_usage_time.tv_nsec / 1000000.0f));
+    prev_usage_time +=
+        (data[i].prev->user_cpu_usage_time.tv_sec +
+         (data[i].prev->user_cpu_usage_time.tv_nsec / 1000000.0f));
 
-  auto gap_after = [&](size_t i) -> float {
-    if (i + 1 >= pieces.size())
-      return 0.f;
-    if (pieces[i].is_label)
-      return kPairGap;
-    if (pieces[i].is_sep)
-      return kAfterSep;
-    if (pieces[i + 1].is_sep)
-      return kSepGap;
-    if (pieces[i + 1].is_label)
-      return kAfterSep;
-    return kValGap;
-  };
+    float cur_usage_time =
+        (data[i].cur->system_cpu_usage_time.tv_sec +
+         (data[i].cur->system_cpu_usage_time.tv_nsec / 1000000.0f));
+    cur_usage_time +=
+        (data[i].cur->user_cpu_usage_time.tv_sec +
+         (data[i].cur->user_cpu_usage_time.tv_nsec / 1000000.0f));
 
-  float total = 0.f;
-  for (size_t i = 0; i < pieces.size(); ++i) {
-    total += pieces[i].width;
-    total += gap_after(i);
-  }
+    float idle_usage = (prev_usage_time - cur_usage_time) / current_time_total;
+    if (idle_usage > 1.0f)
+      idle_usage = 1.0f;
+    if (idle_usage < 0.0f)
+      idle_usage = 0.0f;
 
-  const float screen_w = layout.bar_w;
-  if (screen_w <= 1.0f)
-    return;
-  float x = onion::overlay::pack_origin(
-      screen_w, total,
-      onion::overlay::bar_align_from_value(cfg.overlay_align));
-  const float margin_top = layout.label_margin_top;
-
-  static const char *kAll[] = {
-      "id_fps_label",        "id_fps_value",       "id_fps_sep",
-      "id_cpu_label",        "id_cpu_temp_value",  "id_cpu_usage_value",
-      "id_cpu_sep",          "id_gpu_label",       "id_gpu_temp_value",
-      "id_gpu_usage_value",  "id_gpu_sep",         "id_ram_label",
-      "id_ram_value",        "id_ram_sep",         "id_ip_label",
-      "id_ip_value",         "id_ip_sep",          "id_fan_label",
-      "id_fan_value",        "id_fan_sep",
-  };
-  for (const char *id : kAll)
-    set_label_layout(layout, id, kOff, margin_top, 0.0f);
-
-  for (size_t i = 0; i < pieces.size(); ++i) {
-    set_label_layout(layout, pieces[i].id, x, margin_top, pieces[i].width);
-    set_label_text(pieces[i].id, pieces[i].text);
-    x += pieces[i].width + gap_after(i);
+    usage_out[i] = (1.0f - idle_usage) * 100.0f;
   }
 }
 
-void discover_idle_thread_ids(unsigned int idle_tid[kCpuCores]) {
-  int count = kMaxProcThreads;
-  if (sceKernelGetCpuUsage(reinterpret_cast<Proc_Stats*>(&Stat_Data), &count) ||
-      count <= 0)
+void discover_idle_thread_ids(CpuUsageSampler &sampler) {
+  int32_t count = kMaxProcThreads;
+  ProcStats *scratch = sampler.banks[0].threads;
+  if (sceKernelGetCpuUsage(scratch, &count) || count <= 0)
     return;
 
   char thread_name[0x40];
   int core = 0;
-  for (int i = 0; i < count; i++) {
-    if (!sceKernelGetThreadName(Stat_Data[i].td_tid, thread_name) &&
-        sscanf(thread_name, "SceIdleCpu%d", &core) == 1 && core >= 0 &&
+  const int limit = count < kMaxProcThreads ? count : kMaxProcThreads;
+  for (int i = 0; i < limit; ++i) {
+    if (!sceKernelGetThreadName(scratch[i].td_tid, thread_name) &&
+        std::sscanf(thread_name, "SceIdleCpu%d", &core) == 1 && core >= 0 &&
         core < kCpuCores) {
-      idle_tid[core] = Stat_Data[i].td_tid;
+      sampler.idle_tid[core] = scratch[i].td_tid;
     }
   }
+  sampler.idle_discovered = true;
 }
 
-bool init_overlay_once(unsigned int idle_tid[kCpuCores]) {
-  rootWidget = Get_Property<MonoObject*>(pui_img, "Sce.PlayStation.PUI.UI2", "Scene",
-                                         Game, "RootWidget");
-  if (!rootWidget)
+CpuUsageSampler *ensure_cpu_sampler(const onion::Settings &cfg) {
+  const bool need_cpu =
+      cfg.overlay_enabled && (cfg.overlay_cpu || cfg.all_cpu_usage);
+  if (!need_cpu) {
+    g_overlay.cpu_sampler.reset();
+    return nullptr;
+  }
+  if (!g_overlay.cpu_sampler)
+    g_overlay.cpu_sampler = std::make_unique<CpuUsageSampler>();
+  if (!g_overlay.cpu_sampler->idle_discovered)
+    discover_idle_thread_ids(*g_overlay.cpu_sampler);
+  return g_overlay.cpu_sampler.get();
+}
+
+bool init_overlay_once() {
+  auto &rt = onion::shellui::runtime();
+  if (!rt.mono.pui_img || !rt.game_scene())
+    return false;
+
+  MonoObject *root = Get_Property<MonoObject *>(
+      rt.mono.pui_img, "Sce.PlayStation.PUI.UI2", "Scene", rt.game_scene(),
+      "RootWidget");
+  if (!root)
     return false;
 
   float screen_w = 0.0f;
   float screen_h = 0.0f;
-  if (!resolve_root_dimensions(rootWidget, &screen_w, &screen_h))
+  if (!resolve_root_dimensions(root, &screen_w, &screen_h))
     return false;
 
   apply_overlay_layout(screen_w, screen_h);
   const ShelluiOverlaySnapshot snap = shellui_overlay_snapshot();
   const onion::Settings &cfg = snap.settings;
-  discover_idle_thread_ids(idle_tid);
-  if (!cfg.overlay_enabled)
-    return true;
-
-  /* style=Bold(1), weight=900 */
-  font = CreateUIFont(onion::overlay_font_pt(cfg.overlay_font_size), 1, 900);
-  if (!font)
-    return false;
 
   RemoveGameWidget(REMOVE_ALL_OVERLAYS);
-  bool widgets_ready = true;
-  if (cfg.overlay_fps) {
-    if (!CreateGameWidget(CREATE_FPS_OVERLAY))
-      widgets_ready = false;
+  (void)ensure_cpu_sampler(cfg);
+
+  if (!cfg.overlay_enabled) {
+    onion::shellui::shellui_overlay_notify_rebuilt(snap);
+    return true;
   }
-  if (cfg.overlay_cpu || cfg.all_cpu_usage) {
-    if (!CreateGameWidget(CREATE_CPU_OVERLAY))
-      widgets_ready = false;
-  }
-  if (cfg.overlay_gpu) {
-    if (!CreateGameWidget(CREATE_GPU_OVERLAY))
-      widgets_ready = false;
-  }
-  if (cfg.overlay_ram) {
-    if (!CreateGameWidget(CREATE_RAM_OVERLAY))
-      widgets_ready = false;
-  }
-  if (cfg.overlay_ip) {
-    if (!CreateGameWidget(CREATE_IP_OVERLAY))
-      widgets_ready = false;
-  }
-  if (cfg.overlay_fan) {
-    if (!CreateGameWidget(CREATE_FAN_OVERLAY))
-      widgets_ready = false;
-  }
-  if (!widgets_ready) {
+
+  if (!onion::shellui::shellui_create_enabled_overlay_widgets(snap)) {
     RemoveGameWidget(REMOVE_ALL_OVERLAYS);
     return false;
   }
 
-  /* First paint: center placeholders on the full-width bar. */
-  layout_bar_labels(
-      snap, cfg.overlay_fps ? "--" : nullptr,
-      (cfg.overlay_cpu || cfg.all_cpu_usage) ? "--C" : nullptr,
-      (cfg.overlay_cpu || cfg.all_cpu_usage) ? "--%" : nullptr,
-      cfg.overlay_gpu ? "--C" : nullptr, cfg.overlay_gpu ? "--%" : nullptr,
-      cfg.overlay_ram ? "---- MB" : nullptr,
-      cfg.overlay_ip ? "---.---.---.---" : nullptr,
-      cfg.overlay_fan ? "--%" : nullptr);
+  const ShelluiOverlaySnapshot built_snap = shellui_overlay_snapshot();
+  onion::shellui::shellui_overlay_notify_rebuilt(built_snap);
+
+  const onion::shellui::OverlayBarMetricsInput placeholders{
+      .fps = cfg.overlay_fps ? "--" : nullptr,
+      .cpu_temp = (cfg.overlay_cpu || cfg.all_cpu_usage) ? "--C" : nullptr,
+      .cpu_usage = (cfg.overlay_cpu || cfg.all_cpu_usage) ? "--%" : nullptr,
+      .gpu_temp = cfg.overlay_gpu ? "--C" : nullptr,
+      .gpu_usage = cfg.overlay_gpu ? "--%" : nullptr,
+      .ram = cfg.overlay_ram ? "---- MB" : nullptr,
+      .ip = cfg.overlay_ip ? "---.---.---.---" : nullptr,
+      .fan = cfg.overlay_fan ? "--%" : nullptr,
+  };
+  onion::shellui::shellui_overlay_bar_cache().apply_frame(
+      built_snap.settings, built_snap.layout, placeholders,
+      onion::shellui::shellui_overlay_mono_ops());
   return true;
 }
 
-/** Sample CPU into Usage[]; formats CPU_USAGE. Returns false if sampling skipped/failed. */
-bool sample_cpu_usage(const onion::Settings &cfg,
-                      unsigned int idle_tid[kCpuCores], int& current_bank,
-                      char* cpu_usage, size_t cpu_usage_sz) {
-  if (!cfg.overlay_cpu && !cfg.all_cpu_usage)
+bool sample_cpu_usage(const onion::Settings &cfg, char *cpu_usage,
+                      size_t cpu_usage_sz) {
+  CpuUsageSampler *sampler = ensure_cpu_sampler(cfg);
+  if (!sampler)
     return false;
 
-  /*
-   * Dual-bank sample: first successful GetCpuUsage seeds the other bank; the
-   * next one can compute a delta. Bound retries so a stuck/failing CPU probe
-   * cannot block RAM/GPU/IP updates on the same render tick.
-   */
+  float usage[kCpuCores] = {};
   constexpr int kMaxAttempts = 4;
   for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
-    gThread_Data[current_bank].Thread_Count = kMaxProcThreads;
-    if (sceKernelGetCpuUsage(
-            reinterpret_cast<Proc_Stats*>(&gThread_Data[current_bank].Threads),
-            &gThread_Data[current_bank].Thread_Count))
+    ThreadUsageBank &bank = sampler->banks[sampler->current_bank];
+    bank.thread_count = kMaxProcThreads;
+    if (sceKernelGetCpuUsage(bank.threads, &bank.thread_count))
       continue;
 
-    Thread_Count = gThread_Data[current_bank].Thread_Count;
-    sceKernelClockGettime(kClockIdRealtime, &gThread_Data[current_bank].current_time);
-    current_bank = !current_bank;
+    sceKernelClockGettime(kClockIdRealtime, &bank.current_time);
+    sampler->current_bank = !sampler->current_bank;
 
-    if (gThread_Data[current_bank].Thread_Count <= 0)
+    if (sampler->banks[sampler->current_bank].thread_count <= 0)
       continue;
 
-    calc_usage(idle_tid, &gThread_Data[!current_bank], &gThread_Data[current_bank],
-               Usage);
+    calc_cpu_usage(sampler->idle_tid, &sampler->banks[!sampler->current_bank],
+                   &sampler->banks[sampler->current_bank], usage);
 
     if (cfg.all_cpu_usage) {
-      snprintf(cpu_usage, cpu_usage_sz,
-               "%2.0f%% %2.0f%% %2.0f%% %2.0f%% %2.0f%% %2.0f%% %2.0f%% %2.0f%%",
-               Usage[0], Usage[1], Usage[2], Usage[3], Usage[4], Usage[5], Usage[6],
-               Usage[7]);
+      std::snprintf(
+          cpu_usage, cpu_usage_sz,
+          "%2.0f%% %2.0f%% %2.0f%% %2.0f%% %2.0f%% %2.0f%% %2.0f%% %2.0f%%",
+          usage[0], usage[1], usage[2], usage[3], usage[4], usage[5], usage[6],
+          usage[7]);
     } else {
-      float avg = 0.f;
-      for (int i = 0; i < kCpuCores; i++)
-        avg += Usage[i];
+      float avg = 0.0f;
+      for (int i = 0; i < kCpuCores; ++i)
+        avg += usage[i];
       avg /= static_cast<float>(kCpuCores);
-      snprintf(cpu_usage, cpu_usage_sz, "%.0f%%", avg);
+      std::snprintf(cpu_usage, cpu_usage_sz, "%.0f%%", avg);
     }
     return true;
   }
-  snprintf(cpu_usage, cpu_usage_sz, "--%%");
+  std::snprintf(cpu_usage, cpu_usage_sz, "--%%");
   return false;
 }
 
 void format_fps_text(char *buf, size_t buf_sz) {
   if (!buf || buf_sz == 0)
     return;
-  OnionFpsSample sample {};
-  if (onion_fps_read(&sample) == 0 && sample.valid && sample.fps >= 1.f) {
-    if (sample.fps >= 100.f)
-      snprintf(buf, buf_sz, "%.0f", sample.fps);
+  OnionFpsSample sample{};
+  if (onion_fps_read(&sample) == 0 && sample.valid && sample.fps >= 1.0f) {
+    if (sample.fps >= 100.0f)
+      std::snprintf(buf, buf_sz, "%.0f", sample.fps);
     else
-      snprintf(buf, buf_sz, "%.1f", sample.fps);
+      std::snprintf(buf, buf_sz, "%.1f", sample.fps);
   } else {
-    snprintf(buf, buf_sz, "--");
+    std::snprintf(buf, buf_sz, "--");
   }
 }
 
-void update_overlay_metrics(const onion::Settings &cfg,
-                            unsigned int idle_tid[kCpuCores], int& current_bank,
-                            char *cpu_temp, size_t cpu_temp_sz, char *cpu_usage,
-                            size_t cpu_usage_sz, char *gpu_temp, size_t gpu_temp_sz,
-                            char *gpu_usage, size_t gpu_usage_sz, char *ram_str,
-                            size_t ram_sz, char *ip_address, size_t ip_sz,
-                            char *fan_str, size_t fan_sz) {
-  if (!cfg.overlay_enabled)
+void update_overlay_metrics(const onion::Settings &cfg) {
+  if (!cfg.overlay_enabled) {
+    g_overlay.cpu_sampler.reset();
     return;
+  }
 
-  sample_cpu_usage(cfg, idle_tid, current_bank, cpu_usage, cpu_usage_sz);
+  (void)sample_cpu_usage(cfg, g_overlay.cpu_usage, sizeof(g_overlay.cpu_usage));
 
   if (cfg.overlay_ram) {
-    Get_Page_Table_Stats(kVmSystem, kPageTableRam, &RAM.Used, &RAM.Free, &RAM.Total);
-    snprintf(ram_str, ram_sz, "%u MB", RAM.Used);
+    PageTableMemory ram{};
+    if (read_page_table_stats(kVmSystem, kPageTableRam, &ram)) {
+      std::snprintf(g_overlay.ram_str, sizeof(g_overlay.ram_str), "%u MB",
+                    static_cast<unsigned>(ram.used));
+    }
   }
 
   if (cfg.overlay_gpu) {
     int soc_temp = 0;
     sceKernelGetSocSensorTemperature(0, &soc_temp);
-    snprintf(gpu_temp, gpu_temp_sz, "%dC", soc_temp);
-    Get_Page_Table_Stats(kVmSystem, kPageTableVram, &VRAM.Used, &VRAM.Free,
-                         &VRAM.Total);
-    VRAM.Percentage =
-        (VRAM.Total > 0) ? ((float)VRAM.Used / (float)VRAM.Total) * 100.0f : 0.f;
-    snprintf(gpu_usage, gpu_usage_sz, "%.0f%%", VRAM.Percentage);
+    std::snprintf(g_overlay.gpu_temp, sizeof(g_overlay.gpu_temp), "%dC",
+                  soc_temp);
+    PageTableMemory vram{};
+    if (read_page_table_stats(kVmSystem, kPageTableVram, &vram)) {
+      const float pct =
+          (vram.total > 0)
+              ? (static_cast<float>(vram.used) /
+                 static_cast<float>(vram.total)) *
+                    100.0f
+              : 0.0f;
+      std::snprintf(g_overlay.gpu_usage, sizeof(g_overlay.gpu_usage), "%.0f%%",
+                    pct);
+    }
   }
 
   if (cfg.overlay_ip)
-    (void)onion_net_get_ip_address(ip_address, ip_sz);
+    (void)onion_net_get_ip_address(g_overlay.ip_address,
+                                   sizeof(g_overlay.ip_address));
 
   if (cfg.overlay_cpu || cfg.all_cpu_usage) {
     int cpu_t = 0;
     sceKernelGetCpuTemperature(&cpu_t);
-    snprintf(cpu_temp, cpu_temp_sz, "%dC", cpu_t);
+    std::snprintf(g_overlay.cpu_temp, sizeof(g_overlay.cpu_temp), "%dC", cpu_t);
   }
 
   if (cfg.overlay_fan) {
@@ -582,10 +378,10 @@ void update_overlay_metrics(const onion::Settings &cfg,
     uint64_t chassis = 0;
     if (sceKernelGetCurrentFanDuty &&
         sceKernelGetCurrentFanDuty(&duty, &chassis) == 0) {
-      snprintf(fan_str, fan_sz, "%.0f%%",
-               (double)duty * 100.0 / 1024.0);
+      std::snprintf(g_overlay.fan_str, sizeof(g_overlay.fan_str), "%.0f%%",
+                    static_cast<double>(duty) * 100.0 / 1024.0);
     } else {
-      snprintf(fan_str, fan_sz, "--%%");
+      std::snprintf(g_overlay.fan_str, sizeof(g_overlay.fan_str), "--%%");
     }
   }
 }
@@ -604,101 +400,120 @@ bool overlay_structure_changed(const onion::Settings &a,
 
 } // namespace
 
-void OnRender_Hook(MonoObject* instance) {
+namespace onion::shellui {
+
+void shellui_overlay_notify_rebuilt(const ShelluiOverlaySnapshot &snap) {
+  g_overlay.built_gen = snap.generation;
+  g_overlay.built_cfg = snap.settings;
+  g_overlay.has_built_cfg = true;
+  g_overlay.frames_until_update = 0;
+  g_overlay.frames_until_fps = 0;
+  if (!snap.settings.overlay_enabled ||
+      (!snap.settings.overlay_cpu && !snap.settings.all_cpu_usage)) {
+    g_overlay.cpu_sampler.reset();
+  }
+}
+
+void shellui_overlay_teardown() {
+  auto &ops = shellui_overlay_mono_ops();
+  shellui_overlay_bar_cache().teardown(ops);
+  ops.reset_cached_thunks();
+  g_overlay = OverlaySessionState{};
+}
+
+} // namespace onion::shellui
+
+void OnRender_Hook(MonoObject *instance) {
+  auto &rt = onion::shellui::runtime();
   shellui_startup_on_render_tick();
 
   if (!shellui_hooks_are_ready() ||
       !onion::shellui::global_startup_coordinator().is_completed()) {
-    if (OnRender_orig)
-      OnRender_orig(instance);
+    if (rt.hooks.on_render)
+      rt.hooks.on_render(instance);
     return;
   }
 
   /* Steady-state UI thread HomeUI reload (e.g. display-TID toggle). */
   (void)shellui_poll_home_reload();
 
-  static bool inited = false;
-  static unsigned int idle_thread_id[kCpuCores] = {};
-  static int current_bank = 0;
-  static int frames_until_update = 0;
-  static int frames_until_fps = 0;
-  static int frames_until_init = kOverlayInitDelayFrames;
-  static char gpu_temp[32] = {};
-  static char gpu_usage[32] = {};
-  static char cpu_temp[32] = {};
-  static char cpu_usage[120] = {};
-  static char ram_str[32] = {};
-  static char ip_address[64] = {};
-  static char fan_str[32] = "--%";
-  static char fps_str[16] = "--";
-
-  static uint64_t last_gen = 0;
-  static onion::Settings last_cfg{};
-
-  if (!inited) {
-    if (frames_until_init > 0) {
-      --frames_until_init;
-    } else if (init_overlay_once(idle_thread_id)) {
+  if (!g_overlay.inited) {
+    if (g_overlay.frames_until_init > 0) {
+      --g_overlay.frames_until_init;
+    } else if (init_overlay_once()) {
       const ShelluiOverlaySnapshot init_snap = shellui_overlay_snapshot();
-      last_gen = init_snap.generation;
-      last_cfg = init_snap.settings;
-      inited = true;
+      g_overlay.last_gen = init_snap.generation;
+      g_overlay.last_cfg = init_snap.settings;
+      g_overlay.inited = true;
     }
-    if (!inited) {
-      OnRender_orig(instance);
+    if (!g_overlay.inited) {
+      if (rt.hooks.on_render)
+        rt.hooks.on_render(instance);
       return;
     }
   }
 
   ShelluiOverlaySnapshot snap = shellui_overlay_snapshot();
-  if (snap.generation != 0 && snap.generation != last_gen) {
+  if (snap.generation != 0 && snap.generation != g_overlay.last_gen) {
     shellui_sync_runtime_settings(snap.settings);
-    if (last_cfg.display_tids != snap.settings.display_tids) {
+    if (g_overlay.last_cfg.display_tids != snap.settings.display_tids) {
       shellui_request_home_reload();
     }
-    if (overlay_structure_changed(last_cfg, snap.settings)) {
+    const onion::Settings &compare_cfg =
+        g_overlay.has_built_cfg ? g_overlay.built_cfg : g_overlay.last_cfg;
+    if (!g_overlay.has_built_cfg ||
+        overlay_structure_changed(compare_cfg, snap.settings)) {
       rebuild_overlay_bar();
       snap = shellui_overlay_snapshot();
-      frames_until_update = 0;
-      frames_until_fps = 0;
+    } else {
+      /* Alignment or order changed without recreating widgets; repack now. */
+      g_overlay.frames_until_fps = 0;
     }
-    last_gen = snap.generation;
-    last_cfg = snap.settings;
+    g_overlay.last_gen = snap.generation;
+    g_overlay.last_cfg = snap.settings;
   }
+
   const onion::Settings &cfg = snap.settings;
+  if (cfg.overlay_enabled) {
+    if (g_overlay.frames_until_update <= 0) {
+      update_overlay_metrics(cfg);
+      g_overlay.frames_until_update = kOverlayUpdateIntervalFrames;
+    } else {
+      --g_overlay.frames_until_update;
+    }
 
-  if (frames_until_update <= 0) {
-    update_overlay_metrics(cfg, idle_thread_id, current_bank, cpu_temp,
-                           sizeof(cpu_temp), cpu_usage, sizeof(cpu_usage),
-                           gpu_temp, sizeof(gpu_temp), gpu_usage,
-                           sizeof(gpu_usage), ram_str, sizeof(ram_str),
-                           ip_address, sizeof(ip_address), fan_str,
-                           sizeof(fan_str));
-    frames_until_update = kOverlayUpdateIntervalFrames;
+    if (g_overlay.frames_until_fps <= 0) {
+      if (cfg.overlay_fps)
+        format_fps_text(g_overlay.fps_str, sizeof(g_overlay.fps_str));
+      else
+        g_overlay.fps_str[0] = '\0';
+
+      const onion::shellui::OverlayBarMetricsInput metrics{
+          .fps = cfg.overlay_fps ? g_overlay.fps_str : nullptr,
+          .cpu_temp = (cfg.overlay_cpu || cfg.all_cpu_usage)
+                          ? g_overlay.cpu_temp
+                          : nullptr,
+          .cpu_usage = (cfg.overlay_cpu || cfg.all_cpu_usage)
+                           ? g_overlay.cpu_usage
+                           : nullptr,
+          .gpu_temp = cfg.overlay_gpu ? g_overlay.gpu_temp : nullptr,
+          .gpu_usage = cfg.overlay_gpu ? g_overlay.gpu_usage : nullptr,
+          .ram = cfg.overlay_ram ? g_overlay.ram_str : nullptr,
+          .ip = cfg.overlay_ip ? g_overlay.ip_address : nullptr,
+          .fan = cfg.overlay_fan ? g_overlay.fan_str : nullptr,
+      };
+      onion::shellui::shellui_overlay_bar_cache().apply_frame(
+          cfg, snap.layout, metrics, onion::shellui::shellui_overlay_mono_ops());
+      g_overlay.frames_until_fps = kFpsUpdateIntervalFrames;
+    } else {
+      --g_overlay.frames_until_fps;
+    }
   } else {
-    frames_until_update--;
+    g_overlay.cpu_sampler.reset();
   }
 
-  if (frames_until_fps <= 0) {
-    if (cfg.overlay_fps)
-      format_fps_text(fps_str, sizeof(fps_str));
-    else
-      fps_str[0] = '\0';
-    layout_bar_labels(
-        snap, cfg.overlay_fps ? fps_str : nullptr,
-        (cfg.overlay_cpu || cfg.all_cpu_usage) ? cpu_temp : nullptr,
-        (cfg.overlay_cpu || cfg.all_cpu_usage) ? cpu_usage : nullptr,
-        cfg.overlay_gpu ? gpu_temp : nullptr,
-        cfg.overlay_gpu ? gpu_usage : nullptr,
-        cfg.overlay_ram ? ram_str : nullptr,
-        cfg.overlay_ip ? ip_address : nullptr,
-        cfg.overlay_fan ? fan_str : nullptr);
-    frames_until_fps = kFpsUpdateIntervalFrames;
-  } else {
-    frames_until_fps--;
-  }
-
-  OnRender_orig(instance);
+  if (rt.hooks.on_render)
+    rt.hooks.on_render(instance);
 
   /*
    * Legacy's own UpdateProgressPanel lifecycle runs inside OnRender_orig and

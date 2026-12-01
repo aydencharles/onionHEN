@@ -31,8 +31,9 @@ private:
 
 MonoClass *klass(const char *name) {
   // All runtime view calls run on the UI thread in the ShellUI root domain.
-  static MonoImage *image = nullptr;
-  if (!image) image = getDLLimage(legacy_dec.c_str());
+  const std::string &legacy = onion::shellui::runtime().names.legacy_dec;
+  if (legacy.empty()) return nullptr;
+  MonoImage *image = getDLLimage(legacy.c_str());
   return image && mono_class_from_name ? mono_class_from_name(
       image, "Sce.Vsh.ShellUI.Settings.CoreUI3", name) : nullptr;
 }
@@ -212,7 +213,9 @@ std::map<MonoObject *, std::shared_ptr<Bound>> pages;
 } // namespace
 
 std::string publish(const ps5ui::Node &model, PageSource source) {
-  if (oSettingPageOnActivated && oSettingListCleanup && valid_live_model(model)) {
+  const auto &hooks = onion::shellui::runtime().hooks;
+  if (hooks.setting_page_on_activated && hooks.setting_list_cleanup &&
+      valid_live_model(model)) {
     std::lock_guard lock(bindings_mutex);
     pending_pages.insert_or_assign(model.attrs.id, Pending{model, std::move(source)});
   } else {
@@ -280,6 +283,12 @@ void refresh(MonoObject *page) {
 void release(MonoObject *page) {
   std::lock_guard lock(bindings_mutex);
   pages.erase(page);
+}
+
+void clear() {
+  std::lock_guard lock(bindings_mutex);
+  pending_pages.clear();
+  pages.clear();
 }
 
 bool reset_element(MonoObject *page, const std::string &id) {

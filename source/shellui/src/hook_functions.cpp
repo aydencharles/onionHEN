@@ -38,33 +38,8 @@ extern "C"{
 #include <ps5/kernel.h>
 }
 
-extern bool is_6xx, is_3xx;
-/* ================================= ORIG HOOKED MONO FUNCS ============================================= */
-int (*oOnPress)(MonoObject* Instance, MonoObject* element, MonoObject* e) = nullptr;
-int (*oOnPreCreate)(MonoObject* Instance, MonoObject* element) = nullptr;
-MonoString* (*CxmlUri)(MonoObject* obj, MonoString* uri) = nullptr;
-uint64_t(*GetManifestResourceStream_Original)(uint64_t inst, MonoString* FileName) = nullptr;
-void (*DebugSettings_GetModel_Orig)(MonoObject* instance, MonoObject* param, MonoObject* promise) = nullptr;
-void (*ReactNavigatorManager_UpdateNavigationState_Orig)(MonoObject* instance, MonoObject* state) = nullptr;
-GamePadData (*GetData)(int deviceIndex) = nullptr;
-
-bool (*boot_orig)(MonoString* uri, int opt, MonoString* titleIdForBootAction) = nullptr;
-void (*OnShareButton_orig)(MonoObject* data) = nullptr;
-bool (*boot_orig_2)(MonoString* uri, int opt) = nullptr;
-
-void (*CaptureScreen_orig_old)(MonoObject * inst, int userId, long deviceId, int capType, MonoObject* capacityInfo) = nullptr;
-void (*CaptureScreen_orig_new)(MonoObject * inst, int userId, long deviceId, int capType, MonoString* format, MonoObject* capacityInfo) = nullptr;
-void (*createJson)(MonoObject*, MonoObject* array, MonoString* id, MonoString* label, MonoString* actionUrl, MonoString* actionId, MonoString* messageId, MonoObject* subMenu, bool enable) = nullptr;
-
-int (*__sys_regmgr_call)(long, long, int*, int*, long) = nullptr;
-
-MonoString *(*oGetString)(MonoObject *Instance, MonoString *str) = nullptr;
-int (*LaunchApp_orig)(MonoString* titleId, uint64_t* args, int argsSize, LaunchAppParam *param) = nullptr;
-
-/* ================================= HOOKED GLOBAL VARS ============================================= */
-MonoClass* MemoryStream_IO = nullptr;
-
 // UI runtime state: g_ui (shellui_state.hpp / shellui_globals.cpp)
+// Hook trampolines & Mono refs: onion::shellui::runtime() (shellui_runtime.hpp)
 
 // widgets → shellui_overlay_widgets.cpp
 extern "C"{
@@ -86,14 +61,15 @@ static MonoString *mono_str_ui(const char *utf8) {
 }
 
 MonoString *GetString_Hook(MonoObject *Instance, MonoString *str) {
+    const auto &hooks = onion::shellui::runtime().hooks;
     if (!shellui_hooks_are_ready())
-      return oGetString ? oGetString(Instance, str) : str;
+      return hooks.get_string ? hooks.get_string(Instance, str) : str;
 
     if (!str || !Instance) {
       LOG_ERROR("GetString_Hook: Invalid Parameters");
       /* Prefer original; never invent a string on a broken call. */
-      if (oGetString)
-        return oGetString(Instance, str);
+      if (hooks.get_string)
+        return hooks.get_string(Instance, str);
       return str;
     }
     std::string resourceName = Mono_to_String(str);
@@ -138,11 +114,11 @@ MonoString *GetString_Hook(MonoObject *Instance, MonoString *str) {
       return str;
     }
 
-    if (!oGetString) {
-      LOG_DEBUG("GetString_Hook: oGetString is null");
+    if (!hooks.get_string) {
+      LOG_DEBUG("GetString_Hook: get_string trampoline is null");
       return str;
     }
-    return oGetString(Instance, str);
+    return hooks.get_string(Instance, str);
   }
   
 int ioctl_hook(int fd, unsigned long request, void *argp) {
@@ -175,13 +151,13 @@ int ioctl_hook(int fd, unsigned long request, void *argp) {
 
 // threads → hook_background.cpp
 MonoString * CxmlUri_Hook(MonoObject * Instance, MonoString * uri) {
-
+  const auto &hooks = onion::shellui::runtime().hooks;
   if (!shellui_hooks_are_ready())
-    return CxmlUri ? CxmlUri(Instance, uri) : uri;
+    return hooks.cxml_uri ? hooks.cxml_uri(Instance, uri) : uri;
 
   if (!Instance || !uri) {
     LOG_DEBUG("CxmlUri_Hook: args are null");
-    return CxmlUri(Instance, uri);
+    return hooks.cxml_uri ? hooks.cxml_uri(Instance, uri) : uri;
   }
   std::string uri_string = Mono_to_String(uri);
   LOG_DEBUG("uri_string: %s", uri_string.c_str());
@@ -208,16 +184,13 @@ MonoString * CxmlUri_Hook(MonoObject * Instance, MonoString * uri) {
     LOG_DEBUG("CxmlUri_Hook: %s", new_uri.c_str());
     return mono_str_ui(new_uri.c_str());
   }
-  return CxmlUri(Instance, uri);
+  return hooks.cxml_uri ? hooks.cxml_uri(Instance, uri) : uri;
 }
-MonoObject* MemoryStream_Instance = nullptr;
-
 
 // navigator → hook_navigator.cpp
 // manifest → hook_manifest.cpp
 extern "C" int sceKernelGetPs4SystemSwVersion(OrbisKernelSwVersion *);
 
-MonoMethod* set_value_method = nullptr;
 void CheckRunningOnMainThread() {
 	//notify("Main thread check called!");
 }
@@ -232,12 +205,16 @@ void Patch_Main_thread_Check(MonoImage * image_core) {
         return;
     }
     LOG_DEBUG("changing permissions on (0x%llx).", (unsigned long long)real_addr);
-    
-    if (!DetourFunction(real_addr, (void*)&CheckRunningOnMainThread, false)) {
+
+    DetourHandle handle{};
+    if (!DetourFunctionWithHandle(real_addr, (void*)&CheckRunningOnMainThread,
+                                  &handle, false)) {
         LOG_WARN("Optional hook detour failed: "
                  "Diagnostics.CheckRunningOnMainThread");
         return;
     }
+    onion::shellui::runtime().record_detour(
+        "Diagnostics.CheckRunningOnMainThread", handle);
     LOG_DEBUG("Main thread check patched");
 
 }

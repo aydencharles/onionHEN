@@ -1,6 +1,6 @@
 /* Copyright (C) 2025 OnionHEN / LightningMods
  *
- * Firmware 11.6 progress pages use a Legacy Settings <user_custom> placeholder.
+ * Progress pages use a Legacy Settings <user_custom> placeholder.
  * Its real PUI.UI3 Panel is appended to the ListPanelItem created for that
  * placeholder; live updates are then applied directly to the Panel's widgets.
  */
@@ -82,6 +82,12 @@ struct CheatProgress {
   bool cancel_cleared = false;
   int applied_progress = -1;
   int applied_bar_status = -1;
+  int applied_bar_type = -1;
+  bool track_color_ready = false;
+  float track_r = 0.50f;
+  float track_g = 0.52f;
+  float track_b = 0.56f;
+  float track_a = 0.92f;
 };
 
 CheatProgress g_progress;
@@ -122,6 +128,8 @@ void release_bound_widgets_locked() {
   g_progress.cancel_cleared = false;
   g_progress.applied_progress = -1;
   g_progress.applied_bar_status = -1;
+  g_progress.applied_bar_type = -1;
+  g_progress.track_color_ready = false;
 }
 
 void reset_progress_locked() {
@@ -394,6 +402,126 @@ bool set_progress_bar_status(MonoObject *object, int value) {
   return invoke_ui3_setter(object, "ProgressBar", "Status", &value);
 }
 
+bool set_progress_bar_type(MonoObject *object, int value) {
+  return invoke_ui3_setter(object, "ProgressBar", "Type", &value);
+}
+
+// UI3.ProgressBar. Fill stays near-white. The theme track
+// (DefaultOuterBarColor / progress-indicator.track.enabled) is in that same
+// light band, so the edge disappears. A light track is pulled to luminance
+// 0.50; a mid track only drops to 82%. Nothing goes under 0.40, which keeps
+// it a gray groove instead of the rejected near-black bar. Status is
+// Default=0, Paused=1, Error=2. Type Animated=1 keeps the moving light.
+// LightBarColor is left to the control.
+constexpr float kFillR = 0.96f;
+constexpr float kFillG = 0.97f;
+constexpr float kFillB = 0.99f;
+constexpr float kErrorR = 0.94f;
+constexpr float kErrorG = 0.28f;
+constexpr float kErrorB = 0.24f;
+
+bool set_progress_bar_color(MonoObject *object, const char *property, float r,
+                            float g, float b, float a) {
+  MonoObject *color = CreateUIColor(r, g, b, a);
+  return color && invoke_ui3_setter(object, "ProgressBar", property, color);
+}
+
+bool read_progress_bar_color(MonoObject *object, const char *property, float &r,
+                             float &g, float &b, float &a) {
+  MonoMethod *getter = ui3_property_getter("ProgressBar", property);
+  if (!getter || !mono_runtime_invoke || !mono_object_unbox)
+    return false;
+
+  MonoObject *exc = nullptr;
+  MonoObject *boxed = mono_runtime_invoke(getter, object, nullptr, &exc);
+  float *raw = (!exc && boxed) ? static_cast<float *>(mono_object_unbox(boxed))
+                               : nullptr;
+  if (!raw)
+    return false;
+
+  r = raw[0];
+  g = raw[1];
+  b = raw[2];
+  a = raw[3];
+  return std::isfinite(r) && std::isfinite(g) && std::isfinite(b) &&
+         std::isfinite(a);
+}
+
+float color_luminance(float r, float g, float b) {
+  return (0.2126f * r) + (0.7152f * g) + (0.0722f * b);
+}
+
+void deepen_track_color(float r, float g, float b, float a, float &out_r,
+                        float &out_g, float &out_b, float &out_a) {
+  const float y = color_luminance(r, g, b);
+  float target = y;
+  if (y >= 0.70f)
+    target = 0.50f;
+  else if (y >= 0.40f)
+    target = y * 0.82f;
+  const float scale = y > 0.001f ? target / y : 1.0f;
+  out_r = std::clamp(r * scale, 0.0f, 1.0f);
+  out_g = std::clamp(g * scale, 0.0f, 1.0f);
+  out_b = std::clamp(b * scale, 0.0f, 1.0f);
+  out_a = std::clamp(std::max(a, 0.82f), 0.0f, 1.0f);
+}
+
+void ensure_track_color(MonoObject *bar) {
+  if (g_progress.track_color_ready || !bar)
+    return;
+
+  float r = 0.0f;
+  float g = 0.0f;
+  float b = 0.0f;
+  float a = 1.0f;
+  if (read_progress_bar_color(bar, "OuterBarColor", r, g, b, a) &&
+      color_luminance(r, g, b) >= 0.05f && a >= 0.05f) {
+    deepen_track_color(r, g, b, a, g_progress.track_r, g_progress.track_g,
+                       g_progress.track_b, g_progress.track_a);
+    LOG_DEBUG("cheat_progress_ui3: track default=%.2f,%.2f,%.2f,%.2f "
+              "deepened=%.2f,%.2f,%.2f,%.2f",
+              r, g, b, a, g_progress.track_r, g_progress.track_g,
+              g_progress.track_b, g_progress.track_a);
+  } else {
+    g_progress.track_r = 0.50f;
+    g_progress.track_g = 0.52f;
+    g_progress.track_b = 0.56f;
+    g_progress.track_a = 0.92f;
+    LOG_ERROR("cheat_progress_ui3: OuterBarColor unreadable, using gray groove");
+  }
+  g_progress.track_color_ready = true;
+}
+
+void layout_progress_bar(MonoObject *object) {
+  static MonoMethod *method = nullptr;
+  MonoImage *pui = onion::shellui::runtime().mono.pui_img;
+  if (!pui) {
+    method = nullptr;
+    return;
+  }
+  if (!method && mono_class_from_name && mono_class_get_method_from_name) {
+    MonoClass *widget_class =
+        mono_class_from_name(pui, kPuiUi3Namespace, "Widget");
+    method = widget_class ? mono_class_get_method_from_name(
+                                widget_class, "LayoutIfNeeded", 0)
+                          : nullptr;
+    if (!method)
+      LOG_ERROR("cheat_progress_ui3: Widget.LayoutIfNeeded unavailable");
+  }
+  if (!object || !method || !mono_runtime_invoke)
+    return;
+
+  MonoObject *exc = nullptr;
+  mono_runtime_invoke(method, object, nullptr, &exc);
+  if (exc) {
+    static bool logged = false;
+    if (!logged) {
+      logged = true;
+      LOG_ERROR("cheat_progress_ui3: LayoutIfNeeded threw");
+    }
+  }
+}
+
 bool read_progress_bar_progress(MonoObject *object, float &value) {
   MonoMethod *getter = ui3_property_getter("ProgressBar", "Progress");
   if (!getter || !mono_runtime_invoke || !mono_object_unbox)
@@ -405,7 +533,7 @@ bool read_progress_bar_progress(MonoObject *object, float &value) {
   if (!raw)
     return false;
 
-  // ProgressBar.Progress is System.Single on firmware 11.6.
+  // ProgressBar.Progress is System.Single.
   std::memcpy(&value, raw, sizeof(value));
   return true;
 }
@@ -606,6 +734,26 @@ void apply_progress_locked() {
                                 view.bar_status))
       g_progress.applied_bar_status = view.bar_status;
   }
+
+  // Layout consumes Progress. The track is the theme color, deepened once
+  // into a gray groove. Type stays Animated. LightBarColor is not overwritten.
+  MonoObject *bar = g_progress.progress_bar.object;
+  if (g_progress.applied_bar_type != 1 && set_progress_bar_type(bar, 1))
+    g_progress.applied_bar_type = 1;
+  bool needs_layout = true;
+  (void)invoke_ui3_setter(bar, "Widget", "NeedsLayout", &needs_layout);
+  layout_progress_bar(bar);
+
+  ensure_track_color(bar);
+  (void)set_progress_bar_color(bar, "OuterBarColor", g_progress.track_r,
+                               g_progress.track_g, g_progress.track_b,
+                               g_progress.track_a);
+  const bool failed = view.bar_status == 2;
+  const float fill_r = failed ? kErrorR : kFillR;
+  const float fill_g = failed ? kErrorG : kFillG;
+  const float fill_b = failed ? kErrorB : kFillB;
+  (void)set_progress_bar_color(bar, "InnerBarColor", fill_r, fill_g, fill_b,
+                               1.0f);
 }
 
 bool build_and_append_panel_locked(MonoObject *widget) {

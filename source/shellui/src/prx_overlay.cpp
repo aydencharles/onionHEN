@@ -516,9 +516,10 @@ void OnRender_Hook(MonoObject *instance) {
     rt.hooks.on_render(instance);
 
   /*
-   * Legacy's own UpdateProgressPanel lifecycle runs inside OnRender_orig and
-   * can restore its default Progress=1.0. Apply our value after that update so
-   * the final value committed for this frame is the daemon state.
+   * Application.Update lays out UI3.ProgressBar before it returns. The polls
+   * write Progress plus a deepened OuterBarColor and InnerBarColor, then
+   * Widget.LayoutIfNeeded so the fill width matches the percentage before present.
+   * UpdateProgressPanel has no per-frame Progress writer of its own.
    */
   shellui_poll_cheat_progress();
   shellui_poll_plugin_progress();

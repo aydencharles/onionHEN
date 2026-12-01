@@ -107,6 +107,7 @@ PROD_CXX_SRCS := \
 	$(THIRD_PARTY_ROOT)/cjson/cJSON.cpp \
 	$(REPO_ROOT)/source/libonion_settings/source/settings.cpp \
 	$(REPO_ROOT)/source/libonion_ipc/source/ipc_client.cpp \
+	$(REPO_ROOT)/source/libonion_ipc/source/ipc_router.cpp \
 	$(REPO_ROOT)/source/libonion_ipc/source/ipc_server.cpp \
 	$(REPO_ROOT)/source/libonion_plugin_manager/source/plugin_descriptor.cpp \
 	$(REPO_ROOT)/source/libonion_plugin_manager/source/plugin_manager.cpp \
@@ -218,6 +219,7 @@ PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_patch/target_coordinator.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_rtld/rtld_inspector.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_settings/settings.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_ipc/ipc_client.o
+PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_ipc/ipc_router.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_ipc/ipc_server.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_plugin_manager/plugin_descriptor.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_plugin_manager/plugin_manager.o
@@ -309,6 +311,10 @@ $(BUILD_DIR)/prod/libonion_settings/settings.o: $(REPO_ROOT)/source/libonion_set
 	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/prod/libonion_ipc/ipc_client.o: $(REPO_ROOT)/source/libonion_ipc/source/ipc_client.cpp | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/prod/libonion_ipc/ipc_router.o: $(REPO_ROOT)/source/libonion_ipc/source/ipc_router.cpp | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 

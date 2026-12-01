@@ -22,6 +22,7 @@ along with this program; see the file COPYING. If not, see
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // ---------------------------------------------------------------------------
@@ -88,14 +89,20 @@ bool ipc_recv_frame(int socket_fd, wire::Channel expected_channel,
 std::string ipc_json_escape(const std::string &in);
 
 /**
- * JSON body for daemon/util replies.
- * Shape: {"res":N,"var":"..."} with `var` properly escaped.
+ * Send a DaemonRpc reply frame carrying `status` directly in FrameHeader::status
+ * and `payload` verbatim (single-layer JSON, UTF-8 text, raw binary, or empty).
  */
-std::string ipc_format_reply_body(bool error, const std::string &out_var);
+void ipc_reply_status(int sender_socket, DaemonCommands reply_cmd,
+                      IPC_Ret status, std::span<const uint8_t> payload = {},
+                      uint32_t explicit_request_id = 0);
 
-// Build {"res":N,"var":"..."} reply with the process's return command ordinal.
+void ipc_reply_status(int sender_socket, DaemonCommands reply_cmd,
+                      IPC_Ret status, std::string_view payload,
+                      uint32_t explicit_request_id = 0);
+
+/** Convenience wrapper mapping `error` to NO_ERROR / OPERATION_FAILED. */
 void ipc_reply(int sender_socket, DaemonCommands reply_cmd, bool error,
-               const std::string &out_var = "Nothing");
+               std::string_view payload = {});
 
 // Server loop options (passed by pointer into pthread entry).
 struct IpcServerOptions {

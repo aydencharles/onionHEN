@@ -126,18 +126,18 @@ void *client_thread(void *arg) {
                              wire::kMaxDaemonPayloadSize, req_header) ||
         req_header.request_id == 0) {
       LOG_ERROR("[%s][client %i] invalid IPC wire header", tag, client->cl_nmb);
+      static constexpr std::string_view kErrMsg = "invalid frame";
       wire::FrameHeader err_hdr{};
       err_hdr.channel = wire::Channel::DaemonRpc;
       err_hdr.command = opts ? static_cast<uint32_t>(opts->reply_cmd) : 0u;
       err_hdr.request_id = req_header.request_id;
       err_hdr.status = static_cast<int32_t>(IPC_Ret::INVALID);
-      const std::string err_body = ipc_format_reply_body(true, "invalid frame");
-      err_hdr.payload_size = static_cast<uint32_t>(err_body.size());
+      err_hdr.payload_size = static_cast<uint32_t>(kErrMsg.size());
       (void)ipc_send_frame(
           client->socket, err_hdr,
           std::span<const uint8_t>(
-              reinterpret_cast<const uint8_t *>(err_body.data()),
-              err_body.size()));
+              reinterpret_cast<const uint8_t *>(kErrMsg.data()),
+              kErrMsg.size()));
       break;
     }
 
@@ -350,41 +350,52 @@ std::string ipc_json_escape(const std::string &in) {
   return quoted.substr(1, quoted.size() - 2);
 }
 
-std::string ipc_format_reply_body(bool error, const std::string &out_var) {
-  cJSON *root = cJSON_CreateObject();
-  if (!root || !cJSON_AddNumberToObject(root, "res", error ? -1 : 0) ||
-      !cJSON_AddStringToObject(root, "var", out_var.c_str())) {
-    cJSON_Delete(root);
-    return {};
-  }
-  return onion_cjson::print_owned(root);
-}
-
-void ipc_reply(int sender_socket, DaemonCommands reply_cmd, bool error,
-               const std::string &out_var) {
-  std::string body = ipc_format_reply_body(error, out_var);
-  if (body.empty() || body.size() > wire::kMaxDaemonPayloadSize) {
-    error = true;
-    body = ipc_format_reply_body(true, "IPC response exceeds max payload");
+void ipc_reply_status(int sender_socket, DaemonCommands reply_cmd,
+                      IPC_Ret status, std::span<const uint8_t> payload,
+                      uint32_t explicit_request_id) {
+  static constexpr std::string_view kOversizeMsg =
+      "IPC response exceeds max payload";
+  if (payload.size() > wire::kMaxDaemonPayloadSize) {
+    status = IPC_Ret::INVALID;
+    payload = std::span<const uint8_t>(
+        reinterpret_cast<const uint8_t *>(kOversizeMsg.data()),
+        kOversizeMsg.size());
   }
 
   wire::FrameHeader header{};
   header.channel = wire::Channel::DaemonRpc;
   header.command = static_cast<uint32_t>(reply_cmd);
-  header.request_id = current_active_request_id(sender_socket);
-  header.status = error ? static_cast<int32_t>(IPC_Ret::INVALID) : 0;
-  header.payload_size = static_cast<uint32_t>(body.size());
+  header.request_id = explicit_request_id != 0
+                          ? explicit_request_id
+                          : current_active_request_id(sender_socket);
+  header.status = static_cast<int32_t>(status);
+  header.payload_size = static_cast<uint32_t>(payload.size());
 
   if (header.status != 0) {
-    LOG_ERROR("IPC reply error: %d", header.status);
+    LOG_ERROR("IPC reply error: %d (%u bytes, req=%u)", header.status,
+              header.payload_size, header.request_id);
   } else {
     LOG_DEBUG("IPC reply ok (%u bytes, req=%u)", header.payload_size,
               header.request_id);
   }
-  (void)ipc_send_frame(
-      sender_socket, header,
-      std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(body.data()),
-                               body.size()));
+  (void)ipc_send_frame(sender_socket, header, payload);
+}
+
+void ipc_reply_status(int sender_socket, DaemonCommands reply_cmd,
+                      IPC_Ret status, std::string_view payload,
+                      uint32_t explicit_request_id) {
+  ipc_reply_status(
+      sender_socket, reply_cmd, status,
+      std::span<const uint8_t>(
+          reinterpret_cast<const uint8_t *>(payload.data()), payload.size()),
+      explicit_request_id);
+}
+
+void ipc_reply(int sender_socket, DaemonCommands reply_cmd, bool error,
+               std::string_view payload) {
+  ipc_reply_status(sender_socket, reply_cmd,
+                   error ? IPC_Ret::OPERATION_FAILED : IPC_Ret::NO_ERROR,
+                   payload, 0);
 }
 
 void *ipc_server_loop(void *options_ptr) {

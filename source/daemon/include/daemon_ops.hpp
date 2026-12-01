@@ -43,7 +43,9 @@ bool update_settings_kv(const std::vector<onion::SettingsKeyValue> &changes);
 /** Persist validated fan control state atomically and publish SHM. */
 bool commit_fan_settings(bool enabled, int speed);
 
-void reply(int sender_socket, bool error, std::string out_var = "Nothing");
+void reply(int sender_socket, bool error, std::string out_var = {});
+/** Record last IPC reply error for BREW_LAST_RET (0 = success, -1 = error). */
+void daemon_record_ipc_error(bool error);
 /** Last reply error for BREW_LAST_RET (0 = success, -1 = error). */
 int daemon_last_ipc_error();
 bool remount(const char *dev, const char *path, int mnt_flag);

@@ -1,8 +1,10 @@
-/* Host tests: IPC wire helpers (frame, escape, reply body, null path). */
+/* Host tests: IPC wire helpers (single-layer frames, binary RPC, recovery). */
 #include "test_harness.h"
 
+#include <cJSON.hpp>
 #include <msg.hpp>
 #include <onion/ipc_client.hpp>
+#include <onion/ipc_router.hpp>
 #include <onion/ipc_server.hpp>
 
 #include <atomic>
@@ -19,22 +21,6 @@ static int test_json_escape_quotes_and_slash(void) {
   TEST_ASSERT_STREQ(R"(a\"b\\c)", e.c_str());
   std::string nl = onion::ipc_json_escape("x\ny");
   TEST_ASSERT_STREQ(R"(x\ny)", nl.c_str());
-  return 0;
-}
-
-static int test_format_reply_escapes_var(void) {
-  using onion::ipc_format_reply_body;
-  std::string ok = ipc_format_reply_body(false, "Nothing");
-  TEST_ASSERT_STREQ(R"({"res":0,"var":"Nothing"})", ok.c_str());
-
-  std::string err = ipc_format_reply_body(true, "fail");
-  TEST_ASSERT_STREQ(R"({"res":-1,"var":"fail"})", err.c_str());
-
-  std::string quoted = ipc_format_reply_body(false, R"(say "hi")");
-  TEST_ASSERT_TRUE(quoted.find(R"(\"hi\")") != std::string::npos);
-  TEST_ASSERT_TRUE(quoted.find("\"var\":\"say") != std::string::npos);
-  /* Must be parseable as JSON-ish: no raw unescaped quote inside var value. */
-  TEST_ASSERT_TRUE(quoted.find(R"("var":"say \"hi\"")") != std::string::npos);
   return 0;
 }
 
@@ -148,12 +134,12 @@ void *mismatch_server_main(void *arg) {
     if (onion::ipc_recv_frame(c1, onion::wire::Channel::DaemonRpc,
                               onion::wire::kMaxDaemonPayloadSize, req,
                               payload)) {
-      const std::string body = onion::ipc_format_reply_body(false, "stale_reply");
+      const std::string body = "stale_reply";
       onion::wire::FrameHeader bad_resp{};
       bad_resp.channel = onion::wire::Channel::DaemonRpc;
       bad_resp.command = static_cast<uint32_t>(BREW_UTIL_RETURN_VALUE);
       bad_resp.request_id = req.request_id + 99u;
-      bad_resp.status = 0;
+      bad_resp.status = static_cast<int32_t>(IPC_Ret::NO_ERROR);
       bad_resp.payload_size = static_cast<uint32_t>(body.size());
       (void)onion::ipc_send_frame(
           c1, bad_resp,
@@ -171,13 +157,12 @@ void *mismatch_server_main(void *arg) {
     if (onion::ipc_recv_frame(c2, onion::wire::Channel::DaemonRpc,
                               onion::wire::kMaxDaemonPayloadSize, req,
                               payload)) {
-      const std::string body =
-          onion::ipc_format_reply_body(false, "recovered_after_mismatch");
+      const std::string body = "recovered_after_mismatch";
       onion::wire::FrameHeader ok_resp{};
       ok_resp.channel = onion::wire::Channel::DaemonRpc;
       ok_resp.command = static_cast<uint32_t>(BREW_UTIL_RETURN_VALUE);
       ok_resp.request_id = req.request_id;
-      ok_resp.status = 0;
+      ok_resp.status = static_cast<int32_t>(IPC_Ret::NO_ERROR);
       ok_resp.payload_size = static_cast<uint32_t>(body.size());
       (void)onion::ipc_send_frame(
           c2, ok_resp,
@@ -218,14 +203,168 @@ static int test_ipc_request_id_mismatch_drops_socket_and_recovers(void) {
   return 0;
 }
 
+namespace {
+struct BinaryProbeFrame {
+  uint32_t magic;
+  uint16_t zero_pad;
+  uint16_t flags;
+  uint64_t address;
+};
+
+onion::ipc::Reply routed_json_handler(const onion::ipc::RequestContext &ctx) {
+  const cJSON *mode = cJSON_GetObjectItemCaseSensitive(ctx.json, "mode");
+  if (!cJSON_IsString(mode) || !mode->valuestring)
+    return onion::ipc::Reply::invalid("missing_mode");
+  if (std::strcmp(mode->valuestring, "fail") == 0)
+    return onion::ipc::Reply::failed("engine_busy");
+  return onion::ipc::Reply::ok("{\"ok\":true,\"title\":\"PPSA01234\"}");
+}
+
+onion::ipc::Reply routed_binary_handler(const onion::ipc::RequestContext &ctx) {
+  if (ctx.raw_payload.size() != sizeof(BinaryProbeFrame))
+    return onion::ipc::Reply::invalid("bad_binary_size");
+  BinaryProbeFrame frame{};
+  std::memcpy(&frame, ctx.raw_payload.data(), sizeof(frame));
+  frame.flags = static_cast<uint16_t>(frame.flags | 0x8000u);
+  frame.address ^= 0x00FF00FF00FF00FFull;
+  return onion::ipc::Reply::ok_binary(std::span<const uint8_t>(
+      reinterpret_cast<const uint8_t *>(&frame), sizeof(frame)));
+}
+
+void routed_ipc_server_handler(onion::IpcClientArgs *client, std::string &msg,
+                               DaemonCommands cmd) {
+  using onion::ipc::CommandRouter;
+  using onion::ipc::PayloadKind;
+  using onion::ipc::RouteEntry;
+
+  static const CommandRouter router = [] {
+    CommandRouter r(BREW_RETURN_VALUE);
+    static constexpr RouteEntry kEntries[] = {
+        {BREW_STAT_CMD, PayloadKind::Json, routed_json_handler, "stat"},
+        {BREW_TARGET_PATCH_SYNC, PayloadKind::Binary, routed_binary_handler,
+         "bin_sync"},
+    };
+    (void)r.register_routes(kEntries);
+    return r;
+  }();
+
+  router.dispatch(client, cmd,
+                  std::span<const uint8_t>(
+                      reinterpret_cast<const uint8_t *>(msg.data()),
+                      msg.size()));
+}
+} // namespace
+
+static int test_ipc_single_layer_wire_and_binary_roundtrip(void) {
+  char sock_path[96] = {};
+  std::snprintf(sock_path, sizeof(sock_path), "/tmp/oh_wire_%d.sock",
+                static_cast<int>(getpid()));
+  (void)unlink(sock_path);
+
+  std::atomic_bool running{true};
+  std::atomic<int> server_fd{-1};
+  onion::IpcServerOptions opts{};
+  opts.socket_path = sock_path;
+  opts.handler = routed_ipc_server_handler;
+  opts.reply_cmd = BREW_RETURN_VALUE;
+  opts.detach_clients = true;
+  opts.tag = "test-wire-ipc";
+  opts.running = &running;
+  opts.server_fd = &server_fd;
+
+  pthread_t server_thread{};
+  TEST_ASSERT_EQ_INT(0, pthread_create(&server_thread, nullptr,
+                                       onion::ipc_server_loop, &opts));
+  for (int i = 0; i < 100 && server_fd.load(std::memory_order_acquire) < 0; ++i)
+    usleep(10 * 1000);
+  TEST_ASSERT_TRUE(server_fd.load(std::memory_order_acquire) >= 0);
+
+  /* 1. Verify raw wire frame has NO outer {"res":..,"var":..} wrapper. */
+  const int raw_fd = onion::ipc_unix_connect(sock_path);
+  TEST_ASSERT_TRUE(raw_fd >= 0);
+  const std::string req_json = "{\"mode\":\"ok\"}";
+  onion::wire::FrameHeader raw_req{};
+  raw_req.channel = onion::wire::Channel::DaemonRpc;
+  raw_req.command = static_cast<uint32_t>(BREW_STAT_CMD);
+  raw_req.request_id = 77u;
+  raw_req.status = 0;
+  raw_req.payload_size = static_cast<uint32_t>(req_json.size());
+  TEST_ASSERT_TRUE(onion::ipc_send_frame(
+      raw_fd, raw_req,
+      std::span<const uint8_t>(
+          reinterpret_cast<const uint8_t *>(req_json.data()), req_json.size())));
+
+  onion::wire::FrameHeader raw_resp{};
+  std::vector<uint8_t> raw_payload;
+  TEST_ASSERT_TRUE(onion::ipc_recv_frame(
+      raw_fd, onion::wire::Channel::DaemonRpc,
+      onion::wire::kMaxDaemonPayloadSize, raw_resp, raw_payload));
+  onion::ipc_network_close(raw_fd);
+  TEST_ASSERT_EQ_U64(77u, raw_resp.request_id);
+  TEST_ASSERT_EQ_INT(static_cast<int>(IPC_Ret::NO_ERROR), raw_resp.status);
+  const std::string wire_text(
+      reinterpret_cast<const char *>(raw_payload.data()), raw_payload.size());
+  TEST_ASSERT_STREQ("{\"ok\":true,\"title\":\"PPSA01234\"}", wire_text.c_str());
+  TEST_ASSERT_TRUE(wire_text.find("\"var\"") == std::string::npos);
+
+  /* 2. Verify IPC_Client status propagation + error body preservation. */
+  IPC_Client client(sock_path, /*util_daemon=*/false, /*recv_timeout_ms=*/2000);
+  std::string err_reply;
+  TEST_ASSERT_TRUE(!client.ipc_send_command(BREW_STAT_CMD, err_reply, "{}"));
+  TEST_ASSERT_STREQ("missing_mode", err_reply.c_str());
+
+  std::vector<uint8_t> fail_bytes;
+  IPC_Ret status = IPC_Ret::NO_ERROR;
+  const std::string fail_req = "{\"mode\":\"fail\"}";
+  TEST_ASSERT_TRUE(!client.ipc_call_raw(
+      BREW_STAT_CMD,
+      std::span<const uint8_t>(
+          reinterpret_cast<const uint8_t *>(fail_req.data()), fail_req.size()),
+      fail_bytes, &status));
+  TEST_ASSERT_EQ_INT(static_cast<int>(IPC_Ret::OPERATION_FAILED),
+                     static_cast<int>(status));
+  const std::string fail_msg(reinterpret_cast<const char *>(fail_bytes.data()),
+                             fail_bytes.size());
+  TEST_ASSERT_STREQ("engine_busy", fail_msg.c_str());
+
+  /* 3. Verify raw binary struct with embedded NUL bytes round-trips intact. */
+  BinaryProbeFrame in_bin{};
+  in_bin.magic = 0x004E494Fu; /* contains 0x00 MSB */
+  in_bin.zero_pad = 0u;       /* two embedded NUL bytes */
+  in_bin.flags = 0x0007u;
+  in_bin.address = 0x1100220033004400ull;
+
+  std::vector<uint8_t> out_bytes;
+  status = IPC_Ret::INVALID;
+  TEST_ASSERT_TRUE(client.ipc_call_raw(
+      BREW_TARGET_PATCH_SYNC,
+      std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(&in_bin),
+                               sizeof(in_bin)),
+      out_bytes, &status));
+  TEST_ASSERT_EQ_INT(static_cast<int>(IPC_Ret::NO_ERROR),
+                     static_cast<int>(status));
+  TEST_ASSERT_EQ_U64(sizeof(BinaryProbeFrame), out_bytes.size());
+  BinaryProbeFrame out_bin{};
+  std::memcpy(&out_bin, out_bytes.data(), sizeof(out_bin));
+  TEST_ASSERT_EQ_U64(in_bin.magic, out_bin.magic);
+  TEST_ASSERT_EQ_INT(0, out_bin.zero_pad);
+  TEST_ASSERT_EQ_INT(0x8007, out_bin.flags);
+  TEST_ASSERT_EQ_U64(in_bin.address ^ 0x00FF00FF00FF00FFull, out_bin.address);
+
+  onion::ipc_server_stop(&opts);
+  TEST_ASSERT_EQ_INT(0, pthread_join(server_thread, nullptr));
+  return 0;
+}
+
 extern "C" int test_ipc_harden_suite(void) {
   int failures = 0;
   failures += onion_test_run("ipc_json_escape", test_json_escape_quotes_and_slash);
-  failures += onion_test_run("ipc_format_reply_escape", test_format_reply_escapes_var);
   failures += onion_test_run("ipc_null_path_policy", test_null_path_policy);
   failures += onion_test_run("ipc_large_variable_payload_and_reconnect",
                              test_ipc_large_variable_payload_and_reconnect);
   failures += onion_test_run("ipc_request_id_mismatch_recovery",
                              test_ipc_request_id_mismatch_drops_socket_and_recovers);
+  failures += onion_test_run("ipc_single_layer_wire_and_binary_roundtrip",
+                             test_ipc_single_layer_wire_and_binary_roundtrip);
   return failures;
 }

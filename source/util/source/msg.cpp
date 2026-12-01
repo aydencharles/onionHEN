@@ -56,7 +56,7 @@ extern uintptr_t code_addr;
 
 extern "C" int launch_app(const char *title_id);
 
-void reply(int sender_socket, bool error, std::string out_var = "Nothing") {
+void reply(int sender_socket, bool error, std::string out_var = {}) {
   onion::ipc_reply(sender_socket, BREW_UTIL_RETURN_VALUE, error, out_var);
 }
 

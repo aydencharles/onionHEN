@@ -1,11 +1,16 @@
-/* Host tests for shared IPC protocol surface (msg.hpp + reply body). */
+/* Host tests for shared IPC protocol surface (msg.hpp, router, validators). */
 #include "test_harness.h"
 
+#include <cJSON.hpp>
 #include <msg.hpp>
+#include <onion/ipc_router.hpp>
 #include <onion/ipc_server.hpp>
+#include <onion/ipc_validation.hpp>
 
+#include <array>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 static int test_ipc_paths_and_magic(void) {
@@ -180,15 +185,161 @@ static int test_unified_wire_header_roundtrip(void) {
   return 0;
 }
 
-static int test_ipc_format_reply_body(void) {
-  using onion::ipc_format_reply_body;
-  std::string ok = ipc_format_reply_body(false, "Nothing");
-  std::string err = ipc_format_reply_body(true, "fail");
-  std::string tid = ipc_format_reply_body(false, "CUSA12345");
-  /* Compact JSON; var is escaped (no space after colon). */
-  TEST_ASSERT_STREQ("{\"res\":0,\"var\":\"Nothing\"}", ok.c_str());
-  TEST_ASSERT_STREQ("{\"res\":-1,\"var\":\"fail\"}", err.c_str());
-  TEST_ASSERT_STREQ("{\"res\":0,\"var\":\"CUSA12345\"}", tid.c_str());
+namespace {
+int g_malformed_json_hits = 0;
+int g_unknown_cmd_hits = 0;
+int g_reply_error_hits = 0;
+
+void on_test_malformed_json(DaemonCommands) { ++g_malformed_json_hits; }
+void on_test_unknown_cmd(DaemonCommands) { ++g_unknown_cmd_hits; }
+void on_test_reply(const onion::ipc::Reply &r) {
+  if (r.status != IPC_Ret::NO_ERROR)
+    ++g_reply_error_hits;
+}
+
+onion::ipc::Reply route_ping(const onion::ipc::RequestContext &) {
+  return onion::ipc::Reply::ok("pong");
+}
+
+onion::ipc::Reply route_json_echo(const onion::ipc::RequestContext &ctx) {
+  const cJSON *tid = cJSON_GetObjectItemCaseSensitive(ctx.json, "tid");
+  if (!cJSON_IsString(tid) || !tid->valuestring)
+    return onion::ipc::Reply::invalid("missing tid");
+  return onion::ipc::Reply::ok(std::string("{\"tid\":\"") + tid->valuestring +
+                               "\"}");
+}
+
+onion::ipc::Reply route_binary_xor(const onion::ipc::RequestContext &ctx) {
+  std::array<uint8_t, 4> out{};
+  if (ctx.raw_payload.size() != out.size())
+    return onion::ipc::Reply::invalid("bad len");
+  for (std::size_t i = 0; i < out.size(); ++i)
+    out[i] = static_cast<uint8_t>(ctx.raw_payload[i] ^ 0x5Au);
+  return onion::ipc::Reply::ok_binary(out);
+}
+} // namespace
+
+static int test_ipc_command_router_evaluation(void) {
+  using onion::ipc::CommandRouter;
+  using onion::ipc::PayloadKind;
+  using onion::ipc::RouteEntry;
+  using onion::ipc::RouterHooks;
+
+  g_malformed_json_hits = 0;
+  g_unknown_cmd_hits = 0;
+  g_reply_error_hits = 0;
+
+  CommandRouter router(BREW_RETURN_VALUE,
+                       RouterHooks{
+                           .on_malformed_json = on_test_malformed_json,
+                           .on_unknown_command = on_test_unknown_cmd,
+                           .on_reply = on_test_reply,
+                       });
+
+  static constexpr RouteEntry kRoutes[] = {
+      {BREW_TEST_CONNECTION, PayloadKind::None, route_ping, "ping"},
+      {BREW_STAT_CMD, PayloadKind::Json, route_json_echo, "json_echo"},
+      {BREW_TARGET_PATCH_SYNC, PayloadKind::Binary, route_binary_xor, "bin"},
+  };
+  TEST_ASSERT_TRUE(router.register_routes(kRoutes));
+  TEST_ASSERT_EQ_U64(3u, router.size());
+  /* Duplicate command registration must fail closed. */
+  TEST_ASSERT_TRUE(!router.register_route(
+      {BREW_TEST_CONNECTION, PayloadKind::None, route_ping, "dup"}));
+
+  const auto ping = router.evaluate(nullptr, BREW_TEST_CONNECTION, {});
+  TEST_ASSERT_EQ_INT(static_cast<int>(IPC_Ret::NO_ERROR),
+                     static_cast<int>(ping.status));
+  TEST_ASSERT_STREQ("pong", ping.body.c_str());
+
+  const std::string valid_json = "{\"tid\":\"PPSA01234\"}";
+  const auto ok_json = router.evaluate(
+      nullptr, BREW_STAT_CMD,
+      std::span<const uint8_t>(
+          reinterpret_cast<const uint8_t *>(valid_json.data()),
+          valid_json.size()));
+  TEST_ASSERT_EQ_INT(static_cast<int>(IPC_Ret::NO_ERROR),
+                     static_cast<int>(ok_json.status));
+  TEST_ASSERT_STREQ("{\"tid\":\"PPSA01234\"}", ok_json.body.c_str());
+
+  const std::string broken_json = "{broken";
+  const auto bad_json = router.evaluate(
+      nullptr, BREW_STAT_CMD,
+      std::span<const uint8_t>(
+          reinterpret_cast<const uint8_t *>(broken_json.data()),
+          broken_json.size()));
+  TEST_ASSERT_EQ_INT(static_cast<int>(IPC_Ret::INVALID),
+                     static_cast<int>(bad_json.status));
+  TEST_ASSERT_EQ_INT(1, g_malformed_json_hits);
+
+  const uint8_t raw_in[4] = {0x00u, 0x5Au, 0xA5u, 0xFFu};
+  const auto bin_out = router.evaluate(nullptr, BREW_TARGET_PATCH_SYNC, raw_in);
+  TEST_ASSERT_EQ_INT(static_cast<int>(IPC_Ret::NO_ERROR),
+                     static_cast<int>(bin_out.status));
+  TEST_ASSERT_EQ_U64(4u, bin_out.body.size());
+  TEST_ASSERT_EQ_INT(0x5A, static_cast<uint8_t>(bin_out.body[0]));
+  TEST_ASSERT_EQ_INT(0x00, static_cast<uint8_t>(bin_out.body[1]));
+  TEST_ASSERT_EQ_INT(0xFF, static_cast<uint8_t>(bin_out.body[2]));
+  TEST_ASSERT_EQ_INT(0xA5, static_cast<uint8_t>(bin_out.body[3]));
+
+  const auto unknown = router.evaluate(nullptr, BREW_UTIL_DAEMON_PID, {});
+  TEST_ASSERT_EQ_INT(static_cast<int>(IPC_Ret::INVALID),
+                     static_cast<int>(unknown.status));
+  TEST_ASSERT_EQ_INT(1, g_unknown_cmd_hits);
+  /* evaluate() is pure; on_reply fires once per dispatch() / flush_reply(). */
+  TEST_ASSERT_EQ_INT(0, g_reply_error_hits);
+  router.dispatch(nullptr, BREW_TEST_CONNECTION, {});
+  router.dispatch(nullptr, BREW_UTIL_DAEMON_PID, {});
+  TEST_ASSERT_EQ_INT(1, g_reply_error_hits);
+  return 0;
+}
+
+static int test_ipc_security_validators(void) {
+  using namespace onion::ipc;
+  TEST_ASSERT_TRUE(has_path_traversal_segment("/data/../etc/passwd"));
+  TEST_ASSERT_TRUE(has_path_traversal_segment("/data/sub/.."));
+  TEST_ASSERT_TRUE(!has_path_traversal_segment("/data/..cache/item"));
+  TEST_ASSERT_TRUE(!has_path_traversal_segment("/data/OnionHEN/config.ini"));
+
+  TEST_ASSERT_TRUE(!is_safe_abs_path(""));
+  TEST_ASSERT_TRUE(!is_safe_abs_path("relative/path"));
+  TEST_ASSERT_TRUE(!is_safe_abs_path("/data/../escape"));
+  TEST_ASSERT_TRUE(!is_safe_abs_path(std::string_view("/data/\0bad", 10)));
+  TEST_ASSERT_TRUE(is_safe_abs_path("/data/OnionHEN/config.ini"));
+
+  TEST_ASSERT_TRUE(!is_safe_mutable_tree_path("/"));
+  TEST_ASSERT_TRUE(!is_safe_mutable_tree_path("/user"));
+  TEST_ASSERT_TRUE(!is_safe_mutable_tree_path("/user/"));
+  TEST_ASSERT_TRUE(!is_safe_mutable_tree_path("/data"));
+  TEST_ASSERT_TRUE(is_safe_mutable_tree_path("/user/temp/pkg"));
+  TEST_ASSERT_TRUE(is_safe_mutable_tree_path("/data/OnionHEN/cache"));
+
+  TEST_ASSERT_TRUE(
+      validate_remount_paths("/data/mods/CUSA00001", "/system_ex/app/CUSA00001"));
+  TEST_ASSERT_TRUE(
+      validate_remount_paths("/data/mods/CUSA00001", "/user/app/CUSA00001"));
+  TEST_ASSERT_TRUE(
+      !validate_remount_paths("/data/mods/CUSA00001", "/system_ex/app/"));
+  TEST_ASSERT_TRUE(
+      !validate_remount_paths("/data/../mods", "/system_ex/app/CUSA00001"));
+  TEST_ASSERT_TRUE(!validate_remount_paths("/data/mods", "/etc"));
+
+  TEST_ASSERT_TRUE(is_safe_title_id("PPSA01234"));
+  TEST_ASSERT_TRUE(is_safe_title_id("CUSA_99999"));
+  TEST_ASSERT_TRUE(!is_safe_title_id(""));
+  TEST_ASSERT_TRUE(!is_safe_title_id("../CUSA00001"));
+
+  TEST_ASSERT_TRUE(is_payload_identity_key("p0123456789abcdef", 17));
+  TEST_ASSERT_TRUE(!is_payload_identity_key("x0123456789abcdef", 17));
+  TEST_ASSERT_TRUE(!is_payload_identity_key("p0123456789ABCDEF", 17));
+
+  TEST_ASSERT_TRUE(is_valid_cheat_view_mode("browse"));
+  TEST_ASSERT_TRUE(is_valid_cheat_view_mode("runtime"));
+  TEST_ASSERT_TRUE(!is_valid_cheat_view_mode("admin"));
+
+  TEST_ASSERT_TRUE(!is_valid_user_target_pid(0));
+  TEST_ASSERT_TRUE(!is_valid_user_target_pid(1));
+  TEST_ASSERT_TRUE(is_valid_user_target_pid(42));
   return 0;
 }
 
@@ -202,6 +353,9 @@ extern "C" int test_msg_protocol_suite(void) {
   failures += onion_test_run("ipc_ret_distinct", test_ipc_ret_distinct);
   failures += onion_test_run("unified_wire_header_roundtrip",
                              test_unified_wire_header_roundtrip);
-  failures += onion_test_run("ipc_format_reply_body", test_ipc_format_reply_body);
+  failures += onion_test_run("ipc_command_router_evaluation",
+                             test_ipc_command_router_evaluation);
+  failures +=
+      onion_test_run("ipc_security_validators", test_ipc_security_validators);
   return failures;
 }

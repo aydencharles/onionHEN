@@ -21,6 +21,7 @@ along with this program; see the file COPYING. If not, see
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -96,6 +97,9 @@ public:
   int ipc_close_connection();
   // recv_timeout_ms < 0 keeps the connection default. A non-negative value
   // applies only to this exchange.
+  bool ipc_call_raw(DaemonCommands cmd, std::span<const uint8_t> request,
+                    std::vector<uint8_t> &response,
+                    IPC_Ret *status_out = nullptr, int recv_timeout_ms = -1);
   bool ipc_send_command(DaemonCommands cmd, std::string &ipc_msg1,
                         std::string ipc_msg2 = "", int recv_timeout_ms = -1);
 
@@ -184,12 +188,14 @@ private:
                       std::string *error_out = nullptr);
 
   uint32_t next_request_id() noexcept;
-  /** Unlocked: send 24-byte FrameHeader + variable-length JSON request body. */
+  /** Unlocked: send 24-byte FrameHeader + raw request body. */
   bool send_request_unlocked(DaemonCommands cmd, uint32_t request_id,
-                             std::string_view payload);
+                             std::span<const uint8_t> payload);
   /** Unlocked: receive variable-length reply matching expected_request_id.
    *  recv_timeout_ms < 0 uses recv_timeout_ms_. Transport failure or request_id
    *  mismatch closes the socket so a late frame cannot desynchronize future calls. */
-  int recv_response_unlocked(uint32_t expected_request_id, std::string &ipc_msg,
-                             int recv_timeout_ms = -1);
+  IPC_Ret recv_response_unlocked(uint32_t expected_request_id,
+                                 std::vector<uint8_t> &payload_out,
+                                 bool *matched_request_out = nullptr,
+                                 int recv_timeout_ms = -1);
 };

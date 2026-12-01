@@ -205,8 +205,12 @@ int daemon_last_ipc_error() {
   return g_last_ipc_error.load(std::memory_order_relaxed);
 }
 
-void reply(int sender_socket, bool error, std::string out_var) {
+void daemon_record_ipc_error(bool error) {
   g_last_ipc_error.store(error ? -1 : 0, std::memory_order_relaxed);
+}
+
+void reply(int sender_socket, bool error, std::string out_var) {
+  daemon_record_ipc_error(error);
   onion::ipc_reply(sender_socket, BREW_RETURN_VALUE, error, out_var);
 }
 

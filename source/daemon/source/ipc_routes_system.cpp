@@ -33,8 +33,8 @@ Reply handle_daemon_pid(const RequestContext &) {
   return Reply::ok(std::to_string(static_cast<int>(getpid())));
 }
 
-Reply handle_last_ret(const RequestContext &) {
-  const int last = daemon_last_ipc_error();
+Reply handle_last_ret(const RequestContext &ctx) {
+  const int last = ctx.client ? ctx.client->last_error : 0;
   return last != 0 ? Reply::failed("1") : Reply::ok("0");
 }
 
@@ -130,8 +130,8 @@ Reply handle_kill_daemon(const RequestContext &ctx) {
 Reply handle_shutdown_stack(const RequestContext &ctx) {
   LOG_INFO("BREW_SHUTDOWN_STACK from client");
   ctx.flush_reply(Reply::ok("shutting down"));
-  usleep(100 * 1000);
-  cmd_shutdown_onion_stack();
+  daemon_request_stack_shutdown();
+  return Reply::pre_sent();
 }
 
 Reply handle_retired_command(const RequestContext &ctx) {

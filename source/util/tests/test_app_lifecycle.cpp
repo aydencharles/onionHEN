@@ -1,11 +1,16 @@
 #include "test_harness.h"
 
+#include "plugin_directory_watcher.hpp"
 #include <onion/app_lifecycle.hpp>
+#include <onion/kqueue_reactor.hpp>
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <fcntl.h>
 #include <mutex>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
@@ -197,6 +202,168 @@ int test_stops_lower_priority_subscribers_after_failure() {
   return 0;
 }
 
+bool wait_atomic_at_least(const std::atomic<int> &counter, int target,
+                          int max_ms = 1500) {
+  for (int i = 0; i < max_ms; ++i) {
+    if (counter.load(std::memory_order_acquire) >= target)
+      return true;
+    usleep(1000);
+  }
+  return counter.load(std::memory_order_acquire) >= target;
+}
+
+int test_kqueue_reactor_timers_read_vnode_and_fast_stop() {
+  using onion::lifecycle::KqueueReactor;
+  KqueueReactor reactor;
+  TEST_ASSERT_TRUE(reactor.start("test_reactor"));
+  TEST_ASSERT_TRUE(reactor.is_running());
+
+  /* 1. Cross-thread post() + EVFILT_TIMER (periodic & self-rearming oneshot). */
+  std::atomic<int> post_hits{0};
+  TEST_ASSERT_TRUE(reactor.post(
+      [](void *ctx) {
+        static_cast<std::atomic<int> *>(ctx)->fetch_add(1);
+      },
+      &post_hits));
+  TEST_ASSERT_TRUE(wait_atomic_at_least(post_hits, 1));
+
+  std::atomic<int> periodic_hits{0};
+  TEST_ASSERT_TRUE(reactor.set_periodic_timer(
+      1u, 15,
+      [](uintptr_t, void *ctx) {
+        static_cast<std::atomic<int> *>(ctx)->fetch_add(1);
+      },
+      &periodic_hits));
+  TEST_ASSERT_TRUE(wait_atomic_at_least(periodic_hits, 3));
+  reactor.cancel_timer(1u);
+
+  struct RearmCtx {
+    KqueueReactor *r;
+    std::atomic<int> hits{0};
+  } rearm{&reactor};
+  auto oneshot_cb = +[](uintptr_t id, void *ctx) {
+    auto *rc = static_cast<RearmCtx *>(ctx);
+    if (rc->hits.fetch_add(1) == 0) {
+      (void)rc->r->set_oneshot_timer(id, 10,
+                                     +[](uintptr_t, void *c2) {
+                                       static_cast<RearmCtx *>(c2)->hits.fetch_add(1);
+                                     },
+                                     rc);
+    }
+  };
+  TEST_ASSERT_TRUE(reactor.set_oneshot_timer(2u, 10, oneshot_cb, &rearm));
+  TEST_ASSERT_TRUE(wait_atomic_at_least(rearm.hits, 2));
+
+  /* 2. EVFILT_READ on a pipe. */
+  int pipe_fds[2] = {-1, -1};
+  TEST_ASSERT_EQ_INT(0, pipe(pipe_fds));
+  std::atomic<int> read_bytes{0};
+  TEST_ASSERT_TRUE(reactor.set_read_watch(
+      pipe_fds[0],
+      [](int fd, int64_t, uint16_t, void *ctx) {
+        char buf[16];
+        const ssize_t n = read(fd, buf, sizeof(buf));
+        if (n > 0)
+          static_cast<std::atomic<int> *>(ctx)->fetch_add(static_cast<int>(n));
+      },
+      &read_bytes));
+  TEST_ASSERT_EQ_INT(4, static_cast<int>(write(pipe_fds[1], "ping", 4)));
+  TEST_ASSERT_TRUE(wait_atomic_at_least(read_bytes, 4));
+  reactor.remove_read_watch(pipe_fds[0]);
+  close(pipe_fds[0]);
+  close(pipe_fds[1]);
+
+  /* 3. EVFILT_VNODE on a directory. */
+  char dir_path[128]{};
+  std::snprintf(dir_path, sizeof(dir_path), "/tmp/oh_kq_vnode_%d",
+                static_cast<int>(getpid()));
+  (void)mkdir(dir_path, 0777);
+  std::atomic<int> vnode_hits{0};
+  TEST_ASSERT_TRUE(reactor.set_vnode_watch(
+      7u, dir_path, /*is_directory=*/true, KqueueReactor::kDefaultVnodeFlags,
+      [](uintptr_t, uint32_t, void *ctx) {
+        static_cast<std::atomic<int> *>(ctx)->fetch_add(1);
+      },
+      &vnode_hits, /*ensure_dir=*/true, /*auto_reopen_ms=*/200));
+
+  const std::string probe_file = std::string(dir_path) + "/item.tmp";
+  const int ffd = open(probe_file.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  TEST_ASSERT_TRUE(ffd >= 0);
+  close(ffd);
+  TEST_ASSERT_TRUE(wait_atomic_at_least(vnode_hits, 1));
+  (void)unlink(probe_file.c_str());
+  (void)rmdir(dir_path);
+  reactor.remove_vnode_watch(7u);
+
+  /* 4. Arm a long 30s timer and verify stop() wakes + joins immediately. */
+  TEST_ASSERT_TRUE(reactor.set_oneshot_timer(
+      99u, 30000, [](uintptr_t, void *) {}, nullptr));
+  const auto t0 = std::chrono::steady_clock::now();
+  reactor.stop();
+  const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::steady_clock::now() - t0)
+                              .count();
+  TEST_ASSERT_TRUE(!reactor.is_running());
+  TEST_ASSERT_TRUE(elapsed_ms < 500);
+
+  /* 5. Symmetric restartability after stop(). */
+  TEST_ASSERT_TRUE(reactor.start("test_reactor_restarted"));
+  post_hits.store(0);
+  TEST_ASSERT_TRUE(reactor.post(
+      [](void *ctx) {
+        static_cast<std::atomic<int> *>(ctx)->fetch_add(1);
+      },
+      &post_hits));
+  TEST_ASSERT_TRUE(wait_atomic_at_least(post_hits, 1));
+  reactor.stop();
+  return 0;
+}
+
+int test_plugin_directory_watcher_shared_reactor_debounce() {
+  onion::lifecycle::KqueueReactor shared_reactor;
+  TEST_ASSERT_TRUE(shared_reactor.start("shared_housekeep"));
+
+  char dir_path[128]{};
+  std::snprintf(dir_path, sizeof(dir_path), "/tmp/oh_plug_watch_%d",
+                static_cast<int>(getpid()));
+  (void)rmdir(dir_path);
+
+  std::atomic<int> reconcile_calls{0};
+  onion::daemon::PluginDirectoryWatcher watcher(
+      dir_path,
+      [](void *ctx) {
+        static_cast<std::atomic<int> *>(ctx)->fetch_add(1);
+      },
+      &reconcile_calls, &shared_reactor, 1u, 10u, 11u);
+  TEST_ASSERT_TRUE(watcher.start());
+  TEST_ASSERT_TRUE(watcher.running());
+
+  /* Burst 3 file writes within <20ms -> 150ms EVFILT_TIMER coalesces them. */
+  for (int i = 0; i < 3; ++i) {
+    const std::string p =
+        std::string(dir_path) + "/p" + std::to_string(i) + ".elf";
+    const int fd = open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    TEST_ASSERT_TRUE(fd >= 0);
+    close(fd);
+  }
+  TEST_ASSERT_TRUE(wait_atomic_at_least(reconcile_calls, 1, 1500));
+  TEST_ASSERT_EQ_INT(1, reconcile_calls.load());
+
+  watcher.stop();
+  TEST_ASSERT_TRUE(!watcher.running());
+  /* Shared reactor must remain alive after watcher detaches. */
+  TEST_ASSERT_TRUE(shared_reactor.is_running());
+  shared_reactor.stop();
+
+  for (int i = 0; i < 3; ++i) {
+    const std::string p =
+        std::string(dir_path) + "/p" + std::to_string(i) + ".elf";
+    (void)unlink(p.c_str());
+  }
+  (void)rmdir(dir_path);
+  return 0;
+}
+
 } // namespace
 
 extern "C" int test_app_lifecycle_suite(void) {
@@ -213,5 +380,9 @@ extern "C" int test_app_lifecycle_suite(void) {
                              test_dispatches_fifo_by_priority);
   failures += onion_test_run("app_lifecycle.failure_stops_chain",
                              test_stops_lower_priority_subscribers_after_failure);
+  failures += onion_test_run("kqueue_reactor.timers_read_vnode_and_stop",
+                             test_kqueue_reactor_timers_read_vnode_and_fast_stop);
+  failures += onion_test_run("plugin_watcher.shared_reactor_debounce",
+                             test_plugin_directory_watcher_shared_reactor_debounce);
   return failures;
 }

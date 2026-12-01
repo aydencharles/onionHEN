@@ -1,169 +1,104 @@
+/* Copyright (C) 2026 OnionHEN
+ *
+ * Non-blocking EVFILT_VNODE + EVFILT_TIMER plugin directory watcher backed by
+ * KqueueReactor (shares the daemon's central housekeeping reactor in prod).
+ */
 #include "plugin_directory_watcher.hpp"
 
 #include <onion/log.h>
 
-#include <cerrno>
-#include <cstring>
-#include <fcntl.h>
-#include <sys/types.h>
-#include <sys/event.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 namespace onion::daemon {
 namespace {
 
-constexpr long kDebounceNanoseconds = 150 * 1000 * 1000;
-constexpr long kFallbackSeconds = 30;
-
-void ensure_directory(const std::string &path) {
-  const size_t slash = path.find_last_of('/');
-  if (slash != std::string::npos && slash != 0)
-    (void)mkdir(path.substr(0, slash).c_str(), 0777);
-  (void)mkdir(path.c_str(), 0777);
-}
-
-bool register_event(int kq, int fd, int16_t filter, uint16_t flags,
-                    uint32_t fflags = 0) {
-  struct kevent event {};
-  EV_SET(&event, static_cast<uintptr_t>(fd), filter, flags, fflags, 0,
-         nullptr);
-  return kevent(kq, &event, 1, nullptr, 0, nullptr) == 0;
-}
+constexpr uint32_t kDebounceMs = 150;
+constexpr uint32_t kFallbackMs = 30 * 1000;
 
 } // namespace
 
-PluginDirectoryWatcher::PluginDirectoryWatcher(std::string path,
-                                               Callback callback,
-                                               void *context)
-    : path_(std::move(path)), callback_(callback), context_(context) {}
+PluginDirectoryWatcher::PluginDirectoryWatcher(
+    std::string path, Callback callback, void *context,
+    onion::lifecycle::KqueueReactor *shared_reactor, uintptr_t vnode_id,
+    uintptr_t debounce_timer_id, uintptr_t fallback_timer_id)
+    : path_(std::move(path)), callback_(callback), context_(context),
+      shared_reactor_(shared_reactor), vnode_id_(vnode_id),
+      debounce_timer_id_(debounce_timer_id),
+      fallback_timer_id_(fallback_timer_id) {}
 
 PluginDirectoryWatcher::~PluginDirectoryWatcher() { stop(); }
 
 bool PluginDirectoryWatcher::start() {
   std::lock_guard<std::mutex> lock(control_mutex_);
-  if (running_.load(std::memory_order_acquire)) return true;
-  if (thread_started_) {
-    (void)pthread_join(thread_, nullptr);
-    close(wake_read_);
-    close(wake_write_);
-    wake_read_ = -1;
-    wake_write_ = -1;
-    thread_started_ = false;
+  if (running_.load(std::memory_order_acquire))
+    return true;
+
+  auto &reactor = active_reactor();
+  if (!shared_reactor_ && !reactor.start("onion_plug_watch")) {
+    LOG_ERROR("[plugins] watcher reactor start failed");
+    return false;
+  }
+  if (shared_reactor_ && !reactor.is_running()) {
+    LOG_ERROR("[plugins] shared housekeeping reactor is not running");
+    return false;
   }
 
-  int wake_pipe[2] = {-1, -1};
-  if (pipe(wake_pipe) != 0) {
-    LOG_ERROR("[plugins] watcher pipe failed: %s", strerror(errno));
+  if (!reactor.set_vnode_watch(
+          vnode_id_, path_, /*is_directory=*/true,
+          onion::lifecycle::KqueueReactor::kDefaultVnodeFlags, on_vnode_event,
+          this, /*ensure_dir=*/true, /*auto_reopen_ms=*/1000)) {
+    LOG_ERROR("[plugins] cannot register EVFILT_VNODE watch on %s",
+              path_.c_str());
+    if (!shared_reactor_)
+      reactor.stop();
     return false;
   }
-  wake_read_ = wake_pipe[0];
-  wake_write_ = wake_pipe[1];
+
+  (void)reactor.set_periodic_timer(fallback_timer_id_, kFallbackMs,
+                                   on_fallback_timer, this);
   running_.store(true, std::memory_order_release);
-  if (pthread_create(&thread_, nullptr, thread_entry, this) != 0) {
-    running_.store(false, std::memory_order_release);
-    close(wake_read_);
-    close(wake_write_);
-    wake_read_ = -1;
-    wake_write_ = -1;
-    LOG_ERROR("[plugins] watcher thread creation failed");
-    return false;
-  }
-  thread_started_ = true;
+  LOG_INFO("[plugins] watching %s", path_.c_str());
   return true;
 }
 
 void PluginDirectoryWatcher::stop() {
   std::lock_guard<std::mutex> lock(control_mutex_);
-  if (!thread_started_) return;
-  const bool was_running =
-      running_.exchange(false, std::memory_order_acq_rel);
-  if (was_running && wake_write_ >= 0) {
-    const uint8_t wake = 1;
-    (void)write(wake_write_, &wake, sizeof(wake));
+  if (!running_.exchange(false, std::memory_order_acq_rel))
+    return;
+
+  auto &reactor = active_reactor();
+  reactor.cancel_timer(debounce_timer_id_);
+  reactor.cancel_timer(fallback_timer_id_);
+  reactor.remove_vnode_watch(vnode_id_);
+  if (!shared_reactor_) {
+    reactor.stop();
   }
-  (void)pthread_join(thread_, nullptr);
-  close(wake_read_);
-  close(wake_write_);
-  wake_read_ = -1;
-  wake_write_ = -1;
-  thread_started_ = false;
 }
 
-void *PluginDirectoryWatcher::thread_entry(void *context) {
-  static_cast<PluginDirectoryWatcher *>(context)->run();
-  return nullptr;
+void PluginDirectoryWatcher::on_vnode_event(uintptr_t, uint32_t,
+                                            void *context) {
+  auto *self = static_cast<PluginDirectoryWatcher *>(context);
+  if (!self || !self->running_.load(std::memory_order_acquire))
+    return;
+  /* Coalesce burst file writes via EVFILT_TIMER without blocking kevent. */
+  (void)self->active_reactor().set_oneshot_timer(
+      self->debounce_timer_id_, kDebounceMs, on_debounce_timer, self);
 }
 
-void PluginDirectoryWatcher::run() {
-  const int kq = kqueue();
-  if (kq < 0) {
-    LOG_ERROR("[plugins] watcher kqueue failed: %s", strerror(errno));
-    running_.store(false, std::memory_order_release);
+void PluginDirectoryWatcher::on_debounce_timer(uintptr_t, void *context) {
+  auto *self = static_cast<PluginDirectoryWatcher *>(context);
+  if (!self || !self->running_.load(std::memory_order_acquire))
     return;
+  if (self->callback_) {
+    self->callback_(self->context_);
   }
-  if (!register_event(kq, wake_read_, EVFILT_READ, EV_ADD | EV_ENABLE)) {
-    LOG_ERROR("[plugins] cannot register watcher wake event: %s",
-              strerror(errno));
-    close(kq);
-    running_.store(false, std::memory_order_release);
+}
+
+void PluginDirectoryWatcher::on_fallback_timer(uintptr_t, void *context) {
+  auto *self = static_cast<PluginDirectoryWatcher *>(context);
+  if (!self || !self->running_.load(std::memory_order_acquire))
     return;
+  if (self->callback_) {
+    self->callback_(self->context_);
   }
-
-  int directory_fd = -1;
-  while (running_.load(std::memory_order_acquire)) {
-    if (directory_fd < 0) {
-      ensure_directory(path_);
-      directory_fd = open(path_.c_str(), O_RDONLY | O_NONBLOCK | O_DIRECTORY);
-      if (directory_fd >= 0 &&
-          !register_event(kq, directory_fd, EVFILT_VNODE,
-                          EV_ADD | EV_ENABLE | EV_CLEAR,
-                          NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_DELETE |
-                              NOTE_RENAME | NOTE_REVOKE)) {
-        LOG_ERROR("[plugins] cannot watch %s: %s", path_.c_str(),
-                  strerror(errno));
-        close(directory_fd);
-        directory_fd = -1;
-      } else if (directory_fd >= 0) {
-        LOG_INFO("[plugins] watching %s", path_.c_str());
-      }
-    }
-
-    const struct timespec timeout = {
-        directory_fd >= 0 ? kFallbackSeconds : 1, 0};
-    struct kevent event {};
-    const int count = kevent(kq, nullptr, 0, &event, 1, &timeout);
-    if (count < 0) {
-      if (errno == EINTR) continue;
-      LOG_ERROR("[plugins] watcher wait failed: %s", strerror(errno));
-      break;
-    }
-    if (!running_.load(std::memory_order_acquire)) break;
-    if (count == 0) {
-      if (directory_fd >= 0 && callback_) callback_(context_);
-      continue;
-    }
-    if (event.filter == EVFILT_READ &&
-        static_cast<int>(event.ident) == wake_read_)
-      break;
-    if (event.filter != EVFILT_VNODE ||
-        static_cast<int>(event.ident) != directory_fd)
-      continue;
-
-    const bool invalidated =
-        (event.fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE)) != 0;
-    const struct timespec debounce = {0, kDebounceNanoseconds};
-    (void)nanosleep(&debounce, nullptr);
-    if (callback_) callback_(context_);
-    if (invalidated) {
-      close(directory_fd);
-      directory_fd = -1;
-    }
-  }
-
-  if (directory_fd >= 0) close(directory_fd);
-  close(kq);
-  running_.store(false, std::memory_order_release);
 }
 
 } // namespace onion::daemon

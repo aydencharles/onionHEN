@@ -22,8 +22,11 @@ void on_crit_unknown_command(DaemonCommands cmd) {
   onion_notify(true, "notify.ipc.unknown_command", cmd);
 }
 
-void on_crit_reply(const onion::ipc::Reply &reply) {
-  daemon_record_ipc_error(reply.status != IPC_Ret::NO_ERROR);
+void on_crit_reply(onion::IpcClientArgs *client, DaemonCommands cmd,
+                   const onion::ipc::Reply &reply) {
+  if (client && cmd != BREW_LAST_RET) {
+    client->last_error = (reply.status != IPC_Ret::NO_ERROR) ? -1 : 0;
+  }
 }
 
 const onion::ipc::CommandRouter &crit_router() {

@@ -42,6 +42,7 @@ along with this program; see the file COPYING. If not, see
 #include <ps5/klog.h>
 
 // Project includes
+#include "daemon_housekeeping.hpp"
 #include "globalconf.hpp"
 #include "force_120hz.hpp"
 #include "launcher.hpp"
@@ -140,27 +141,6 @@ extern void makenewapp();
 
 namespace {
 
-using WorkerEntry = void *(*)(void *);
-
-/** Starts an optional worker and reports creation or detach failures.
- * @param name Human-readable worker name included in diagnostics.
- * @param entry Worker routine to start.
- */
-void start_optional_worker(const char *name, WorkerEntry entry) {
-  pthread_t thread{};
-  const int create_error = pthread_create(&thread, nullptr, entry, nullptr);
-  if (create_error != 0) {
-    LOG_WARN("[daemon] %s worker unavailable: pthread_create rc=%d", name,
-             create_error);
-    return;
-  }
-
-  const int detach_error = pthread_detach(thread);
-  if (detach_error != 0)
-    LOG_WARN("[daemon] %s worker pthread_detach failed: rc=%d", name,
-             detach_error);
-}
-
 void install_crash_handlers() {
   struct sigaction action {};
   action.sa_handler = sig_handler;
@@ -173,75 +153,37 @@ void install_crash_handlers() {
     sigaction(signals[i], &action, nullptr);
 }
 
-/** Starts daemon workers and requires the IPC worker to be created.
- * @param app_jailbreak_thr Receives the application-jailbreak worker handle.
- * @param msg_thr Receives the required IPC worker handle.
- * @return true when required IPC startup succeeds; false otherwise.
+/**
+ * Starts all managed daemon services with symmetric start()/stop() (join)
+ * lifecycles and zero detached wild threads.
  */
-bool start_worker_threads(pthread_t *app_jailbreak_thr, pthread_t *msg_thr) {
-  if (app_jailbreak_runtime_start(app_jailbreak_thr)) {
-    pthread_t lifecycle_thr = nullptr;
-    const int lifecycle_error = pthread_create(
-        &lifecycle_thr, nullptr, app_lifecycle_listener_thread, nullptr);
-    if (lifecycle_error == 0) {
-      const int detach_error = pthread_detach(lifecycle_thr);
-      if (detach_error != 0)
-        LOG_WARN("[lifecycle] SceSysCore listener detach failed: rc=%d",
-                 detach_error);
-    } else {
-      LOG_WARN("[lifecycle] SceSysCore listener unavailable: "
-               "pthread_create rc=%d",
-               lifecycle_error);
+bool start_daemon_services() {
+  if (app_jailbreak_runtime_start()) {
+    if (!app_lifecycle_listener_start()) {
       onion::daemon::app_lifecycle::stop();
     }
   } else {
     LOG_WARN("[lifecycle] Big App listener disabled: AppJailbreak runtime is "
-              "not ready");
+             "not ready");
   }
 
-  const int ipc_error = pthread_create(msg_thr, nullptr, ipc_loop, nullptr);
-  if (ipc_error != 0) {
-    LOG_ERROR("[daemon] required IPC worker creation failed: rc=%d", ipc_error);
+  if (!start_crit_ipc_server()) {
+    LOG_ERROR("[daemon] required crit IPC server startup failed");
+    app_lifecycle_listener_stop();
+    app_jailbreak_runtime_stop();
     return false;
   }
+
   if (!onion::daemon::plugin_ipc::start())
     LOG_WARN("[daemon] plugin IPC server failed to start");
 
-  start_optional_worker("control TCP", control_tcp_loop);
-  start_optional_worker("runtime supervisor", runtime_supervisor_thread);
-  start_optional_worker("fan maintenance", fan_maintenance_thread);
-  start_optional_worker("FPS sampler", fps_sampler_thread);
-  start_optional_worker("vsync FPS sampler", vsync_fps_sampler_thread);
-  start_optional_worker("resume recovery", resume_recovery_thread);
+  if (!onion::daemon::housekeeping::start())
+    LOG_WARN("[daemon] unified housekeeping reactor failed to start");
+
+  if (!fps_sampler_start())
+    LOG_WARN("[daemon] FPS sampler service failed to start");
+
   return true;
-}
-
-/** Keeps ipc_loop alive by rejoining and restarting it after exit.
- * @param msg_thr Receives the current IPC worker handle.
- */
-[[noreturn]] void ipc_supervisor_loop(pthread_t* msg_thr) {
-  while (true) {
-    const int join_error = pthread_join(*msg_thr, nullptr);
-    if (g_stack_shutting_down.load(std::memory_order_acquire)) {
-      sleep(1);
-      continue;
-    }
-    if (join_error != 0) {
-      LOG_ERROR("[daemon] IPC worker join failed: rc=%d; retrying", join_error);
-      sleep(1);
-      continue;
-    }
-
-    int create_error = 0;
-    do {
-      create_error = pthread_create(msg_thr, nullptr, ipc_loop, nullptr);
-      if (create_error != 0) {
-        LOG_ERROR("[daemon] IPC worker restart failed: rc=%d; retrying",
-                  create_error);
-        sleep(1);
-      }
-    } while (create_error != 0);
-  }
 }
 
 } // namespace
@@ -313,8 +255,6 @@ int main() {
       sceNotificationSend));
 
   char buz[255];
-  pthread_t app_jailbreak_thr = nullptr;
-  pthread_t msg_thr = nullptr;
 
   sceNetCtlInit();
   sceUserServiceInitialize(&DEFAULT_PRIORITY);
@@ -366,7 +306,7 @@ int main() {
   // Big App lifecycle events then use reconcile() against this initialized
   // catalog, rather than racing a second initial start().
   onion::daemon::sprx_plugins::start();
-  if (!start_worker_threads(&app_jailbreak_thr, &msg_thr)) {
+  if (!start_daemon_services()) {
     (void)onion_ready_clear(ONION_READY_DAEMON);
     return 1;
   }
@@ -405,7 +345,7 @@ int main() {
 
   onion::daemon::apply_startup_destination(boot_settings);
 
-  ipc_supervisor_loop(&msg_thr);
-  // unreachable
+  daemon_wait_for_stack_shutdown();
+  cmd_shutdown_onion_stack();
   return 0;
 }

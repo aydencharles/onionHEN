@@ -3,6 +3,7 @@
  * Toolbox injection for explicit commands and SceShellUI lifecycle recovery.
  */
 
+#include "daemon_housekeeping.hpp"
 #include "daemon_ops.hpp"
 #include "daemon_power_state.hpp"
 #include "globalconf.hpp"
@@ -15,8 +16,11 @@
 #include <onion/settings.hpp>
 #include <ps5/kernel.h>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
+#include <mutex>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -30,6 +34,25 @@ onion::ToolboxInject g_toolbox_inject;
 onion::ToolboxResumeTracker g_toolbox_resume_tracker;
 std::atomic<pid_t> g_last_shellui{0};
 std::atomic<uint32_t> g_rest_gen{0};
+std::mutex g_rest_wait_mutex;
+std::condition_variable g_rest_wait_cv;
+std::mutex g_rest_worker_mutex;
+pthread_t g_rest_worker_thread{};
+bool g_rest_worker_joinable = false;
+
+bool rest_job_cancelled(uint32_t gen) noexcept {
+  return g_stack_shutting_down.load(std::memory_order_acquire) ||
+         g_rest_gen.load(std::memory_order_acquire) != gen;
+}
+
+bool rest_wait_ms(uint32_t gen, uint32_t delay_ms) noexcept {
+  if (rest_job_cancelled(gen))
+    return false;
+  std::unique_lock<std::mutex> lock(g_rest_wait_mutex);
+  g_rest_wait_cv.wait_for(lock, std::chrono::milliseconds(delay_ms),
+                          [gen] { return rest_job_cancelled(gen); });
+  return !rest_job_cancelled(gen);
+}
 
 struct RestInjectJob {
   pid_t exec_pid;
@@ -77,7 +100,7 @@ bool toolbox_sprx_loaded(pid_t pid, const char *name) {
 
 bool toolbox_wait_one_sprx(pid_t pid, uint32_t gen, const char *name) {
   for (int i = 0; i < kSprxPollMax; ++i) {
-    if (g_rest_gen.load(std::memory_order_acquire) != gen) {
+    if (rest_job_cancelled(gen)) {
       LOG_DEBUG("rest: sprx wait superseded gen=%u pid=%d name=%s", gen,
                 static_cast<int>(pid), name);
       return false;
@@ -92,7 +115,8 @@ bool toolbox_wait_one_sprx(pid_t pid, uint32_t gen, const char *name) {
                 static_cast<int>(pid), i * 500);
       return true;
     }
-    usleep(kSprxPollUs);
+    if (!rest_wait_ms(gen, kSprxPollUs / 1000))
+      return false;
   }
   LOG_DEBUG("rest: %s still missing pid=%d after %d ms", name,
             static_cast<int>(pid), kSprxPollMax * 500);
@@ -118,7 +142,7 @@ bool toolbox_wait_resume_delay(pid_t pid, uint32_t gen) {
     return true;
 
   for (uint64_t i = 0; i < delay; ++i) {
-    if (g_rest_gen.load(std::memory_order_acquire) != gen) {
+    if (rest_job_cancelled(gen)) {
       LOG_DEBUG("rest: resume delay superseded gen=%u pid=%d", gen,
                 static_cast<int>(pid));
       return false;
@@ -129,10 +153,10 @@ bool toolbox_wait_resume_delay(pid_t pid, uint32_t gen) {
                 static_cast<unsigned long long>(delay));
       return false;
     }
-    sleep(1);
+    if (!rest_wait_ms(gen, 1000))
+      return false;
   }
-  return g_rest_gen.load(std::memory_order_acquire) == gen &&
-         isProcessAlive(pid);
+  return !rest_job_cancelled(gen) && isProcessAlive(pid);
 }
 
 void toolbox_wait_kstuff() {
@@ -258,7 +282,7 @@ void *toolbox_rest_worker(void *arg) {
   delete static_cast<RestInjectJob *>(arg);
   bool resume_delay_applied = false;
   for (int attempt = 0; attempt < kRestRetryMax; ++attempt) {
-    if (g_rest_gen.load(std::memory_order_acquire) != job.gen) {
+    if (rest_job_cancelled(job.gen)) {
       LOG_DEBUG("rest: inject retry superseded gen=%u", job.gen);
       break;
     }
@@ -266,9 +290,11 @@ void *toolbox_rest_worker(void *arg) {
     if (target <= 1) {
       for (int resolve_try = 0; resolve_try < 30 && target <= 1;
            ++resolve_try) {
+        if (rest_job_cancelled(job.gen))
+          return nullptr;
         target = toolbox_live_pid();
-        if (target <= 1) {
-          usleep(1000 * 1000);
+        if (target <= 1 && !rest_wait_ms(job.gen, 1000)) {
+          return nullptr;
         }
       }
     }
@@ -281,7 +307,8 @@ void *toolbox_rest_worker(void *arg) {
     if (attempt + 1 < kRestRetryMax) {
       LOG_DEBUG("rest: inject retry=%d/%d target=%d", attempt + 1,
                 kRestRetryMax - 1, static_cast<int>(target));
-      usleep(kRestRetryDelayUs[attempt]);
+      if (!rest_wait_ms(job.gen, kRestRetryDelayUs[attempt] / 1000))
+        return nullptr;
     }
   }
   LOG_WARN("rest: toolbox recovery exhausted gen=%u requested_pid=%d", job.gen,
@@ -290,9 +317,12 @@ void *toolbox_rest_worker(void *arg) {
 }
 
 void start_rest_inject(pid_t exec_pid) {
+  if (g_stack_shutting_down.load(std::memory_order_acquire))
+    return;
   if (exec_pid > 1 && daemon_power_state_is_sleeping()) {
     toolbox_remember_pid(exec_pid);
     g_toolbox_resume_tracker.note_deferred();
+    resume_recovery_notify_deferred();
     LOG_INFO("rest: defer ShellUI injection during standby pid=%d",
              static_cast<int>(exec_pid));
     return;
@@ -304,11 +334,19 @@ void start_rest_inject(pid_t exec_pid) {
                              ? g_last_shellui.exchange(exec_pid,
                                                        std::memory_order_acq_rel)
                              : g_last_shellui.load(std::memory_order_acquire);
+
+  std::lock_guard<std::mutex> worker_lock(g_rest_worker_mutex);
   const uint32_t gen =
       g_rest_gen.fetch_add(1, std::memory_order_acq_rel) + 1;
+  g_rest_wait_cv.notify_all();
+  if (g_rest_worker_joinable) {
+    (void)pthread_join(g_rest_worker_thread, nullptr);
+    g_rest_worker_joinable = false;
+  }
+
   auto *job = new RestInjectJob{exec_pid, previous, gen};
-  pthread_t thread = nullptr;
-  if (pthread_create(&thread, nullptr, toolbox_rest_worker, job) != 0) {
+  if (pthread_create(&g_rest_worker_thread, nullptr, toolbox_rest_worker,
+                     job) != 0) {
     LOG_ERROR("rest: pthread_create for shellui exec pid=%d failed",
               static_cast<int>(exec_pid));
     delete job;
@@ -316,7 +354,7 @@ void start_rest_inject(pid_t exec_pid) {
     (void)toolbox_inject_rest(exec_pid, previous, gen, resume_delay_applied);
     return;
   }
-  pthread_detach(thread);
+  g_rest_worker_joinable = true;
 }
 
 } // namespace
@@ -327,6 +365,7 @@ void toolbox_on_new_shellui(pid_t pid) {
   if (daemon_power_state_is_sleeping()) {
     toolbox_remember_pid(pid);
     g_toolbox_resume_tracker.note_deferred();
+    resume_recovery_notify_deferred();
     LOG_INFO("rest: NOTE_EXEC during standby; defer ShellUI injection pid=%d",
              static_cast<int>(pid));
     return;
@@ -337,6 +376,7 @@ void toolbox_on_new_shellui(pid_t pid) {
 void toolbox_on_resume() {
   if (daemon_power_state_is_sleeping()) {
     g_toolbox_resume_tracker.note_deferred();
+    resume_recovery_notify_deferred();
     LOG_DEBUG("rest: resume compensation still in standby; defer");
     return;
   }
@@ -354,6 +394,18 @@ void toolbox_on_resume() {
   LOG_INFO("rest: resume compensation scheduling ShellUI pid=%d",
            static_cast<int>(pid));
   start_rest_inject(pid);
+}
+
+void toolbox_inject_stop() noexcept {
+  std::lock_guard<std::mutex> worker_lock(g_rest_worker_mutex);
+  (void)g_rest_gen.fetch_add(1, std::memory_order_acq_rel);
+  g_rest_wait_cv.notify_all();
+  if (g_rest_worker_joinable) {
+    if (!pthread_equal(pthread_self(), g_rest_worker_thread)) {
+      (void)pthread_join(g_rest_worker_thread, nullptr);
+    }
+    g_rest_worker_joinable = false;
+  }
 }
 
 bool toolbox_poll_resume_recovery(bool is_sleeping, bool is_working) noexcept {

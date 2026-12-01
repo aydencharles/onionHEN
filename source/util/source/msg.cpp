@@ -75,32 +75,14 @@ static void handle_ipc_adapt(onion::IpcClientArgs *client, std::string &msg,
   handle_ipc(client, msg, cmd);
 }
 
-static std::atomic_bool g_util_ipc_running{true};
-static std::atomic<int> g_util_ipc_server_fd{-1};
+static onion::IpcServer g_util_ipc_server(UTIL_IPC_SOC, handle_ipc_adapt,
+                                          BREW_UTIL_RETURN_VALUE, "util",
+                                          /*worker_threads=*/2);
 
-static onion::IpcServerOptions g_util_ipc_opts = {
-    UTIL_IPC_SOC,
-    handle_ipc_adapt,
-    BREW_UTIL_RETURN_VALUE,
-    true,
-    "util",
-    &g_util_ipc_running,
-    &g_util_ipc_server_fd,
-};
+bool start_util_ipc_server() { return g_util_ipc_server.start(); }
 
-void *ipc_loop(void *args) {
-  (void)args;
-  return onion::ipc_server_loop(&g_util_ipc_opts);
-}
+void restart_util_ipc_server() { g_util_ipc_server.restart(); }
 
-void restart_util_ipc_server() {
-  onion::ipc_server_restart(&g_util_ipc_opts);
-}
+void stop_util_ipc_server() { g_util_ipc_server.stop(); }
 
-void stop_util_ipc_server() {
-  onion::ipc_server_stop(&g_util_ipc_opts);
-}
-
-bool util_ipc_is_listening() {
-  return g_util_ipc_server_fd.load(std::memory_order_acquire) >= 0;
-}
+bool util_ipc_is_listening() { return g_util_ipc_server.is_listening(); }

@@ -9,9 +9,12 @@
 #include <cerrno>
 #include <cstring>
 #include <deque>
+#include <fcntl.h>
 #include <map>
 #include <mutex>
 #include <pthread.h>
+#include <sys/types.h>
+#include <sys/event.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -54,8 +57,13 @@ private:
   std::map<std::string, std::deque<std::vector<uint8_t>>> by_owner_;
 };
 
+std::mutex g_lifecycle_mutex;
 std::atomic_bool g_running{false};
-std::atomic_bool g_started{false};
+std::atomic_bool g_restart_requested{false};
+bool g_started = false;
+pthread_t g_server_thread{};
+std::mutex g_wake_mutex;
+int g_wake_write = -1;
 std::atomic<int> g_listener{-1};
 std::atomic<int> g_client{-1};
 std::mutex g_publish_mutex;
@@ -186,45 +194,182 @@ void close_client(int expected) {
   }
 }
 
+bool set_bridge_fd_nonblocking_cloexec(int fd) noexcept {
+  const int fl = fcntl(fd, F_GETFL, 0);
+  const int fdfl = fcntl(fd, F_GETFD, 0);
+  return fl >= 0 && fdfl >= 0 && fcntl(fd, F_SETFL, fl | O_NONBLOCK) == 0 &&
+         fcntl(fd, F_SETFD, fdfl | FD_CLOEXEC) == 0;
+}
+
+void wake_bridge_server() noexcept {
+  std::lock_guard<std::mutex> lock(g_wake_mutex);
+  if (g_wake_write >= 0) {
+    const uint8_t b = 1;
+    const ssize_t ignored = write(g_wake_write, &b, sizeof(b));
+    (void)ignored;
+  }
+}
+
 void *server_thread(void *) {
-  while (g_running.load(std::memory_order_acquire)) {
-    const int listener =
-        ipc_network_listen(ONION_SYSTEM_TMP_SHELLUI_PLUGIN_SOCKET);
-    if (listener < 0) {
-      if (!g_running.load(std::memory_order_acquire)) break;
-      LOG_ERROR("[plugin-bridge] listen failed: %s", std::strerror(errno));
-      sleep(1);
-      continue;
+  constexpr uintptr_t kRetryTimerIdent = 1u;
+  constexpr intptr_t kRetryMs = 250;
+
+  const int kq = kqueue();
+  if (kq < 0)
+    return nullptr;
+  int wake_pipe[2] = {-1, -1};
+  if (pipe(wake_pipe) != 0 || !set_bridge_fd_nonblocking_cloexec(wake_pipe[0]) ||
+      !set_bridge_fd_nonblocking_cloexec(wake_pipe[1])) {
+    if (wake_pipe[0] >= 0)
+      close(wake_pipe[0]);
+    if (wake_pipe[1] >= 0)
+      close(wake_pipe[1]);
+    close(kq);
+    return nullptr;
+  }
+  struct kevent wev {};
+  EV_SET(&wev, static_cast<uintptr_t>(wake_pipe[0]), EVFILT_READ,
+         EV_ADD | EV_ENABLE, 0, 0, nullptr);
+  if (kevent(kq, &wev, 1, nullptr, 0, nullptr) != 0) {
+    close(wake_pipe[0]);
+    close(wake_pipe[1]);
+    close(kq);
+    return nullptr;
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_wake_mutex);
+    g_wake_write = wake_pipe[1];
+  }
+
+  int listener = -1;
+  bool retry_armed = false;
+
+  auto close_listener_local = [&]() {
+    if (listener < 0)
+      return;
+    const int old_fd = listener;
+    listener = -1;
+    int expected = old_fd;
+    if (g_listener.compare_exchange_strong(expected, -1)) {
+      (void)shutdown(old_fd, SHUT_RDWR);
+      ipc_network_close(old_fd);
     }
-    g_listener.store(listener, std::memory_order_release);
+  };
+
+  auto arm_retry = [&]() {
+    if (retry_armed)
+      return;
+    struct kevent tev {};
+    EV_SET(&tev, kRetryTimerIdent, EVFILT_TIMER,
+           EV_ADD | EV_ENABLE | EV_ONESHOT, 0, kRetryMs, nullptr);
+    if (kevent(kq, &tev, 1, nullptr, 0, nullptr) == 0)
+      retry_armed = true;
+  };
+
+  auto try_bind = [&]() {
+    if (listener >= 0 || !g_running.load(std::memory_order_acquire))
+      return;
+    const int s = ipc_network_listen(ONION_SYSTEM_TMP_SHELLUI_PLUGIN_SOCKET);
+    if (s < 0) {
+      LOG_ERROR("[plugin-bridge] listen failed: %s", std::strerror(errno));
+      arm_retry();
+      return;
+    }
+    (void)set_bridge_fd_nonblocking_cloexec(s);
+    struct kevent lev {};
+    EV_SET(&lev, static_cast<uintptr_t>(s), EVFILT_READ, EV_ADD | EV_ENABLE, 0,
+           0, nullptr);
+    if (kevent(kq, &lev, 1, nullptr, 0, nullptr) != 0) {
+      ipc_network_close(s);
+      arm_retry();
+      return;
+    }
+    listener = s;
+    g_listener.store(s, std::memory_order_release);
     LOG_INFO("[plugin-bridge] listening on %s",
              ONION_SYSTEM_TMP_SHELLUI_PLUGIN_SOCKET);
-    while (g_running.load(std::memory_order_acquire)) {
-      const int client = ipc_network_accept(listener);
-      if (client < 0) break;
-      if (!attach_client(client)) {
-        ipc_network_close(client);
+  };
+
+  try_bind();
+
+  struct kevent events[8]{};
+  while (g_running.load(std::memory_order_acquire)) {
+    const int n = kevent(kq, nullptr, 0, events, 8, nullptr);
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      break;
+    }
+    for (int i = 0; i < n && g_running.load(std::memory_order_acquire); ++i) {
+      const struct kevent &ev = events[i];
+      if (ev.filter == EVFILT_TIMER && ev.ident == kRetryTimerIdent) {
+        retry_armed = false;
+        try_bind();
         continue;
       }
-      LOG_INFO("[plugin-bridge] ShellUI connected");
-      serve_client(client);
-      close_client(client);
-      LOG_INFO("[plugin-bridge] ShellUI disconnected");
+      if (ev.filter != EVFILT_READ)
+        continue;
+      const int fd = static_cast<int>(ev.ident);
+      if (fd == wake_pipe[0]) {
+        uint8_t scratch[32];
+        while (read(wake_pipe[0], scratch, sizeof(scratch)) > 0) {
+        }
+        if (g_restart_requested.exchange(false, std::memory_order_acq_rel) &&
+            g_running.load(std::memory_order_acquire)) {
+          close_listener_local();
+          try_bind();
+        }
+        continue;
+      }
+      if (fd == listener) {
+        if (ev.flags & (EV_EOF | EV_ERROR)) {
+          close_listener_local();
+          if (g_running.load(std::memory_order_acquire))
+            arm_retry();
+          continue;
+        }
+        const int client = accept(listener, nullptr, nullptr);
+        if (client < 0)
+          continue;
+        /* Clear inherited O_NONBLOCK for framed ShellUI stream. */
+        const int fl = fcntl(client, F_GETFL, 0);
+        if (fl >= 0)
+          (void)fcntl(client, F_SETFL, fl & ~O_NONBLOCK);
+        if (!attach_client(client)) {
+          ipc_network_close(client);
+          continue;
+        }
+        LOG_INFO("[plugin-bridge] ShellUI connected");
+        serve_client(client);
+        close_client(client);
+        LOG_INFO("[plugin-bridge] ShellUI disconnected");
+      }
     }
-    int expected = listener;
-    if (g_listener.compare_exchange_strong(expected, -1))
-      ipc_network_close(listener);
-    if (g_running.load(std::memory_order_acquire)) sleep(1);
+
+    if (listener >= 0 && g_listener.load(std::memory_order_acquire) < 0 &&
+        g_running.load(std::memory_order_acquire)) {
+      listener = -1;
+      try_bind();
+    }
   }
-  g_started.store(false, std::memory_order_release);
+
+  close_listener_local();
+  {
+    std::lock_guard<std::mutex> lock(g_wake_mutex);
+    g_wake_write = -1;
+  }
+  close(wake_pipe[0]);
+  close(wake_pipe[1]);
+  close(kq);
   return nullptr;
 }
 
 } // namespace
 
 bool start(plugin_ui::ProtocolBroker &broker, plugin_ui::Registry &registry) {
-  bool expected = false;
-  if (!g_started.compare_exchange_strong(expected, true)) return true;
+  std::lock_guard<std::mutex> lock(g_lifecycle_mutex);
+  if (g_started)
+    return true;
   {
     std::lock_guard<std::mutex> publish_lock(g_publish_mutex);
     std::lock_guard<std::mutex> snap_lock(g_snapshot_mutex);
@@ -234,30 +379,41 @@ bool start(plugin_ui::ProtocolBroker &broker, plugin_ui::Registry &registry) {
   g_broker = &broker;
   broker.set_snapshot_sink(publish_snapshot, nullptr);
   publish_snapshot(registry.snapshot(), nullptr);
+  g_restart_requested.store(false, std::memory_order_release);
   g_running.store(true, std::memory_order_release);
-  pthread_t thread{};
-  if (pthread_create(&thread, nullptr, server_thread, nullptr) != 0) {
+  if (pthread_create(&g_server_thread, nullptr, server_thread, nullptr) != 0) {
     g_running.store(false, std::memory_order_release);
-    g_started.store(false, std::memory_order_release);
     broker.set_snapshot_sink(nullptr, nullptr);
     return false;
   }
-  pthread_detach(thread);
+  g_started = true;
   return true;
 }
 
 void stop() {
+  std::lock_guard<std::mutex> lock(g_lifecycle_mutex);
+  if (!g_started)
+    return;
   g_running.store(false, std::memory_order_release);
-  if (g_broker) g_broker->set_snapshot_sink(nullptr, nullptr);
+  if (g_broker)
+    g_broker->set_snapshot_sink(nullptr, nullptr);
   ipc_release_listen_fd(&g_listener);
   shutdown_client();
+  wake_bridge_server();
+  if (!pthread_equal(pthread_self(), g_server_thread)) {
+    (void)pthread_join(g_server_thread, nullptr);
+  }
   unlink(ONION_SYSTEM_TMP_SHELLUI_PLUGIN_SOCKET);
+  g_started = false;
 }
 
 void restart() {
-  if (!g_running.load(std::memory_order_acquire)) return;
+  if (!g_running.load(std::memory_order_acquire))
+    return;
   ipc_release_listen_fd(&g_listener);
   shutdown_client();
+  g_restart_requested.store(true, std::memory_order_release);
+  wake_bridge_server();
 }
 
 void serve_connected_client(int client, plugin_ui::ProtocolBroker &broker,

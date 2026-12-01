@@ -11,7 +11,7 @@ namespace onion::ipc {
 
 void RequestContext::flush_reply(const Reply &reply) const {
   if (on_reply) {
-    on_reply(reply);
+    on_reply(client, command, reply);
   }
   if (client && client->socket >= 0) {
     ipc_reply_status(client->socket, reply_cmd, reply.status, reply.body,
@@ -105,7 +105,7 @@ void CommandRouter::dispatch(IpcClientArgs *client, DaemonCommands cmd,
     return;
   }
   if (hooks_.on_reply) {
-    hooks_.on_reply(reply);
+    hooks_.on_reply(client, cmd, reply);
   }
   if (client && client->socket >= 0) {
     ipc_reply_status(client->socket, reply_cmd_, reply.status, reply.body,

@@ -192,7 +192,8 @@ int g_reply_error_hits = 0;
 
 void on_test_malformed_json(DaemonCommands) { ++g_malformed_json_hits; }
 void on_test_unknown_cmd(DaemonCommands) { ++g_unknown_cmd_hits; }
-void on_test_reply(const onion::ipc::Reply &r) {
+void on_test_reply(onion::IpcClientArgs *, DaemonCommands,
+                   const onion::ipc::Reply &r) {
   if (r.status != IPC_Ret::NO_ERROR)
     ++g_reply_error_hits;
 }

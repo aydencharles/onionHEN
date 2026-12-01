@@ -86,11 +86,13 @@ public:
         id.process_name = proc_name;
       }
       coordinator_.on_big_app_started(std::move(id));
+      fps_sampler_notify_state_changed();
       break;
     }
     case onion::lifecycle::EventType::BigAppExited:
       coordinator_.on_big_app_exited(event.app.pid, event.app.app_id,
                                      event.app.title_id);
+      fps_sampler_notify_state_changed();
       break;
     }
     return true;

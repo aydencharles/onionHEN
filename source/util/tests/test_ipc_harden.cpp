@@ -356,6 +356,131 @@ static int test_ipc_single_layer_wire_and_binary_roundtrip(void) {
   return 0;
 }
 
+namespace {
+void record_per_client_last_ret(onion::IpcClientArgs *client, DaemonCommands cmd,
+                                const onion::ipc::Reply &reply) {
+  if (client && cmd != BREW_LAST_RET) {
+    client->last_error = (reply.status != IPC_Ret::NO_ERROR) ? -1 : 0;
+  }
+}
+
+onion::ipc::Reply last_ret_probe_ping(const onion::ipc::RequestContext &) {
+  return onion::ipc::Reply::ok("pong");
+}
+
+onion::ipc::Reply last_ret_probe_op(const onion::ipc::RequestContext &ctx) {
+  const cJSON *fail = cJSON_GetObjectItemCaseSensitive(ctx.json, "fail");
+  if (cJSON_IsTrue(fail))
+    return onion::ipc::Reply::failed("op_failed");
+  const cJSON *sleep_ms = cJSON_GetObjectItemCaseSensitive(ctx.json, "sleep_ms");
+  if (cJSON_IsNumber(sleep_ms) && sleep_ms->valueint > 0)
+    usleep(static_cast<useconds_t>(sleep_ms->valueint) * 1000u);
+  return onion::ipc::Reply::ok("op_ok");
+}
+
+onion::ipc::Reply last_ret_probe_query(const onion::ipc::RequestContext &ctx) {
+  const int last = ctx.client ? ctx.client->last_error : 0;
+  return last != 0 ? onion::ipc::Reply::failed("1")
+                   : onion::ipc::Reply::ok("0");
+}
+
+void isolated_last_ret_handler(onion::IpcClientArgs *client, std::string &msg,
+                               DaemonCommands cmd) {
+  using onion::ipc::CommandRouter;
+  using onion::ipc::PayloadKind;
+  using onion::ipc::RouteEntry;
+
+  static const CommandRouter router = [] {
+    CommandRouter r(BREW_RETURN_VALUE,
+                    {.on_malformed_json = nullptr,
+                     .on_unknown_command = nullptr,
+                     .on_reply = record_per_client_last_ret});
+    static constexpr RouteEntry kRoutes[] = {
+        {BREW_TEST_CONNECTION, PayloadKind::None, last_ret_probe_ping, "ping"},
+        {BREW_STAT_CMD, PayloadKind::Json, last_ret_probe_op, "op"},
+        {BREW_LAST_RET, PayloadKind::None, last_ret_probe_query, "last_ret"},
+    };
+    (void)r.register_routes(kRoutes);
+    return r;
+  }();
+
+  router.dispatch(client, cmd,
+                  std::span<const uint8_t>(
+                      reinterpret_cast<const uint8_t *>(msg.data()),
+                      msg.size()));
+}
+} // namespace
+
+static int test_ipc_per_connection_last_ret_and_worker_concurrency(void) {
+  char sock_path[96] = {};
+  std::snprintf(sock_path, sizeof(sock_path), "/tmp/oh_lastret_%d.sock",
+                static_cast<int>(getpid()));
+  (void)unlink(sock_path);
+
+  onion::IpcServer server(sock_path, isolated_last_ret_handler,
+                          BREW_RETURN_VALUE, "test-crit-kq",
+                          /*worker_threads=*/2);
+  TEST_ASSERT_TRUE(server.start());
+  for (int i = 0; i < 100 && !server.is_listening(); ++i)
+    usleep(5 * 1000);
+  TEST_ASSERT_TRUE(server.is_listening());
+
+  IPC_Client client_a(sock_path, /*util_daemon=*/false, /*recv_timeout_ms=*/2000);
+  IPC_Client client_b(sock_path, /*util_daemon=*/false, /*recv_timeout_ms=*/2000);
+
+  /* Client A fails an operation -> last_error = -1 on Client A's socket. */
+  std::string out_a;
+  TEST_ASSERT_TRUE(
+      !client_a.ipc_send_command(BREW_STAT_CMD, out_a, "{\"fail\":true}"));
+  TEST_ASSERT_STREQ("op_failed", out_a.c_str());
+
+  /* Client B succeeds multiple operations -> must NOT clobber Client A! */
+  for (int i = 0; i < 5; ++i) {
+    std::string out_b;
+    TEST_ASSERT_TRUE(
+        client_b.ipc_send_command(BREW_STAT_CMD, out_b, "{\"fail\":false}"));
+    TEST_ASSERT_STREQ("op_ok", out_b.c_str());
+  }
+
+  /* Verify per-connection BREW_LAST_RET isolation. */
+  std::string ret_a;
+  TEST_ASSERT_TRUE(!client_a.ipc_send_command(BREW_LAST_RET, ret_a));
+  TEST_ASSERT_STREQ("1", ret_a.c_str());
+
+  std::string ret_b;
+  TEST_ASSERT_TRUE(client_b.ipc_send_command(BREW_LAST_RET, ret_b));
+  TEST_ASSERT_STREQ("0", ret_b.c_str());
+
+  /* Verify worker-pool concurrency: slow command on A doesn't block probe on B. */
+  struct SlowCallCtx {
+    IPC_Client *client;
+    bool ok = false;
+  } slow_ctx{&client_a, false};
+  pthread_t slow_thr{};
+  TEST_ASSERT_EQ_INT(
+      0, pthread_create(
+             &slow_thr, nullptr,
+             +[](void *p) -> void * {
+               auto *c = static_cast<SlowCallCtx *>(p);
+               std::string s;
+               c->ok = c->client->ipc_send_command(BREW_STAT_CMD, s,
+                                                   "{\"sleep_ms\":120}");
+               return nullptr;
+             },
+             &slow_ctx));
+  usleep(20 * 1000);
+  std::string fast_probe;
+  TEST_ASSERT_TRUE(
+      client_b.ipc_send_command(BREW_TEST_CONNECTION, fast_probe));
+  TEST_ASSERT_STREQ("pong", fast_probe.c_str());
+  TEST_ASSERT_EQ_INT(0, pthread_join(slow_thr, nullptr));
+  TEST_ASSERT_TRUE(slow_ctx.ok);
+
+  server.stop();
+  TEST_ASSERT_TRUE(!server.is_running());
+  return 0;
+}
+
 extern "C" int test_ipc_harden_suite(void) {
   int failures = 0;
   failures += onion_test_run("ipc_json_escape", test_json_escape_quotes_and_slash);
@@ -366,5 +491,8 @@ extern "C" int test_ipc_harden_suite(void) {
                              test_ipc_request_id_mismatch_drops_socket_and_recovers);
   failures += onion_test_run("ipc_single_layer_wire_and_binary_roundtrip",
                              test_ipc_single_layer_wire_and_binary_roundtrip);
+  failures += onion_test_run(
+      "ipc_per_connection_last_ret_and_worker_concurrency",
+      test_ipc_per_connection_last_ret_and_worker_concurrency);
   return failures;
 }

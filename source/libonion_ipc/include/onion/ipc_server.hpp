@@ -20,6 +20,8 @@ along with this program; see the file COPYING. If not, see
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
+#include <pthread.h>
 #include <span>
 #include <string>
 #include <string_view>
@@ -44,6 +46,7 @@ struct IpcClientArgs {
   int socket = -1;
   int cl_nmb = 0;
   uint32_t request_id = 0;
+  int last_error = 0;
 };
 
 using IpcCommandHandler = void (*)(IpcClientArgs *client, std::string &msg,
@@ -117,6 +120,9 @@ struct IpcServerOptions {
   //    down; accept() then returns and the loop re-listens on a fresh socket.
   std::atomic_bool *running = nullptr;
   std::atomic<int> *server_fd = nullptr;
+  // Bounded joinable worker pool size for executing assembled RPC frames while
+  // kqueue multiplexes listener + idle/reading client sockets (0 = inline).
+  size_t worker_threads = 2;
 };
 
 // pthread-compatible entry: arg must be IpcServerOptions* with static lifetime.
@@ -140,6 +146,40 @@ void ipc_release_listen_fd(std::atomic<int> *fd);
  * running. Used after a rest-mode resume, when the old socket may be dead.
  */
 void ipc_server_restart(IpcServerOptions *opts);
+
+/**
+ * Managed Unix IPC server with symmetric start() / stop() (pthread_join)
+ * contract backed by kqueue multiplexing + bounded joinable workers.
+ */
+class IpcServer final {
+public:
+  IpcServer(const char *socket_path, IpcCommandHandler handler,
+            DaemonCommands reply_cmd, const char *tag = "ipc",
+            size_t worker_threads = 2) noexcept;
+  ~IpcServer();
+
+  IpcServer(const IpcServer &) = delete;
+  IpcServer &operator=(const IpcServer &) = delete;
+
+  bool start() noexcept;
+  void stop() noexcept;
+  void restart() noexcept;
+
+  bool is_running() const noexcept {
+    return running_.load(std::memory_order_acquire);
+  }
+  bool is_listening() const noexcept {
+    return server_fd_.load(std::memory_order_acquire) >= 0;
+  }
+
+private:
+  mutable std::mutex lifecycle_mutex_;
+  std::atomic_bool running_{false};
+  std::atomic<int> server_fd_{-1};
+  IpcServerOptions opts_{};
+  pthread_t thread_{};
+  bool started_ = false;
+};
 
 } // namespace onion
 

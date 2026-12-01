@@ -26,6 +26,8 @@ along with this program; see the file COPYING. If not, see
 #include <cstdint>
 #include <csignal>
 #include <cstring>
+#include <sys/types.h>
+#include <sys/event.h>
 #include <sys/_pthreadtypes.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -48,8 +50,7 @@ extern "C" {
 }
 
 onion::SettingsStore g_settings;
-void start_ip_thread(void);
-void* ipc_loop(void* args);
+void poll_network_ip_change(void);
 bool shellui_patch(void);
 
 void* __stack_chk_guard = (void*)0xdeadbeef;
@@ -133,8 +134,6 @@ int main(void) {
     /* Raw elfldr uploads default to "payload.elf"; publish our stable name. */
     (void)syscall(SYS_thr_set_name, -1, "onion_util.elf");
 
-    pthread_t ipc_server = 0;
-    
     sceNetCtlInit();
     sceUserServiceInitialize(NULL);
     onion_log_configure(
@@ -168,13 +167,10 @@ int main(void) {
     LOG_INFO("=========== starting OnionHEN Utilities... ===========");
 
     load_settings();
+    poll_network_ip_change();
 
-    start_ip_thread();
-    const int ipc_start_result =
-        pthread_create(&ipc_server, NULL, ipc_loop, NULL);
-    if (ipc_start_result != 0) {
-        LOG_ERROR("failed to start utility IPC server thread rc=%d",
-                  ipc_start_result);
+    if (!start_util_ipc_server()) {
+        LOG_ERROR("failed to start utility IPC server");
         onion_ready_clear(ONION_READY_UTIL);
         return 1;
     }
@@ -199,21 +195,48 @@ int main(void) {
     LOG_INFO("Initializing cheat engine...");
     onion::cheats::CheatService::instance().ensure_dir();
 
-    unsigned lang_poll_ticks = 0;
-    for (;;) {
-        if (g_ipc_rebind_requested != 0) {
-            g_ipc_rebind_requested = 0;
-            LOG_INFO("rest: rebinding utility IPC listener on SIGUSR1");
-            restart_util_ipc_server();
-        }
-        if (++lang_poll_ticks >= 5u) {
-            lang_poll_ticks = 0;
-            const int ui_lang = g_settings.snapshot().ui_lang;
-            if (ui_lang == 0 && util_refresh_system_language()) {
-                util_apply_ui_language(0);
+    const int kq = kqueue();
+    if (kq >= 0) {
+        constexpr uintptr_t kIpTimerIdent = 1u;
+        constexpr uintptr_t kLangTimerIdent = 2u;
+        struct kevent changes[3]{};
+        EV_SET(&changes[0], SIGUSR1, EVFILT_SIGNAL, EV_ADD | EV_ENABLE, 0, 0,
+               nullptr);
+        EV_SET(&changes[1], kIpTimerIdent, EVFILT_TIMER, EV_ADD | EV_ENABLE, 0,
+               2000, nullptr);
+        EV_SET(&changes[2], kLangTimerIdent, EVFILT_TIMER, EV_ADD | EV_ENABLE,
+               0, 5000, nullptr);
+        (void)kevent(kq, changes, 3, nullptr, 0, nullptr);
+
+        struct kevent events[8]{};
+        for (;;) {
+            if (g_ipc_rebind_requested != 0) {
+                g_ipc_rebind_requested = 0;
+                LOG_INFO("rest: rebinding utility IPC listener on SIGUSR1");
+                restart_util_ipc_server();
+            }
+            const int n = kevent(kq, nullptr, 0, events, 8, nullptr);
+            if (n < 0) {
+                continue;
+            }
+            for (int i = 0; i < n; ++i) {
+                if (events[i].filter == EVFILT_SIGNAL &&
+                    events[i].ident == SIGUSR1) {
+                    g_ipc_rebind_requested = 0;
+                    LOG_INFO("rest: rebinding utility IPC listener on SIGUSR1");
+                    restart_util_ipc_server();
+                } else if (events[i].filter == EVFILT_TIMER &&
+                           events[i].ident == kIpTimerIdent) {
+                    poll_network_ip_change();
+                } else if (events[i].filter == EVFILT_TIMER &&
+                           events[i].ident == kLangTimerIdent) {
+                    const int ui_lang = g_settings.snapshot().ui_lang;
+                    if (ui_lang == 0 && util_refresh_system_language()) {
+                        util_apply_ui_language(0);
+                    }
+                }
             }
         }
-        sleep(1);
     }
 
     return 0;

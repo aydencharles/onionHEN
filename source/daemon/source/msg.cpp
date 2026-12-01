@@ -1,180 +1,277 @@
-/* Copyright (C) 2025 OnionHEN / LightningMods */
+/* Copyright (C) 2025-2026 OnionHEN / LightningMods
+ *
+ * Crit Unix IPC server lifecycle (joinable IpcServer) + kqueue EVFILT_READ LAN
+ * control TCP :9048 listener + stack shutdown wakeup latch.
+ */
 
+#include "daemon_housekeeping.hpp"
 #include "daemon_ops.hpp"
-#include <onion/platform.h>
-#include <onion/ipc_server.hpp>
+
 #include <msg.hpp>
-#include <string>
+#include <onion/ipc_server.hpp>
+#include <onion/platform.h>
 
 #include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
 #include <atomic>
+#include <condition_variable>
 #include <cstring>
 #include <errno.h>
+#include <fcntl.h>
 #include <mutex>
+#include <netinet/in.h>
+#include <poll.h>
+#include <string>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
 
 std::atomic_bool is_handler_enabled{true};
 std::atomic_bool g_stack_shutting_down{false};
 
-static void handle_ipc_adapt(onion::IpcClientArgs *client, std::string &msg,
-                             DaemonCommands cmd) {
+namespace {
+
+void handle_ipc_adapt(onion::IpcClientArgs *client, std::string &msg,
+                      DaemonCommands cmd) {
   handle_ipc(client, msg, cmd);
 }
 
-static std::atomic_bool g_crit_ipc_running{true};
-static std::atomic<int> g_crit_ipc_server_fd{-1};
+onion::IpcServer g_crit_ipc_server(CRIT_IPC_SOC, handle_ipc_adapt,
+                                   BREW_RETURN_VALUE, "crit",
+                                   /*worker_threads=*/2);
 
-static onion::IpcServerOptions g_crit_ipc_opts = {
-    CRIT_IPC_SOC,
-    handle_ipc_adapt,
-    BREW_RETURN_VALUE,
-    true,
-    "crit",
-    &g_crit_ipc_running,
-    &g_crit_ipc_server_fd,
+std::mutex g_shutdown_mutex;
+std::condition_variable g_shutdown_cv;
+bool g_shutdown_requested = false;
+
+constexpr uint32_t kControlTcpRetryMs = 500;
+constexpr int kControlTcpRecvTimeoutMs = 500;
+
+struct ControlTcpState {
+  onion::lifecycle::KqueueReactor *reactor = nullptr;
+  std::atomic<int> listen_fd{-1};
 };
 
-void *ipc_loop(void *args) {
-  (void)args;
-  return onion::ipc_server_loop(&g_crit_ipc_opts);
+ControlTcpState g_ctrl_tcp;
+
+void set_nonblocking_cloexec(int fd) noexcept {
+  const int fl = fcntl(fd, F_GETFL, 0);
+  const int fdfl = fcntl(fd, F_GETFD, 0);
+  if (fl >= 0)
+    (void)fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+  if (fdfl >= 0)
+    (void)fcntl(fd, F_SETFD, fdfl | FD_CLOEXEC);
 }
 
-void restart_crit_ipc_server() {
-  onion::ipc_server_restart(&g_crit_ipc_opts);
+bool read_exact_bounded(int fd, void *buf, size_t len, int timeout_ms) {
+  auto *out = static_cast<uint8_t *>(buf);
+  size_t got = 0;
+  while (got < len) {
+    struct pollfd pfd {};
+    pfd.fd = fd;
+    pfd.events = POLLIN;
+    const int prc = poll(&pfd, 1, timeout_ms);
+    if (prc <= 0)
+      return false;
+    const ssize_t n = recv(fd, out + got, len - got, MSG_DONTWAIT);
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      return false;
+    }
+    if (n == 0)
+      return false;
+    got += static_cast<size_t>(n);
+  }
+  return true;
 }
 
-void stop_crit_ipc_server() {
-  onion::ipc_server_stop(&g_crit_ipc_opts);
+void close_control_listener_on_reactor(ControlTcpState *self) {
+  if (!self)
+    return;
+  const int old_fd = self->listen_fd.exchange(-1, std::memory_order_acq_rel);
+  if (old_fd >= 0) {
+    if (self->reactor) {
+      self->reactor->remove_read_watch(old_fd);
+    }
+    (void)shutdown(old_fd, SHUT_RDWR);
+    onion::ipc_network_close(old_fd);
+  }
 }
 
-bool crit_ipc_is_listening() {
-  return g_crit_ipc_server_fd.load(std::memory_order_acquire) >= 0;
+void on_control_tcp_readable(int fd, int64_t, uint16_t flags, void *opaque);
+void on_control_tcp_retry_timer(uintptr_t, void *opaque);
+
+void try_bind_control_tcp(ControlTcpState *self) {
+  if (!self || !self->reactor ||
+      !is_handler_enabled.load(std::memory_order_acquire) ||
+      g_stack_shutting_down.load(std::memory_order_acquire)) {
+    return;
+  }
+  if (self->listen_fd.load(std::memory_order_acquire) >= 0) {
+    return;
+  }
+
+  const int s = socket(AF_INET, SOCK_STREAM, 0);
+  if (s < 0) {
+    LOG_ERROR("control_tcp: socket failed: %s", strerror(errno));
+    (void)self->reactor->set_oneshot_timer(
+        onion::daemon::housekeeping::kTimerControlTcpRetry, kControlTcpRetryMs,
+        on_control_tcp_retry_timer, self);
+    return;
+  }
+  set_nonblocking_cloexec(s);
+  const int yes = 1;
+  (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_ANY);
+  addr.sin_port = htons(ONION_CTRL_TCP_PORT);
+  if (bind(s, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0 ||
+      listen(s, 2) < 0) {
+    LOG_ERROR("control_tcp: bind/listen :%d failed: %s", ONION_CTRL_TCP_PORT,
+              strerror(errno));
+    close(s);
+    (void)self->reactor->set_oneshot_timer(
+        onion::daemon::housekeeping::kTimerControlTcpRetry, kControlTcpRetryMs,
+        on_control_tcp_retry_timer, self);
+    return;
+  }
+
+  if (!self->reactor->set_read_watch(s, on_control_tcp_readable, self)) {
+    close(s);
+    (void)self->reactor->set_oneshot_timer(
+        onion::daemon::housekeeping::kTimerControlTcpRetry, kControlTcpRetryMs,
+        on_control_tcp_retry_timer, self);
+    return;
+  }
+
+  self->listen_fd.store(s, std::memory_order_release);
+  LOG_INFO("control_tcp: listening on 0.0.0.0:%d (PC shutdown)",
+           ONION_CTRL_TCP_PORT);
 }
 
-/**
- * PC control: TCP :9048
- * Frame (little-endian):
- *   u32 magic = ONION_CTRL_TCP_MAGIC (0x4F4E494F 'ONIO')
- *   u32 cmd   = ONION_CTRL_TCP_CMD_SHUTDOWN (1)
- * Reply: 1 byte 0 = accepted, then daemon shuts the stack down.
- *
- * The listener self-heals: if accept() fails (socket dead after a standby
- * resume, or restart_crit_tcp requested), the port is re-bound.
- */
-static std::atomic<int> g_ctrl_fd{-1};
-static std::mutex g_ctrl_client_mutex;
-static int g_ctrl_client_fd = -1;
-
-static void ctrl_client_set(int client) {
-  std::lock_guard<std::mutex> lock(g_ctrl_client_mutex);
-  g_ctrl_client_fd = client;
+void on_control_tcp_retry_timer(uintptr_t, void *opaque) {
+  try_bind_control_tcp(static_cast<ControlTcpState *>(opaque));
 }
 
-static void ctrl_client_close(int client) {
-  std::lock_guard<std::mutex> lock(g_ctrl_client_mutex);
-  if (g_ctrl_client_fd == client)
-    g_ctrl_client_fd = -1;
-  (void)shutdown(client, SHUT_RDWR);
-  onion::ipc_network_close(client);
+void on_control_tcp_readable(int fd, int64_t, uint16_t flags, void *opaque) {
+  auto *self = static_cast<ControlTcpState *>(opaque);
+  if (!self || fd != self->listen_fd.load(std::memory_order_acquire))
+    return;
+
+  if (flags & (EV_EOF | EV_ERROR)) {
+    close_control_listener_on_reactor(self);
+    if (self->reactor && is_handler_enabled.load(std::memory_order_acquire)) {
+      (void)self->reactor->set_oneshot_timer(
+          onion::daemon::housekeeping::kTimerControlTcpRetry,
+          kControlTcpRetryMs, on_control_tcp_retry_timer, self);
+    }
+    return;
+  }
+
+  while (true) {
+    const int client = accept(fd, nullptr, nullptr);
+    if (client < 0) {
+      if (errno == EINTR)
+        continue;
+      if (errno == EAGAIN || errno == EWOULDBLOCK)
+        return;
+      LOG_WARN("control_tcp: accept failed (%s); re-listening", strerror(errno));
+      close_control_listener_on_reactor(self);
+      if (self->reactor && is_handler_enabled.load(std::memory_order_acquire)) {
+        (void)self->reactor->set_oneshot_timer(
+            onion::daemon::housekeeping::kTimerControlTcpRetry,
+            kControlTcpRetryMs, on_control_tcp_retry_timer, self);
+      }
+      return;
+    }
+
+    set_nonblocking_cloexec(client);
+    uint32_t frame[2] = {0, 0};
+    if (read_exact_bounded(client, frame, sizeof(frame),
+                           kControlTcpRecvTimeoutMs) &&
+        frame[0] == ONION_CTRL_TCP_MAGIC &&
+        frame[1] == ONION_CTRL_TCP_CMD_SHUTDOWN) {
+      const uint8_t ok = 0;
+      (void)send(client, &ok, 1, MSG_NOSIGNAL);
+      (void)shutdown(client, SHUT_RDWR);
+      onion::ipc_network_close(client);
+      close_control_listener_on_reactor(self);
+      LOG_INFO("control_tcp: SHUTDOWN from LAN client");
+      daemon_request_stack_shutdown();
+      return;
+    }
+
+    const uint8_t err = 1;
+    (void)send(client, &err, 1, MSG_NOSIGNAL);
+    (void)shutdown(client, SHUT_RDWR);
+    onion::ipc_network_close(client);
+  }
 }
 
-/** Re-bind the TCP :9048 listener (called after a standby resume). */
+void on_control_tcp_restart_task(void *opaque) {
+  auto *self = static_cast<ControlTcpState *>(opaque);
+  if (!self)
+    return;
+  close_control_listener_on_reactor(self);
+  try_bind_control_tcp(self);
+}
+
+} // namespace
+
+bool start_crit_ipc_server() { return g_crit_ipc_server.start(); }
+
+void restart_crit_ipc_server() { g_crit_ipc_server.restart(); }
+
+void stop_crit_ipc_server() { g_crit_ipc_server.stop(); }
+
+bool crit_ipc_is_listening() { return g_crit_ipc_server.is_listening(); }
+
+void control_tcp_attach(onion::lifecycle::KqueueReactor &reactor) noexcept {
+  g_ctrl_tcp.reactor = &reactor;
+  (void)reactor.post(on_control_tcp_restart_task, &g_ctrl_tcp);
+}
+
+void control_tcp_detach(onion::lifecycle::KqueueReactor &reactor) noexcept {
+  reactor.cancel_timer(onion::daemon::housekeeping::kTimerControlTcpRetry);
+  close_control_listener_on_reactor(&g_ctrl_tcp);
+  if (g_ctrl_tcp.reactor == &reactor) {
+    g_ctrl_tcp.reactor = nullptr;
+  }
+}
+
 void control_tcp_restart() {
-  LOG_DEBUG("rest: control_tcp_restart fd=%d", g_ctrl_fd.load());
-  {
-    /* Shutdown only; control_tcp_loop owns close(client) to prevent FD reuse
-     * while recv()/send() is in flight. */
-    std::lock_guard<std::mutex> lock(g_ctrl_client_mutex);
-    if (g_ctrl_client_fd >= 0)
-      (void)shutdown(g_ctrl_client_fd, SHUT_RDWR);
+  LOG_DEBUG("rest: control_tcp_restart fd=%d",
+            g_ctrl_tcp.listen_fd.load(std::memory_order_acquire));
+  if (g_ctrl_tcp.reactor && g_ctrl_tcp.reactor->is_running()) {
+    (void)g_ctrl_tcp.reactor->post(on_control_tcp_restart_task, &g_ctrl_tcp);
+  } else {
+    close_control_listener_on_reactor(&g_ctrl_tcp);
   }
-  onion::ipc_release_listen_fd(&g_ctrl_fd);
 }
 
-bool control_tcp_is_listening() { return g_ctrl_fd.load() >= 0; }
+bool control_tcp_is_listening() {
+  return g_ctrl_tcp.listen_fd.load(std::memory_order_acquire) >= 0;
+}
 
-void *control_tcp_loop(void *args) {
-  (void)args;
-  while (is_handler_enabled.load(std::memory_order_acquire)) {
-    int s = socket(AF_INET, SOCK_STREAM, 0);
-    if (s < 0) {
-      LOG_ERROR("control_tcp: socket failed: %s", strerror(errno));
-      if (!is_handler_enabled.load(std::memory_order_acquire))
-        break;
-      usleep(500000);
-      continue;
-    }
-    int yes = 1;
-    (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
-
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = htons(ONION_CTRL_TCP_PORT);
-    if (bind(s, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
-      LOG_ERROR("control_tcp: bind :%d failed: %s", ONION_CTRL_TCP_PORT,
-               strerror(errno));
-      LOG_DEBUG("rest: control_tcp bind failed errno=%d, retry", errno);
-      close(s);
-      if (!is_handler_enabled.load(std::memory_order_acquire))
-        break;
-      usleep(500000);
-      continue;
-    }
-    if (listen(s, 2) < 0) {
-      LOG_ERROR("control_tcp: listen failed: %s", strerror(errno));
-      close(s);
-      if (!is_handler_enabled.load(std::memory_order_acquire))
-        break;
-      usleep(500000);
-      continue;
-    }
-    g_ctrl_fd.store(s);
-    LOG_INFO("control_tcp: listening on 0.0.0.0:%d (PC shutdown)",
-             ONION_CTRL_TCP_PORT);
-
-    while (is_handler_enabled.load(std::memory_order_acquire)) {
-      int client = accept(s, nullptr, nullptr);
-      if (client < 0) {
-        LOG_DEBUG("rest: control_tcp accept failed errno=%d (%s)", errno,
-                  strerror(errno));
-        break;  // listener shut down for a restart, or a transient error
-      }
-
-      ctrl_client_set(client);
-      struct timeval recv_timeout{};
-      recv_timeout.tv_sec = 2;
-      (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &recv_timeout,
-                       sizeof(recv_timeout));
-
-      uint32_t frame[2] = {0, 0};
-      ssize_t n = recv(client, frame, sizeof(frame), MSG_WAITALL);
-      if (n == static_cast<ssize_t>(sizeof(frame)) &&
-          frame[0] == ONION_CTRL_TCP_MAGIC &&
-          frame[1] == ONION_CTRL_TCP_CMD_SHUTDOWN) {
-        const uint8_t ok = 0;
-        (void)send(client, &ok, 1, MSG_NOSIGNAL);
-        ctrl_client_close(client);
-        onion::ipc_release_listen_fd(&g_ctrl_fd);
-        LOG_INFO("control_tcp: SHUTDOWN from LAN client");
-        usleep(100 * 1000);
-        cmd_shutdown_onion_stack();
-        /* noreturn */
-      }
-
-      const uint8_t err = 1;
-      (void)send(client, &err, 1, MSG_NOSIGNAL);
-      ctrl_client_close(client);
-    }
-
-    onion::ipc_release_listen_fd(&g_ctrl_fd);
-    if (!is_handler_enabled.load(std::memory_order_acquire))
-      break;
-    LOG_WARN("control_tcp: accept failed; re-listening");
-    usleep(500000);
+void daemon_request_stack_shutdown() noexcept {
+  g_stack_shutting_down.store(true, std::memory_order_release);
+  is_handler_enabled.store(false, std::memory_order_release);
+  {
+    std::lock_guard<std::mutex> lock(g_shutdown_mutex);
+    g_shutdown_requested = true;
   }
-  return nullptr;
+  g_shutdown_cv.notify_all();
+}
+
+void daemon_wait_for_stack_shutdown() noexcept {
+  std::unique_lock<std::mutex> lock(g_shutdown_mutex);
+  g_shutdown_cv.wait(lock, [] {
+    return g_shutdown_requested ||
+           g_stack_shutting_down.load(std::memory_order_acquire);
+  });
 }

@@ -60,7 +60,8 @@ struct RequestContext {
   DaemonCommands reply_cmd = BREW_RETURN_VALUE;
   std::span<const uint8_t> raw_payload{};
   const cJSON *json = nullptr;
-  void (*on_reply)(const Reply &reply) = nullptr;
+  void (*on_reply)(IpcClientArgs *client, DaemonCommands cmd,
+                   const Reply &reply) = nullptr;
 
   std::string_view text_payload() const noexcept {
     return std::string_view(
@@ -87,7 +88,8 @@ struct RouteEntry {
 struct RouterHooks {
   void (*on_malformed_json)(DaemonCommands cmd) = nullptr;
   void (*on_unknown_command)(DaemonCommands cmd) = nullptr;
-  void (*on_reply)(const Reply &reply) = nullptr;
+  void (*on_reply)(IpcClientArgs *client, DaemonCommands cmd,
+                   const Reply &reply) = nullptr;
 };
 
 class CommandRouter {

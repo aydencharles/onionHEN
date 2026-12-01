@@ -1,13 +1,11 @@
 /* Copyright (C) 2026 OnionHEN / LightningMods
  *
- * Independent fan-threshold maintainer.
- *
- * /dev/icc_fan ioctl 0xC01C8F07 is a one-shot write. Firmware reasserts its
- * own curve shortly afterwards, so a dedicated thread rewrites the configured
- * threshold while cooling.fan_control=temperature_threshold. This must not
- * live inside the app-jailbreak listener.
+ * Event-driven fan-threshold maintainer on the shared kqueue reactor.
+ * Disarms EVFILT_TIMER completely when fan_control is automatic (0 wakeups) and
+ * arms the 2s /dev/icc_fan hold timer only while manual control is enabled.
  */
 
+#include "daemon_housekeeping.hpp"
 #include "daemon_ops.hpp"
 #include "globalconf.hpp"
 
@@ -15,6 +13,7 @@
 #include <onion/notify.h>
 #include <onion/settings.hpp>
 
+#include <atomic>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -24,7 +23,7 @@
 namespace {
 
 constexpr int kFanIoctl = 0xC01C8F07;
-constexpr unsigned kFanRewriteSeconds = 2;
+constexpr uint32_t kFanRewriteIntervalMs = 2000;
 
 enum class FanWriteResult {
   Ok,
@@ -51,6 +50,71 @@ FanWriteResult write_icc_fan_threshold(int temp) {
   return FanWriteResult::Ok;
 }
 
+struct FanMaintainer {
+  onion::lifecycle::KqueueReactor *reactor = nullptr;
+  bool holding = false;
+  bool timer_armed = false;
+  bool logged_write_error = false;
+  int held_threshold = -1;
+};
+
+FanMaintainer g_fan;
+
+void on_fan_timer(uintptr_t, void *opaque);
+
+void sync_fan_state(FanMaintainer *self) {
+  if (!self || !self->reactor ||
+      g_stack_shutting_down.load(std::memory_order_acquire)) {
+    return;
+  }
+
+  const onion::Settings cfg = g_settings.snapshot();
+  if (!cfg.enable_fan_speed) {
+    if (self->holding) {
+      LOG_DEBUG("fan maintenance: idle (automatic; timer disarmed)");
+      self->holding = false;
+      self->held_threshold = -1;
+      self->logged_write_error = false;
+    }
+    if (self->timer_armed) {
+      self->reactor->cancel_timer(
+          onion::daemon::housekeeping::kTimerFanMaintenance);
+      self->timer_armed = false;
+    }
+    return;
+  }
+
+  if (!self->holding || self->held_threshold != cfg.fan_threshold) {
+    LOG_DEBUG("fan maintenance: holding threshold %d C", cfg.fan_threshold);
+    self->holding = true;
+    self->held_threshold = cfg.fan_threshold;
+    self->logged_write_error = false;
+  }
+
+  if (write_icc_fan_threshold(cfg.fan_threshold) == FanWriteResult::Ok) {
+    self->logged_write_error = false;
+  } else if (!self->logged_write_error) {
+    LOG_ERROR("fan maintenance: rewrite failed: %s", strerror(errno));
+    self->logged_write_error = true;
+  }
+
+  if (!self->timer_armed) {
+    if (self->reactor->set_periodic_timer(
+            onion::daemon::housekeeping::kTimerFanMaintenance,
+            kFanRewriteIntervalMs, on_fan_timer, self)) {
+      self->timer_armed = true;
+    }
+  }
+}
+
+void on_fan_timer(uintptr_t, void *opaque) {
+  sync_fan_state(static_cast<FanMaintainer *>(opaque));
+}
+
+void on_fan_config_changed_task(void *opaque) {
+  sync_fan_state(static_cast<FanMaintainer *>(opaque));
+}
+
 } // namespace
 
 bool set_fan_threshold(int temp) {
@@ -73,41 +137,23 @@ bool restore_automatic_fan() {
   return set_fan_threshold(onion::kFanAutomaticThresholdCelsius);
 }
 
-void *fan_maintenance_thread(void *args) noexcept {
-  (void)args;
+void fan_maintenance_attach(onion::lifecycle::KqueueReactor &reactor) noexcept {
+  g_fan = {};
+  g_fan.reactor = &reactor;
+  LOG_INFO("fan maintenance attached (event-driven kqueue timer)");
+  (void)reactor.post(on_fan_config_changed_task, &g_fan);
+}
 
-  bool holding = false;
-  bool logged_write_error = false;
-  int held_threshold = -1;
-
-  LOG_INFO("fan maintenance started (rewrite every %u s)", kFanRewriteSeconds);
-
-  while (!g_stack_shutting_down.load(std::memory_order_acquire)) {
-    const onion::Settings cfg = g_settings.snapshot();
-    if (cfg.enable_fan_speed) {
-      if (!holding || held_threshold != cfg.fan_threshold) {
-        LOG_DEBUG("fan maintenance: holding threshold %d C", cfg.fan_threshold);
-        holding = true;
-        held_threshold = cfg.fan_threshold;
-        logged_write_error = false;
-      }
-      if (write_icc_fan_threshold(cfg.fan_threshold) == FanWriteResult::Ok)
-        logged_write_error = false;
-      else if (!logged_write_error) {
-        LOG_ERROR("fan maintenance: rewrite failed: %s", strerror(errno));
-        logged_write_error = true;
-      }
-    } else if (holding) {
-      LOG_DEBUG("fan maintenance: idle (automatic)");
-      holding = false;
-      held_threshold = -1;
-      logged_write_error = false;
-    }
-
-    /* Same style as runtime_supervisor: sleep the interval, check the
-       shutdown flag on the next loop. Stack teardown exits the process. */
-    sleep(kFanRewriteSeconds);
+void fan_maintenance_detach(onion::lifecycle::KqueueReactor &reactor) noexcept {
+  reactor.cancel_timer(onion::daemon::housekeeping::kTimerFanMaintenance);
+  if (g_fan.reactor == &reactor) {
+    g_fan.reactor = nullptr;
+    g_fan.timer_armed = false;
   }
+}
 
-  return nullptr;
+void fan_maintenance_notify_config_changed() noexcept {
+  if (g_fan.reactor && g_fan.reactor->is_running()) {
+    (void)g_fan.reactor->post(on_fan_config_changed_task, &g_fan);
+  }
 }

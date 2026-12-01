@@ -118,6 +118,7 @@ PROD_CXX_SRCS := \
 	$(REPO_ROOT)/source/shellui/src/dynamic_ui_runtime.cpp \
 	$(REPO_ROOT)/source/libonion_fps/source/fps_formula.cpp \
 	$(REPO_ROOT)/source/libonion_lifecycle/source/app_lifecycle.cpp \
+	$(REPO_ROOT)/source/libonion_lifecycle/source/kqueue_reactor.cpp \
 	$(REPO_ROOT)/source/libonion_sprx/source/sprx_loader.cpp \
 	$(REPO_ROOT)/source/libonion_sprx/source/sprx_catalog.cpp \
 	$(REPO_ROOT)/source/libonion_sprx/source/sprx_plugin_manager.cpp
@@ -238,6 +239,7 @@ PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/pkg_installer.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/file_browser.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_fps/fps_formula.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_lifecycle/app_lifecycle.o
+PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_lifecycle/kqueue_reactor.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_sprx/sprx_loader.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_sprx/sprx_catalog.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_sprx/sprx_plugin_manager.o
@@ -247,6 +249,7 @@ PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_plugin_session/plugin_session.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/daemon/plugin_ipc_server.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/daemon/plugin_ui_bridge_server.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/daemon/plugin_host_services.o
+PROD_CXX_OBJS += $(BUILD_DIR)/prod/daemon/plugin_directory_watcher.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/dynamic_ui_xml.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/dynamic_ui_runtime.o
 PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/plugin_ui_bridge_client.o
@@ -394,6 +397,10 @@ $(BUILD_DIR)/prod/daemon/plugin_host_services.o: $(REPO_ROOT)/source/daemon/sour
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 
+$(BUILD_DIR)/prod/daemon/plugin_directory_watcher.o: $(REPO_ROOT)/source/daemon/source/plugin_directory_watcher.cpp | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
+
 $(I18N_CATALOG): $(I18N_DIR)/generate_catalog.py $(I18N_JSON) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(PYTHON) $(I18N_DIR)/generate_catalog.py \
@@ -437,6 +444,10 @@ $(BUILD_DIR)/prod/libonion_fps/fps_formula.o: $(REPO_ROOT)/source/libonion_fps/s
 	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/prod/libonion_lifecycle/app_lifecycle.o: $(REPO_ROOT)/source/libonion_lifecycle/source/app_lifecycle.cpp | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/prod/libonion_lifecycle/kqueue_reactor.o: $(REPO_ROOT)/source/libonion_lifecycle/source/kqueue_reactor.cpp | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 

@@ -1,18 +1,8 @@
-/* Copyright (C) 2025 OnionHEN / LightningMods
-
-This program is free software; you can redistribute it and/or modify it
-under the terms of the GNU General Public License as published by the
-Free Software Foundation; either version 3, or (at your option) any
-later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; see the file COPYING. If not, see
-<http://www.gnu.org/licenses/>.  */
+/* Copyright (C) 2025-2026 OnionHEN / LightningMods
+ *
+ * kqueue-multiplexed Unix IPC server with a bounded joinable worker pool
+ * (zero per-connection pthread_create/pthread_detach).
+ */
 
 #include <onion/ipc_server.hpp>
 #include <onion/log.h>
@@ -20,152 +10,294 @@ along with this program; see the file COPYING. If not, see
 
 #include "onion_cjson.hpp"
 
+#include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <errno.h>
+#include <fcntl.h>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <new>
+#include <poll.h>
 #include <pthread.h>
 #include <strings.h>
+#include <sys/types.h>
+#include <sys/event.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <unordered_map>
-#include <unordered_set>
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
 
 namespace onion {
 namespace {
 
 constexpr size_t kMaxIpcClients = 64;
+constexpr uintptr_t kRelistenTimerIdent = 1u;
+constexpr intptr_t kRelistenRetryMs = 250;
+constexpr int kSendPollTimeoutMs = 5000;
 
-std::mutex g_active_clients_mutex;
-std::map<const IpcServerOptions *, std::unordered_set<int>> g_active_clients;
+std::mutex g_active_request_mutex;
 std::unordered_map<int, uint32_t> g_active_request_ids;
 
 void set_active_request_id(int socket_fd, uint32_t request_id) {
-  std::lock_guard<std::mutex> lock(g_active_clients_mutex);
+  std::lock_guard<std::mutex> lock(g_active_request_mutex);
   g_active_request_ids[socket_fd] = request_id;
 }
 
+void clear_active_request_id(int socket_fd) {
+  std::lock_guard<std::mutex> lock(g_active_request_mutex);
+  g_active_request_ids.erase(socket_fd);
+}
+
 uint32_t current_active_request_id(int socket_fd) {
-  std::lock_guard<std::mutex> lock(g_active_clients_mutex);
+  std::lock_guard<std::mutex> lock(g_active_request_mutex);
   const auto it = g_active_request_ids.find(socket_fd);
   return it == g_active_request_ids.end() ? 0u : it->second;
 }
 
-bool register_active_client(const IpcServerOptions *opts, int socket_fd) {
-  std::lock_guard<std::mutex> lock(g_active_clients_mutex);
-  auto &set = g_active_clients[opts];
-  if (set.size() >= kMaxIpcClients) {
+bool set_fd_cloexec(int fd) noexcept {
+  const int fdfl = fcntl(fd, F_GETFD, 0);
+  return fdfl >= 0 && fcntl(fd, F_SETFD, fdfl | FD_CLOEXEC) == 0;
+}
+
+bool set_fd_nonblocking(int fd, bool nonblocking) noexcept {
+  const int fl = fcntl(fd, F_GETFL, 0);
+  if (fl < 0)
     return false;
-  }
-  set.insert(socket_fd);
-  return true;
+  const int next = nonblocking ? (fl | O_NONBLOCK) : (fl & ~O_NONBLOCK);
+  return fcntl(fd, F_SETFL, next) == 0;
 }
 
-void unregister_active_client(const IpcServerOptions *opts, int socket_fd) {
-  std::lock_guard<std::mutex> lock(g_active_clients_mutex);
-  g_active_request_ids.erase(socket_fd);
-  auto it = g_active_clients.find(opts);
-  if (it == g_active_clients.end()) {
-    return;
-  }
-  it->second.erase(socket_fd);
-  if (it->second.empty()) {
-    g_active_clients.erase(it);
-  }
+void configure_accepted_client_socket(int fd) noexcept {
+  (void)set_fd_cloexec(fd);
+  /* FreeBSD/macOS inherit O_NONBLOCK from listener; keep send() blocking with
+   * a bounded timeout while kqueue reads use MSG_DONTWAIT. */
+  (void)set_fd_nonblocking(fd, false);
+#ifdef SO_NOSIGPIPE
+  const int one = 1;
+  (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+  struct timeval snd_tv {};
+  snd_tv.tv_sec = kSendPollTimeoutMs / 1000;
+  snd_tv.tv_usec = (kSendPollTimeoutMs % 1000) * 1000;
+  (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &snd_tv, sizeof(snd_tv));
 }
 
-void shutdown_active_clients(const IpcServerOptions *opts) {
-  std::lock_guard<std::mutex> lock(g_active_clients_mutex);
-  const auto it = g_active_clients.find(opts);
-  if (it == g_active_clients.end()) {
-    return;
-  }
-  /* Shutdown only; client_thread remains the sole owner of close() so FD reuse
-   * cannot race with an in-flight recv()/send(). */
-  for (int fd : it->second) {
-    (void)shutdown(fd, SHUT_RDWR);
-  }
-}
+struct ServerControl {
+  std::mutex mutex;
+  int wake_write_fd = -1;
+  std::atomic_bool stop_requested{false};
+  std::atomic_bool restart_requested{false};
+  std::unordered_map<int, bool> live_client_fds;
 
-struct ClientThreadArgs {
-  const IpcServerOptions *opts;
-  IpcClientArgs *client;
-  IpcCommandHandler handler;
-  const char *tag;
+  void wake_locked() noexcept {
+    if (wake_write_fd >= 0) {
+      const uint8_t b = 1;
+      const ssize_t ignored = write(wake_write_fd, &b, sizeof(b));
+      (void)ignored;
+    }
+  }
+
+  void shutdown_clients_locked() noexcept {
+    for (const auto &[fd, unused] : live_client_fds) {
+      (void)unused;
+      (void)shutdown(fd, SHUT_RDWR);
+    }
+  }
 };
 
-void *client_thread(void *arg) {
-  auto *pack = static_cast<ClientThreadArgs *>(arg);
-  const IpcServerOptions *opts = pack->opts;
-  IpcClientArgs *client = pack->client;
-  IpcCommandHandler handler = pack->handler;
-  const char *tag = pack->tag ? pack->tag : "ipc";
-  delete pack;
+std::mutex g_controls_mutex;
+std::map<const IpcServerOptions *, std::shared_ptr<ServerControl>> g_controls;
 
-  LOG_DEBUG("[%s] Thread created for Socket %i", tag, client->socket);
+std::shared_ptr<ServerControl> register_control(const IpcServerOptions *opts,
+                                                int wake_write_fd) {
+  auto ctrl = std::shared_ptr<ServerControl>(new (std::nothrow) ServerControl());
+  if (!ctrl)
+    return nullptr;
+  ctrl->wake_write_fd = wake_write_fd;
+  std::lock_guard<std::mutex> lock(g_controls_mutex);
+  g_controls[opts] = ctrl;
+  return ctrl;
+}
 
-  while (true) {
-    uint8_t header_bytes[wire::kHeaderSize]{};
-    const int hdr_read = ipc_network_recv_full(
-        client->socket, header_bytes, static_cast<int32_t>(sizeof(header_bytes)));
-    if (hdr_read <= 0) {
-      break;
-    }
-    if (hdr_read != static_cast<int>(sizeof(header_bytes))) {
-      LOG_DEBUG("[%s][client %i] short header %d (want %zu)", tag,
-                client->cl_nmb, hdr_read, sizeof(header_bytes));
-      break;
-    }
+void unregister_control(const IpcServerOptions *opts,
+                        const std::shared_ptr<ServerControl> &ctrl) {
+  std::lock_guard<std::mutex> lock(g_controls_mutex);
+  const auto it = g_controls.find(opts);
+  if (it != g_controls.end() && it->second == ctrl) {
+    g_controls.erase(it);
+  }
+}
 
-    wire::FrameHeader req_header{};
-    if (!wire::decode_header(header_bytes, wire::Channel::DaemonRpc,
-                             wire::kMaxDaemonPayloadSize, req_header) ||
-        req_header.request_id == 0) {
-      LOG_ERROR("[%s][client %i] invalid IPC wire header", tag, client->cl_nmb);
-      static constexpr std::string_view kErrMsg = "invalid frame";
-      wire::FrameHeader err_hdr{};
-      err_hdr.channel = wire::Channel::DaemonRpc;
-      err_hdr.command = opts ? static_cast<uint32_t>(opts->reply_cmd) : 0u;
-      err_hdr.request_id = req_header.request_id;
-      err_hdr.status = static_cast<int32_t>(IPC_Ret::INVALID);
-      err_hdr.payload_size = static_cast<uint32_t>(kErrMsg.size());
-      (void)ipc_send_frame(
-          client->socket, err_hdr,
-          std::span<const uint8_t>(
-              reinterpret_cast<const uint8_t *>(kErrMsg.data()),
-              kErrMsg.size()));
-      break;
-    }
+std::shared_ptr<ServerControl> lookup_control(const IpcServerOptions *opts) {
+  std::lock_guard<std::mutex> lock(g_controls_mutex);
+  const auto it = g_controls.find(opts);
+  return it == g_controls.end() ? nullptr : it->second;
+}
 
-    std::string message(req_header.payload_size, '\0');
-    if (req_header.payload_size > 0) {
-      const int body_read = ipc_network_recv_full(
-          client->socket, message.data(),
-          static_cast<int32_t>(req_header.payload_size));
-      if (body_read != static_cast<int>(req_header.payload_size)) {
-        LOG_DEBUG("[%s][client %i] short payload %d (want %u)", tag,
-                  client->cl_nmb, body_read, req_header.payload_size);
-        break;
+struct ClientSession {
+  IpcClientArgs args{};
+  uint8_t header_buf[wire::kHeaderSize]{};
+  size_t header_got = 0;
+  wire::FrameHeader req_header{};
+  bool header_decoded = false;
+  std::string payload;
+  size_t payload_got = 0;
+  bool in_flight = false;
+  bool closing = false;
+};
+
+struct FrameJob {
+  std::shared_ptr<ClientSession> session;
+  uint32_t command = 0;
+  uint32_t request_id = 0;
+  std::string payload;
+};
+
+class WorkerPool final {
+public:
+  WorkerPool(IpcCommandHandler handler, int wake_write_fd) noexcept
+      : handler_(handler), wake_write_fd_(wake_write_fd) {}
+
+  ~WorkerPool() { stop(); }
+
+  bool start(size_t count) noexcept {
+    if (count == 0)
+      return true;
+    threads_.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+      pthread_t thr{};
+      if (pthread_create(&thr, nullptr, worker_entry, this) != 0) {
+        stop();
+        return false;
       }
+      threads_.push_back(thr);
     }
+    return true;
+  }
 
-    client->request_id = req_header.request_id;
-    set_active_request_id(client->socket, req_header.request_id);
-    if (handler) {
-      handler(client, message, static_cast<DaemonCommands>(req_header.command));
+  void enqueue(FrameJob job) {
+    if (threads_.empty()) {
+      execute_job(job);
+      std::lock_guard<std::mutex> lock(mutex_);
+      completed_.push_back(std::move(job.session));
+      notify_reactor();
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      jobs_.push_back(std::move(job));
+    }
+    cv_.notify_one();
+  }
+
+  void drain_completed(std::vector<std::shared_ptr<ClientSession>> &out) {
+    out.clear();
+    std::lock_guard<std::mutex> lock(mutex_);
+    while (!completed_.empty()) {
+      out.push_back(std::move(completed_.front()));
+      completed_.pop_front();
     }
   }
 
-  LOG_DEBUG("[%s][client %i] IPC Connection disconnected, Shutting down ...", tag,
-       client->cl_nmb);
-  unregister_active_client(opts, client->socket);
-  ipc_network_close(client->socket);
-  delete client;
-  return nullptr;
+  void stop() noexcept {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stopping_ = true;
+    }
+    cv_.notify_all();
+    for (pthread_t thr : threads_) {
+      (void)pthread_join(thr, nullptr);
+    }
+    threads_.clear();
+  }
+
+private:
+  static void *worker_entry(void *opaque) noexcept {
+    static_cast<WorkerPool *>(opaque)->worker_loop();
+    return nullptr;
+  }
+
+  void execute_job(FrameJob &job) noexcept {
+    if (!job.session)
+      return;
+    job.session->args.request_id = job.request_id;
+    set_active_request_id(job.session->args.socket, job.request_id);
+    if (handler_) {
+      handler_(&job.session->args, job.payload,
+               static_cast<DaemonCommands>(job.command));
+    }
+  }
+
+  void notify_reactor() noexcept {
+    if (wake_write_fd_ >= 0) {
+      const uint8_t b = 1;
+      const ssize_t ignored = write(wake_write_fd_, &b, sizeof(b));
+      (void)ignored;
+    }
+  }
+
+  void worker_loop() noexcept {
+    while (true) {
+      FrameJob job{};
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        cv_.wait(lock, [this] { return stopping_ || !jobs_.empty(); });
+        if (jobs_.empty()) {
+          if (stopping_)
+            return;
+          continue;
+        }
+        job = std::move(jobs_.front());
+        jobs_.pop_front();
+      }
+      execute_job(job);
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        completed_.push_back(std::move(job.session));
+      }
+      notify_reactor();
+    }
+  }
+
+  IpcCommandHandler handler_ = nullptr;
+  int wake_write_fd_ = -1;
+  std::mutex mutex_;
+  std::condition_variable cv_;
+  std::deque<FrameJob> jobs_;
+  std::deque<std::shared_ptr<ClientSession>> completed_;
+  std::vector<pthread_t> threads_;
+  bool stopping_ = false;
+};
+
+void drain_pipe(int fd) noexcept {
+  uint8_t buf[64];
+  while (read(fd, buf, sizeof(buf)) > 0) {
+  }
+}
+
+void send_invalid_header_reply(int fd, const IpcServerOptions *opts,
+                               uint32_t request_id) noexcept {
+  static constexpr std::string_view kErrMsg = "invalid frame";
+  wire::FrameHeader err_hdr{};
+  err_hdr.channel = wire::Channel::DaemonRpc;
+  err_hdr.command = opts ? static_cast<uint32_t>(opts->reply_cmd) : 0u;
+  err_hdr.request_id = request_id;
+  err_hdr.status = static_cast<int32_t>(IPC_Ret::INVALID);
+  err_hdr.payload_size = static_cast<uint32_t>(kErrMsg.size());
+  (void)ipc_send_frame(fd, err_hdr,
+                       std::span<const uint8_t>(
+                           reinterpret_cast<const uint8_t *>(kErrMsg.data()),
+                           kErrMsg.size()));
 }
 
 } // namespace
@@ -184,6 +316,7 @@ int ipc_network_listen(const char *soc_path) {
     LOG_ERROR("[ipc] Socket failed! %s", strerror(errno));
     return INVAIL;
   }
+  (void)set_fd_cloexec(s);
 
   sockaddr_un server{};
   server.sun_family = AF_UNIX;
@@ -215,6 +348,11 @@ int ipc_unix_connect(const char *path) {
   const int soc = socket(AF_UNIX, SOCK_STREAM, 0);
   if (soc < 0)
     return -1;
+  (void)set_fd_cloexec(soc);
+#ifdef SO_NOSIGPIPE
+  const int one = 1;
+  (void)setsockopt(soc, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
 
   sockaddr_un server{};
   server.sun_family = AF_UNIX;
@@ -228,7 +366,7 @@ int ipc_unix_connect(const char *path) {
 }
 
 int ipc_network_recv(int socket_fd, void *buffer, int32_t size) {
-  int n = recv(socket_fd, buffer, size, 0);
+  int n = static_cast<int>(recv(socket_fd, buffer, static_cast<size_t>(size), 0));
   LOG_DEBUG("got %i bytes", n);
   return n;
 }
@@ -240,7 +378,8 @@ int ipc_network_recv_full(int socket_fd, void *buffer, int32_t size) {
   auto *p = static_cast<char *>(buffer);
   int32_t got = 0;
   while (got < size) {
-    const int n = recv(socket_fd, p + got, static_cast<size_t>(size - got), 0);
+    const int n = static_cast<int>(
+        recv(socket_fd, p + got, static_cast<size_t>(size - got), 0));
     if (n < 0) {
       if (errno == EINTR) {
         continue;
@@ -259,7 +398,8 @@ int ipc_network_recv_full(int socket_fd, void *buffer, int32_t size) {
 }
 
 int ipc_network_send(int socket_fd, void *buffer, int32_t size) {
-  return send(socket_fd, buffer, size, MSG_NOSIGNAL);
+  return static_cast<int>(
+      send(socket_fd, buffer, static_cast<size_t>(size), MSG_NOSIGNAL));
 }
 
 int ipc_network_send_full(int socket_fd, const void *buffer, int32_t size) {
@@ -269,11 +409,20 @@ int ipc_network_send_full(int socket_fd, const void *buffer, int32_t size) {
   const auto *p = static_cast<const char *>(buffer);
   int32_t sent = 0;
   while (sent < size) {
-    const int n =
-        send(socket_fd, p + sent, static_cast<size_t>(size - sent), MSG_NOSIGNAL);
+    const int n = static_cast<int>(send(
+        socket_fd, p + sent, static_cast<size_t>(size - sent), MSG_NOSIGNAL));
     if (n < 0) {
       if (errno == EINTR) {
         continue;
+      }
+      if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        struct pollfd pfd {};
+        pfd.fd = socket_fd;
+        pfd.events = POLLOUT;
+        const int prc = poll(&pfd, 1, kSendPollTimeoutMs);
+        if (prc > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) == 0) {
+          continue;
+        }
       }
       return -1;
     }
@@ -406,76 +555,407 @@ void *ipc_server_loop(void *options_ptr) {
   }
 
   const char *tag = opts->tag ? opts->tag : "ipc";
-  const bool stoppable = (opts->running != nullptr);
-  int cli_new = 0;
+  const int kq = kqueue();
+  if (kq < 0) {
+    LOG_ERROR("[%s] kqueue failed: %s", tag, strerror(errno));
+    return nullptr;
+  }
+  (void)set_fd_cloexec(kq);
 
-  while (!stoppable || opts->running->load()) {
-    int serverSocket = ipc_network_listen(opts->socket_path);
-    if (serverSocket < 0) {
-      LOG_ERROR("[%s] networkListen error %s", tag, strerror(errno));
-      LOG_DEBUG("rest: [%s] listen failed path=%s errno=%d", tag,
-                opts->socket_path, errno);
-      if (stoppable && !opts->running->load())
-        break;
-      sleep(1);
-      continue;
-    }
-    if (opts->server_fd)
-      opts->server_fd->store(serverSocket);
-    LOG_DEBUG("rest: [%s] listening path=%s fd=%d", tag, opts->socket_path,
-              serverSocket);
-
-    int clientSocket;
-    while ((clientSocket = ipc_network_accept(serverSocket)) >= 0) {
-      if (stoppable && !opts->running->load()) {
-        ipc_network_close(clientSocket);
-        break;
-      }
-      if (!register_active_client(opts, clientSocket)) {
-        LOG_WARN("[%s] IPC client limit (%zu) reached; dropping connection",
-                 tag, kMaxIpcClients);
-        ipc_network_close(clientSocket);
-        continue;
-      }
-      LOG_DEBUG("[%s] Connection Accepted cl_nmb %i", tag, cli_new);
-
-      auto *client = new IpcClientArgs();
-      client->ip = "localhost";
-      client->socket = clientSocket;
-      client->cl_nmb = cli_new;
-
-      auto *pack = new ClientThreadArgs{opts, client, opts->handler, tag};
-      pthread_t thr{};
-      if (pthread_create(&thr, nullptr, client_thread, pack) != 0) {
-        LOG_ERROR("[%s] pthread_create failed", tag);
-        unregister_active_client(opts, clientSocket);
-        ipc_network_close(clientSocket);
-        delete client;
-        delete pack;
-        continue;
-      }
-      if (opts->detach_clients) {
-        pthread_detach(thr);
-      }
-      cli_new++;
-    }
-
-    // accept() failed: the listener is gone (e.g. after a standby resume the
-    // socket may be dead). Re-listen to restore service unless a permanent
-    // stop was requested. ipc_release_listen_fd owns the close so a concurrent
-    // restart cannot double-close.
-    LOG_DEBUG("rest: [%s] accept failed errno=%d (%s); re-listening", tag,
-              errno, strerror(errno));
-    if (opts->server_fd)
-      ipc_release_listen_fd(opts->server_fd);
-    else
-      ipc_network_close(serverSocket);
-    if (stoppable && !opts->running->load())
-      break;
-    LOG_WARN("[%s] networkAccept error %s; re-listening", tag, strerror(errno));
-    sleep(1);
+  int wake_pipe[2] = {-1, -1};
+  if (pipe(wake_pipe) != 0 || !set_fd_cloexec(wake_pipe[0]) ||
+      !set_fd_cloexec(wake_pipe[1]) || !set_fd_nonblocking(wake_pipe[0], true) ||
+      !set_fd_nonblocking(wake_pipe[1], true)) {
+    LOG_ERROR("[%s] wake pipe failed: %s", tag, strerror(errno));
+    if (wake_pipe[0] >= 0)
+      close(wake_pipe[0]);
+    if (wake_pipe[1] >= 0)
+      close(wake_pipe[1]);
+    close(kq);
+    return nullptr;
   }
 
+  struct kevent wake_ev {};
+  EV_SET(&wake_ev, static_cast<uintptr_t>(wake_pipe[0]), EVFILT_READ,
+         EV_ADD | EV_ENABLE, 0, 0, nullptr);
+  if (kevent(kq, &wake_ev, 1, nullptr, 0, nullptr) != 0) {
+    close(wake_pipe[0]);
+    close(wake_pipe[1]);
+    close(kq);
+    return nullptr;
+  }
+
+  auto ctrl = register_control(opts, wake_pipe[1]);
+  if (!ctrl) {
+    close(wake_pipe[0]);
+    close(wake_pipe[1]);
+    close(kq);
+    return nullptr;
+  }
+
+  WorkerPool workers(opts->handler, wake_pipe[1]);
+  if (!workers.start(opts->worker_threads)) {
+    LOG_ERROR("[%s] worker pool startup failed; falling back to inline", tag);
+  }
+
+  int listener_fd = -1;
+  bool relisten_timer_armed = false;
+  int next_client_num = 0;
+  std::unordered_map<int, std::shared_ptr<ClientSession>> sessions;
+  std::vector<std::shared_ptr<ClientSession>> completed_batch;
+
+  auto should_stop = [&]() -> bool {
+    if (ctrl->stop_requested.load(std::memory_order_acquire))
+      return true;
+    return opts->running && !opts->running->load(std::memory_order_acquire);
+  };
+
+  auto arm_relisten_timer = [&]() {
+    if (relisten_timer_armed)
+      return;
+    struct kevent tev {};
+    EV_SET(&tev, kRelistenTimerIdent, EVFILT_TIMER,
+           EV_ADD | EV_ENABLE | EV_ONESHOT, 0, kRelistenRetryMs, nullptr);
+    if (kevent(kq, &tev, 1, nullptr, 0, nullptr) == 0) {
+      relisten_timer_armed = true;
+    }
+  };
+
+  auto close_listener = [&]() {
+    if (listener_fd < 0)
+      return;
+    const int old_fd = listener_fd;
+    listener_fd = -1;
+    if (opts->server_fd) {
+      /* ipc_release_listen_fd may already have exchanged & closed old_fd. */
+      int expected = old_fd;
+      if (opts->server_fd->compare_exchange_strong(expected, -1)) {
+        (void)shutdown(old_fd, SHUT_RDWR);
+        ipc_network_close(old_fd);
+      }
+    } else {
+      (void)shutdown(old_fd, SHUT_RDWR);
+      ipc_network_close(old_fd);
+    }
+  };
+
+  auto finalize_session_close = [&](int fd) {
+    const auto it = sessions.find(fd);
+    if (it == sessions.end())
+      return;
+    const int cl_nmb = it->second->args.cl_nmb;
+    sessions.erase(it);
+    {
+      std::lock_guard<std::mutex> lock(ctrl->mutex);
+      ctrl->live_client_fds.erase(fd);
+    }
+    clear_active_request_id(fd);
+    struct kevent dev {};
+    EV_SET(&dev, static_cast<uintptr_t>(fd), EVFILT_READ, EV_DELETE, 0, 0,
+           nullptr);
+    (void)kevent(kq, &dev, 1, nullptr, 0, nullptr);
+    (void)shutdown(fd, SHUT_RDWR);
+    ipc_network_close(fd);
+    LOG_DEBUG("[%s][client %i] IPC Connection disconnected", tag, cl_nmb);
+  };
+
+  auto request_session_close = [&](const std::shared_ptr<ClientSession> &s) {
+    if (!s)
+      return;
+    s->closing = true;
+    (void)shutdown(s->args.socket, SHUT_RDWR);
+    if (!s->in_flight) {
+      finalize_session_close(s->args.socket);
+    } else {
+      struct kevent dev {};
+      EV_SET(&dev, static_cast<uintptr_t>(s->args.socket), EVFILT_READ,
+             EV_DISABLE, 0, 0, nullptr);
+      (void)kevent(kq, &dev, 1, nullptr, 0, nullptr);
+    }
+  };
+
+  auto close_all_sessions = [&]() {
+    std::vector<std::shared_ptr<ClientSession>> snapshot;
+    snapshot.reserve(sessions.size());
+    for (const auto &[fd, s] : sessions) {
+      (void)fd;
+      snapshot.push_back(s);
+    }
+    for (const auto &s : snapshot) {
+      request_session_close(s);
+    }
+  };
+
+  auto try_bind_listener = [&]() {
+    if (listener_fd >= 0 || should_stop())
+      return;
+    const int s = ipc_network_listen(opts->socket_path);
+    if (s < 0) {
+      LOG_ERROR("[%s] networkListen error %s", tag, strerror(errno));
+      arm_relisten_timer();
+      return;
+    }
+    (void)set_fd_nonblocking(s, true);
+    struct kevent lev {};
+    EV_SET(&lev, static_cast<uintptr_t>(s), EVFILT_READ, EV_ADD | EV_ENABLE, 0,
+           0, nullptr);
+    if (kevent(kq, &lev, 1, nullptr, 0, nullptr) != 0) {
+      LOG_ERROR("[%s] kevent listener add failed: %s", tag, strerror(errno));
+      ipc_network_close(s);
+      arm_relisten_timer();
+      return;
+    }
+    listener_fd = s;
+    if (opts->server_fd) {
+      opts->server_fd->store(s, std::memory_order_release);
+    }
+    LOG_DEBUG("rest: [%s] listening path=%s fd=%d", tag, opts->socket_path, s);
+  };
+
+  auto pump_client_readable = [&](const std::shared_ptr<ClientSession> &s) {
+    if (!s || s->closing || s->in_flight)
+      return;
+    const int fd = s->args.socket;
+
+    while (!s->closing && !s->in_flight) {
+      if (s->header_got < wire::kHeaderSize) {
+        const ssize_t n =
+            recv(fd, s->header_buf + s->header_got,
+                 wire::kHeaderSize - s->header_got, MSG_DONTWAIT);
+        if (n < 0) {
+          if (errno == EINTR)
+            continue;
+          if (errno == EAGAIN || errno == EWOULDBLOCK)
+            return;
+          request_session_close(s);
+          return;
+        }
+        if (n == 0) {
+          if (s->header_got > 0) {
+            LOG_DEBUG("[%s][client %i] short header %zu (want %zu)", tag,
+                      s->args.cl_nmb, s->header_got, wire::kHeaderSize);
+          }
+          request_session_close(s);
+          return;
+        }
+        s->header_got += static_cast<size_t>(n);
+        if (s->header_got < wire::kHeaderSize)
+          continue;
+      }
+
+      if (!s->header_decoded) {
+        if (!wire::decode_header(s->header_buf, wire::Channel::DaemonRpc,
+                                 wire::kMaxDaemonPayloadSize, s->req_header) ||
+            s->req_header.request_id == 0) {
+          LOG_ERROR("[%s][client %i] invalid IPC wire header", tag,
+                    s->args.cl_nmb);
+          send_invalid_header_reply(fd, opts, s->req_header.request_id);
+          request_session_close(s);
+          return;
+        }
+        s->header_decoded = true;
+        s->payload.assign(s->req_header.payload_size, '\0');
+        s->payload_got = 0;
+      }
+
+      if (s->payload_got < s->req_header.payload_size) {
+        const ssize_t n = recv(fd, s->payload.data() + s->payload_got,
+                               s->req_header.payload_size - s->payload_got,
+                               MSG_DONTWAIT);
+        if (n < 0) {
+          if (errno == EINTR)
+            continue;
+          if (errno == EAGAIN || errno == EWOULDBLOCK)
+            return;
+          request_session_close(s);
+          return;
+        }
+        if (n == 0) {
+          LOG_DEBUG("[%s][client %i] short payload %zu (want %u)", tag,
+                    s->args.cl_nmb, s->payload_got, s->req_header.payload_size);
+          request_session_close(s);
+          return;
+        }
+        s->payload_got += static_cast<size_t>(n);
+        if (s->payload_got < s->req_header.payload_size)
+          continue;
+      }
+
+      /* Complete frame assembled — pause EVFILT_READ until handler finishes. */
+      s->in_flight = true;
+      struct kevent pause_ev {};
+      EV_SET(&pause_ev, static_cast<uintptr_t>(fd), EVFILT_READ, EV_DISABLE, 0,
+             0, nullptr);
+      (void)kevent(kq, &pause_ev, 1, nullptr, 0, nullptr);
+
+      FrameJob job{};
+      job.session = s;
+      job.command = s->req_header.command;
+      job.request_id = s->req_header.request_id;
+      job.payload = std::move(s->payload);
+
+      s->header_got = 0;
+      s->header_decoded = false;
+      s->payload.clear();
+      s->payload_got = 0;
+
+      workers.enqueue(std::move(job));
+      return;
+    }
+  };
+
+  auto accept_pending_clients = [&]() {
+    while (listener_fd >= 0 && !should_stop()) {
+      const int client_fd = accept(listener_fd, nullptr, nullptr);
+      if (client_fd < 0) {
+        if (errno == EINTR)
+          continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK)
+          return;
+        LOG_WARN("[%s] accept error %s; re-listening", tag, strerror(errno));
+        close_listener();
+        arm_relisten_timer();
+        return;
+      }
+
+      if (sessions.size() >= kMaxIpcClients) {
+        LOG_WARN("[%s] IPC client limit (%zu) reached; dropping connection",
+                 tag, kMaxIpcClients);
+        ipc_network_close(client_fd);
+        continue;
+      }
+
+      configure_accepted_client_socket(client_fd);
+      auto session =
+          std::shared_ptr<ClientSession>(new (std::nothrow) ClientSession());
+      if (!session) {
+        ipc_network_close(client_fd);
+        continue;
+      }
+      session->args.ip = "localhost";
+      session->args.socket = client_fd;
+      session->args.cl_nmb = next_client_num++;
+
+      struct kevent cev {};
+      EV_SET(&cev, static_cast<uintptr_t>(client_fd), EVFILT_READ,
+             EV_ADD | EV_ENABLE, 0, 0, nullptr);
+      if (kevent(kq, &cev, 1, nullptr, 0, nullptr) != 0) {
+        ipc_network_close(client_fd);
+        continue;
+      }
+
+      {
+        std::lock_guard<std::mutex> lock(ctrl->mutex);
+        ctrl->live_client_fds[client_fd] = true;
+      }
+      sessions.emplace(client_fd, std::move(session));
+      LOG_DEBUG("[%s] Connection Accepted fd=%d", tag, client_fd);
+    }
+  };
+
+  try_bind_listener();
+
+  struct kevent events[32]{};
+  while (!should_stop()) {
+    const int n_events = kevent(
+        kq, nullptr, 0, events,
+        static_cast<int>(sizeof(events) / sizeof(events[0])), nullptr);
+    if (n_events < 0) {
+      if (errno == EINTR)
+        continue;
+      LOG_ERROR("[%s] kevent wait failed: %s", tag, strerror(errno));
+      break;
+    }
+
+    for (int i = 0; i < n_events; ++i) {
+      const struct kevent &ev = events[i];
+
+      if (ev.filter == EVFILT_TIMER && ev.ident == kRelistenTimerIdent) {
+        relisten_timer_armed = false;
+        try_bind_listener();
+        continue;
+      }
+
+      if (ev.filter != EVFILT_READ)
+        continue;
+
+      const int fd = static_cast<int>(ev.ident);
+      if (fd == wake_pipe[0]) {
+        drain_pipe(wake_pipe[0]);
+        workers.drain_completed(completed_batch);
+        for (const auto &done : completed_batch) {
+          if (!done)
+            continue;
+          done->in_flight = false;
+          if (done->closing || should_stop()) {
+            finalize_session_close(done->args.socket);
+          } else {
+            struct kevent resume_ev {};
+            EV_SET(&resume_ev, static_cast<uintptr_t>(done->args.socket),
+                   EVFILT_READ, EV_ENABLE, 0, 0, nullptr);
+            if (kevent(kq, &resume_ev, 1, nullptr, 0, nullptr) != 0) {
+              finalize_session_close(done->args.socket);
+            } else {
+              pump_client_readable(done);
+            }
+          }
+        }
+        if (ctrl->restart_requested.exchange(false,
+                                             std::memory_order_acq_rel) &&
+            !should_stop()) {
+          close_listener();
+          close_all_sessions();
+          try_bind_listener();
+        }
+        continue;
+      }
+
+      if (fd == listener_fd) {
+        if (ev.flags & (EV_EOF | EV_ERROR)) {
+          close_listener();
+          if (!should_stop())
+            arm_relisten_timer();
+        } else {
+          accept_pending_clients();
+        }
+        continue;
+      }
+
+      const auto it = sessions.find(fd);
+      if (it != sessions.end()) {
+        const auto session = it->second;
+        pump_client_readable(session);
+      }
+    }
+
+    /* Handle external ipc_release_listen_fd(opts->server_fd) seamlessly. */
+    if (opts->server_fd && listener_fd >= 0 &&
+        opts->server_fd->load(std::memory_order_acquire) < 0 &&
+        !should_stop()) {
+      listener_fd = -1;
+      close_all_sessions();
+      try_bind_listener();
+    }
+  }
+
+  close_listener();
+  {
+    std::lock_guard<std::mutex> lock(ctrl->mutex);
+    ctrl->wake_write_fd = -1;
+    ctrl->shutdown_clients_locked();
+  }
+  workers.stop();
+  workers.drain_completed(completed_batch);
+  for (const auto &done : completed_batch) {
+    if (done)
+      done->in_flight = false;
+  }
+  close_all_sessions();
+
+  unregister_control(opts, ctrl);
+  close(wake_pipe[0]);
+  close(wake_pipe[1]);
+  close(kq);
   return nullptr;
 }
 
@@ -483,8 +963,14 @@ void ipc_server_stop(IpcServerOptions *opts) {
   if (!opts)
     return;
   if (opts->running)
-    opts->running->store(false);
-  ipc_server_restart(opts);
+    opts->running->store(false, std::memory_order_release);
+  if (auto ctrl = lookup_control(opts)) {
+    std::lock_guard<std::mutex> lock(ctrl->mutex);
+    ctrl->stop_requested.store(true, std::memory_order_release);
+    ctrl->shutdown_clients_locked();
+    ctrl->wake_locked();
+  }
+  ipc_release_listen_fd(opts->server_fd);
   if (opts->socket_path)
     (void)unlink(opts->socket_path);
 }
@@ -492,10 +978,10 @@ void ipc_server_stop(IpcServerOptions *opts) {
 void ipc_release_fd(std::atomic<int> *fd) {
   if (!fd)
     return;
-  const int s = fd->exchange(-1);
+  const int s = fd->exchange(-1, std::memory_order_acq_rel);
   if (s >= 0) {
     LOG_DEBUG("rest: release listen fd=%d", s);
-    shutdown(s, SHUT_RDWR);
+    (void)shutdown(s, SHUT_RDWR);
     ipc_network_close(s);
   }
 }
@@ -508,7 +994,54 @@ void ipc_server_restart(IpcServerOptions *opts) {
   const char *tag = opts->tag ? opts->tag : "ipc";
   LOG_DEBUG("rest: [%s] ipc_server_restart", tag);
   ipc_release_listen_fd(opts->server_fd);
-  shutdown_active_clients(opts);
+  if (auto ctrl = lookup_control(opts)) {
+    std::lock_guard<std::mutex> lock(ctrl->mutex);
+    ctrl->restart_requested.store(true, std::memory_order_release);
+    ctrl->shutdown_clients_locked();
+    ctrl->wake_locked();
+  }
 }
+
+IpcServer::IpcServer(const char *socket_path, IpcCommandHandler handler,
+                     DaemonCommands reply_cmd, const char *tag,
+                     size_t worker_threads) noexcept {
+  opts_.socket_path = socket_path;
+  opts_.handler = handler;
+  opts_.reply_cmd = reply_cmd;
+  opts_.detach_clients = false;
+  opts_.tag = tag;
+  opts_.running = &running_;
+  opts_.server_fd = &server_fd_;
+  opts_.worker_threads = worker_threads;
+}
+
+IpcServer::~IpcServer() { stop(); }
+
+bool IpcServer::start() noexcept {
+  std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+  if (started_)
+    return true;
+  running_.store(true, std::memory_order_release);
+  server_fd_.store(-1, std::memory_order_release);
+  if (pthread_create(&thread_, nullptr, ipc_server_loop, &opts_) != 0) {
+    running_.store(false, std::memory_order_release);
+    return false;
+  }
+  started_ = true;
+  return true;
+}
+
+void IpcServer::stop() noexcept {
+  std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+  if (!started_)
+    return;
+  ipc_server_stop(&opts_);
+  if (!pthread_equal(pthread_self(), thread_)) {
+    (void)pthread_join(thread_, nullptr);
+  }
+  started_ = false;
+}
+
+void IpcServer::restart() noexcept { ipc_server_restart(&opts_); }
 
 } // namespace onion

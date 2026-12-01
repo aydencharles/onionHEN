@@ -1,5 +1,6 @@
 /* Copyright (C) 2025 OnionHEN / LightningMods */
 
+#include "daemon_housekeeping.hpp"
 #include "daemon_ops.hpp"
 #include "plugin_ipc_server.hpp"
 #include "plugin_manager_runtime.hpp"
@@ -197,23 +198,6 @@ bool test_sb_file(const char *filename) {
 }
 
 
-namespace {
-std::atomic<int> g_last_ipc_error{0};
-} // namespace
-
-int daemon_last_ipc_error() {
-  return g_last_ipc_error.load(std::memory_order_relaxed);
-}
-
-void daemon_record_ipc_error(bool error) {
-  g_last_ipc_error.store(error ? -1 : 0, std::memory_order_relaxed);
-}
-
-void reply(int sender_socket, bool error, std::string out_var) {
-  daemon_record_ipc_error(error);
-  onion::ipc_reply(sender_socket, BREW_RETURN_VALUE, error, out_var);
-}
-
 int get_shellui_pid() {
   /* sysctl allproc via libonion_proc — no 0..9999 PID scan. */
   return static_cast<int>(onion_find_pid("SceShellUI"));
@@ -332,16 +316,19 @@ static void shutdown_restart_shellui(void) {
    */
   g_stack_shutting_down.store(true, std::memory_order_release);
   is_handler_enabled.store(false, std::memory_order_release);
+
+  /* Join all daemon background services deterministically in reverse order. */
+  toolbox_inject_stop();
   onion::daemon::plugins::stop();
+  fps_sampler_stop();
+  onion::daemon::housekeeping::stop();
   onion::daemon::app_lifecycle::stop();
   app_lifecycle_listener_stop();
   onion::daemon::sprx_plugins::stop();
   onion::daemon::plugin_ipc::stop();
   stop_crit_ipc_server();
-  control_tcp_restart();
   app_jailbreak_set_enabled(false);
-  /* Let fifo_and_dumper_thread observe the flag before util vanishes. */
-  usleep(100 * 1000);
+  app_jailbreak_runtime_stop();
 
   LOG_INFO("shutdown[1/4]: stop util");
   shutdown_owned_process("util", runtime_owned_util_pid());

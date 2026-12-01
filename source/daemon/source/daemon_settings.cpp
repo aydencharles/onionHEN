@@ -4,6 +4,7 @@
  * + /system_tmp/onionhen/settings_snapshot seqlock publication.
  */
 
+#include "daemon_housekeeping.hpp"
 #include "daemon_ops.hpp"
 #include "force_120hz.hpp"
 #include "globalconf.hpp"
@@ -73,6 +74,8 @@ void apply_daemon_settings_locked(const onion::Settings &previous,
       (void)restore_automatic_fan();
     }
   }
+  fan_maintenance_notify_config_changed();
+  fps_sampler_notify_state_changed();
 
   int system_language = 1;
   if (s.ui_lang == onion::kUiLanguageSystem)

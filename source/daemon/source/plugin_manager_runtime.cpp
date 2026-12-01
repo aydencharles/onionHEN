@@ -1,4 +1,5 @@
 #include "plugin_manager_runtime.hpp"
+#include "daemon_housekeeping.hpp"
 #include "plugin_directory_watcher.hpp"
 #include "plugin_ipc_server.hpp"
 
@@ -199,8 +200,11 @@ plugin::Manager &manager() {
 void watcher_reconcile(void *) { reconcile(); }
 
 PluginDirectoryWatcher &watcher() {
-  static PluginDirectoryWatcher instance(plugin::kInstallRoot,
-                                         watcher_reconcile, nullptr);
+  static PluginDirectoryWatcher instance(
+      plugin::kInstallRoot, watcher_reconcile, nullptr,
+      &housekeeping::reactor(), housekeeping::kVnodePluginDir,
+      housekeeping::kTimerPluginDirDebounce,
+      housekeeping::kTimerPluginDirFallback);
   return instance;
 }
 

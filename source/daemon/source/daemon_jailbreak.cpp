@@ -1472,9 +1472,36 @@ bool set_nonblocking_close_on_exec(int fd) {
          fcntl(fd, F_SETFD, descriptor_flags | FD_CLOEXEC) == 0;
 }
 
+std::mutex g_lifecycle_thread_mutex;
+pthread_t g_lifecycle_thread{};
+bool g_lifecycle_thread_started = false;
+
+std::mutex g_jailbreak_thread_mutex;
+pthread_t g_jailbreak_thread{};
+bool g_jailbreak_thread_started = false;
+
+void *app_lifecycle_listener_thread_entry(void *args) noexcept;
+void *app_jailbreak_thread_entry(void *args) noexcept;
+
 } // namespace
 
-void app_lifecycle_listener_stop() {
+bool app_lifecycle_listener_start() noexcept {
+  std::lock_guard<std::mutex> lock(g_lifecycle_thread_mutex);
+  if (g_lifecycle_thread_started)
+    return true;
+  if (pthread_create(&g_lifecycle_thread, nullptr,
+                     app_lifecycle_listener_thread_entry, nullptr) != 0) {
+    LOG_WARN("[lifecycle] SceSysCore listener unavailable: pthread_create failed");
+    return false;
+  }
+  g_lifecycle_thread_started = true;
+  return true;
+}
+
+void app_lifecycle_listener_stop() noexcept {
+  std::lock_guard<std::mutex> lock(g_lifecycle_thread_mutex);
+  if (!g_lifecycle_thread_started)
+    return;
   pthread_mutex_lock(&lifecycle_control_lock);
   if (lifecycle_control_write_fd >= 0) {
     const char wake = static_cast<char>(LifecycleListenerControlMessage::Stop);
@@ -1483,9 +1510,14 @@ void app_lifecycle_listener_stop() {
     (void)ignored;
   }
   pthread_mutex_unlock(&lifecycle_control_lock);
+  if (!pthread_equal(pthread_self(), g_lifecycle_thread)) {
+    (void)pthread_join(g_lifecycle_thread, nullptr);
+  }
+  g_lifecycle_thread_started = false;
 }
 
-void *app_lifecycle_listener_thread(void *args) noexcept {
+namespace {
+void *app_lifecycle_listener_thread_entry(void *args) noexcept {
   (void)args;
   int control_pipe[2] = {-1, -1};
   if (pipe(control_pipe) != 0 ||
@@ -1517,6 +1549,7 @@ void *app_lifecycle_listener_thread(void *args) noexcept {
   LOG_INFO("[lifecycle] SceSysCore listener stopped");
   return nullptr;
 }
+} // namespace
 
 void app_jailbreak_set_enabled(bool enabled) {
   const bool previous =
@@ -1571,7 +1604,8 @@ bool app_jailbreak_on_big_app_exited(pid_t pid, uint32_t app_id,
       AppJailbreakCommandType::BigAppExited, pid, app_id, title_id);
 }
 
-void *fifo_and_dumper_thread(void *args) noexcept {
+namespace {
+void *app_jailbreak_thread_entry(void *args) noexcept {
   (void)args;
   int control_pipe[2] = {-1, -1};
   if (pipe(control_pipe) != 0 ||
@@ -1629,13 +1663,16 @@ void *fifo_and_dumper_thread(void *args) noexcept {
   LOG_INFO("[JB] runtime stopped");
   return nullptr;
 }
+} // namespace
 
-bool app_jailbreak_runtime_start(pthread_t *thread) {
-  if (thread == nullptr)
-    return false;
+bool app_jailbreak_runtime_start() noexcept {
+  std::lock_guard<std::mutex> lock(g_jailbreak_thread_mutex);
+  if (g_jailbreak_thread_started)
+    return true;
   app_jailbreak_start_cancelled.store(false, std::memory_order_release);
   app_jailbreak_startup.reset();
-  if (pthread_create(thread, nullptr, fifo_and_dumper_thread, nullptr) != 0) {
+  if (pthread_create(&g_jailbreak_thread, nullptr, app_jailbreak_thread_entry,
+                     nullptr) != 0) {
     LOG_ERROR("[JB] runtime thread creation failed");
     return false;
   }
@@ -1653,8 +1690,27 @@ bool app_jailbreak_runtime_start(pthread_t *thread) {
       (void)ignored;
     }
     pthread_mutex_unlock(&jb_control_lock);
-    (void)pthread_join(*thread, nullptr);
+    (void)pthread_join(g_jailbreak_thread, nullptr);
     return false;
   }
+  g_jailbreak_thread_started = true;
   return true;
+}
+
+void app_jailbreak_runtime_stop() noexcept {
+  std::lock_guard<std::mutex> lock(g_jailbreak_thread_mutex);
+  if (!g_jailbreak_thread_started)
+    return;
+  app_jailbreak_start_cancelled.store(true, std::memory_order_release);
+  pthread_mutex_lock(&jb_control_lock);
+  if (jb_control_write_fd >= 0) {
+    const char wake = static_cast<char>(ControlMessage::Rebuild);
+    const ssize_t ignored = write(jb_control_write_fd, &wake, sizeof(wake));
+    (void)ignored;
+  }
+  pthread_mutex_unlock(&jb_control_lock);
+  if (!pthread_equal(pthread_self(), g_jailbreak_thread)) {
+    (void)pthread_join(g_jailbreak_thread, nullptr);
+  }
+  g_jailbreak_thread_started = false;
 }

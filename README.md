@@ -458,11 +458,11 @@ OnionHEN exists because of the PS5 homebrew and reverse-engineering community.
 - [PS-Game-Patch](https://github.com/illusionyy/PS-Game-Patch) — **illusionyy** and contributors; XML game patch format and community patch conventions
 - [ps-patch-system](https://github.com/illusionyy/ps-patch-system) — **illusionyy**; Forced 120Hz output (`SceShellCore` `kHFR`/`kVRR` attribute unlock, `libSceVideoOut` `120Hz` configuration, and `libSceVideodec2` Nathan Drake Collection cutscene flip-rate fix) is not original work by OnionHEN and is directly based on illusionyy's design and signatures
 
-### Used or embedded
+### Used, built, or embedded
 
 - [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) — Prospero toolchain and headers
-- [elfldr](https://github.com/ps5-payload-dev/elfldr) — first-hop loader on port 9021; not shipped in the payload
-- [kstuff-lite](https://github.com/EchoStretch/kstuff-lite) — EchoStretch, sleirsgoevy, and contributors; not bundled, load your own build
+- [kadorna1/elfldr](https://github.com/kadorna1/elfldr) — pinned first-hop loader source; built as the separate `elfldr-ps5.elf` companion on port 9021
+- [kadorna1/kstuff-ng](https://github.com/kadorna1/kstuff-ng) — pinned kernel-payload source; built as the separate `kstuff.elf` companion and loaded by the user before OnionHEN
 - [onionHEN-ftpsrv-plugin](https://github.com/OnionBuddies/onionHEN-ftpsrv-plugin) — optional external FTP server plugin based on drakmor/ftpsrv
 - [onionHEN-shadowmountplus-plugin](https://github.com/OnionBuddies/onionHEN-shadowmountplus-plugin) — optional external ShadowMount+ scanner/mounter plugin based on Drakmor's project
 - [libhijacker](https://github.com/astrelsky/libhijacker) — astrelsky; process hijack and kernel R/W

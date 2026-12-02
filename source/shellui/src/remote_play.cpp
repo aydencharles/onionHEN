@@ -10,6 +10,7 @@
 #include "remote_play.hpp"
 #include "toolbox_i18n.hpp"
 
+#include <onion/base64.h>
 #include <onion/notify.h>
 
 #include <atomic>
@@ -21,8 +22,6 @@
 namespace {
 
 constexpr int kRemotePlayEnableRegistry = 0x41810000;
-constexpr char kBase64Table[] =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 std::atomic<remote_play::PairingState> g_pairing_state{
     remote_play::PairingState::Idle};
@@ -51,29 +50,6 @@ void invalidate_pin_registration(const char *reason) {
   } else {
     LOG_DEBUG("remote_play: pin registration invalidated (%s)", reason);
   }
-}
-
-void base64_encode(uint64_t input, char *output, size_t output_size) {
-  if (!output || output_size < 13)
-    return;
-
-  unsigned char bytes[8]{};
-  for (int i = 0; i < 8; ++i)
-    bytes[i] = static_cast<unsigned char>((input >> (i * 8)) & 0xff);
-
-  int out = 0;
-  for (int i = 0; i < 8;) {
-    const uint32_t a = bytes[i++];
-    const uint32_t b = i < 8 ? bytes[i++] : 0;
-    const uint32_t c = i < 8 ? bytes[i++] : 0;
-    const uint32_t triple = (a << 16) | (b << 8) | c;
-    output[out++] = kBase64Table[(triple >> 18) & 0x3f];
-    output[out++] = kBase64Table[(triple >> 12) & 0x3f];
-    output[out++] = kBase64Table[(triple >> 6) & 0x3f];
-    output[out++] = kBase64Table[triple & 0x3f];
-  }
-  output[11] = '=';
-  output[12] = '\0';
 }
 
 void *confirm_registration_loop(void *) {
@@ -249,8 +225,12 @@ void generate_remote_play_xml(std::string &xml_buffer) {
     initialized = true;
   }
 
-  base64_encode(activator.currentUser.accountID, account_id,
-                sizeof(account_id));
+  uint8_t account_bytes[8]{};
+  for (int i = 0; i < 8; ++i)
+    account_bytes[i] =
+        static_cast<uint8_t>((activator.currentUser.accountID >> (i * 8)) & 0xff);
+  (void)onion_base64_encode(account_bytes, sizeof(account_bytes), account_id,
+                            sizeof(account_id));
   decoded_account_id = activator.currentUser.accountID;
   const uint32_t pin = generate_pin_code();
 

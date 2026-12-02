@@ -2,6 +2,7 @@
 #include "test_harness.h"
 
 #include "mc4/base64.h"
+#include <onion/base64.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -55,11 +56,23 @@ static int test_empty(void) {
   return 0;
 }
 
+static int test_onion_base64_encode_stack(void) {
+  const uint8_t bytes[8] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF};
+  char out[16] = {0};
+  TEST_ASSERT_TRUE(onion_base64_encode(bytes, sizeof(bytes), out, sizeof(out)));
+  TEST_ASSERT_STREQ("ASNFZ4mrze8=", out);
+  TEST_ASSERT_TRUE(!onion_base64_encode(bytes, sizeof(bytes), out, 12));
+  TEST_ASSERT_TRUE(!onion_base64_encode(NULL, 1, out, sizeof(out)));
+  return 0;
+}
+
 int test_base64_suite(void) {
   int failures = 0;
   failures += onion_test_run("base64.encode_known", test_encode_known);
   failures += onion_test_run("base64.decode_known", test_decode_known);
   failures += onion_test_run("base64.roundtrip", test_roundtrip);
   failures += onion_test_run("base64.empty", test_empty);
+  failures += onion_test_run("base64.onion_encode_stack",
+                             test_onion_base64_encode_stack);
   return failures;
 }

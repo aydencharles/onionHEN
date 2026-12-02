@@ -6,14 +6,10 @@ file(GLOB _daemon_sources CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/include/*.hpp"
 )
 
-add_executable(daemon
-  ${_daemon_sources}
-  "${ONIONHEN_SOURCE_DIR}/libonion_detour/source/x64_relocator.cpp"
-)
+add_executable(daemon ${_daemon_sources})
 onion_configure_executable(daemon C_STANDARD 11 CXX_STANDARD 20)
 target_include_directories(daemon PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
-  "${ONIONHEN_SOURCE_DIR}/libonion_detour/include"
 )
 add_dependencies(daemon onion_version)
 # Supervises private :9020 via external :9021 (raw ELF bytes), then restarts
@@ -24,6 +20,7 @@ target_link_libraries(daemon PRIVATE
   onion_proc
   onion_rtld
   onion_fps
+  onion_x64_reloc
   onion_platform
   onion_ready
   onion_lifecycle

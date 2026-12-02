@@ -70,12 +70,9 @@ onion_elfldr.elf ──┘    bootstrapper.elf.lzma
 
 构建阶段（`scripts/build.sh`）：
 
-1. CMake configure
-2. 内部库 + `shellui`
-3. sync（不再下载 kstuff）
-4. `daemon` + `util`
-5. `bootstrapper`（再 lzma 压缩）
-6. `unpacker` → `OnionHEN.elf`
+1. 依赖检查与兼容 sync（不再下载或嵌入 kstuff）
+2. CMake configure（`prospero-cmake` + Ninja）
+3. 单次全量 `cmake --build` 按依赖图并行产出内部库、`shellui.elf`、`onion_elfldr.elf`、`util.elf`、`daemon.elf`、`bootstrapper.elf`（及 `.lzma` 打包）与最终 `OnionHEN.elf`
 
 > 用户 Payload 使用裸 `.elf` 文件，存放在 `/data/OnionHEN/payloads/`
 > 或 USB 的 `.../payloads/` 目录。插件也是标准 `.elf`，但必须包含
@@ -96,8 +93,9 @@ OnionHEN/
 │   ├── util/         # 工具守护（金手指、IPC 等）
 │   ├── shellui/      # Toolbox
 │   ├── unpacker/     # 最终 OnionHEN.elf
-│   ├── libhijacker/ libNineS/ libNidResolver/
-│   ├── libonion_*    # 共享：ipc/settings/proc/platform/ready/detour/payload/elfldr
+│   ├── onion_elfldr_server/ # 私有 9020 运行时加载器
+│   ├── libNineS/     # ShellUI 注入编排
+│   ├── libonion_*    # 共享内部静态库（ipc/settings/proc/platform/ready/detour/fps/patch/payload/conflict/elfldr/sprx/rtld/lifecycle/plugin_*）
 │   ├── common/       # 项目共享的底层实现
 │   ├── include/      # 公共头文件
 │   └── platform/ps5/stubs/ # PS5 系统库链接 stub
@@ -217,20 +215,18 @@ RAM 与 IP。采样实现参考 [PHU Games Tools](https://github.com/ArkSama)（
 
 | 库 | 作用 |
 |----|------|
-| **libhijacker** | 进程劫持、kernel R/W、spawner、调试、通知；依赖 NidResolver |
 | **libonion_elfldr** | **唯一** ptrace/`pt_*` + inject 侧 `elfldr_load` / `elfldr_payload_args` / 内置 loader 侧 `elfldr_spawn` / `elfldr_read` / `elfldr_raise_privileges`；**authid 不在每条 ptrace 上翻转**（由 inject 入口一次提权） |
-| **libNineS** | 进程注入编排（`inject_elf` / stager）；**pt/elfldr 实现来自 libonion_elfldr** |
-| **libNidResolver** | PS5 模块 NID 解析（SHA1 等） |
+| **libNineS** | 进程注入编排（`inject_elf` / stager）；**proc/ucred → libonion_proc**；**pt/elfldr → libonion_elfldr** |
 | **libonion_ipc** | **客户端**（injectee 双单例）+ **服务端传输环**（`ipc_server`：listen/accept/loop/reply；`accept` 失败重绑参考 ps5-payload-manager）；daemon/util/shellui 共用 |
 | **libonion_settings** | 统一 `config.ini` schema；各进程以 `onion::Settings g_settings` 为真相源 |
 | **libonion_fps** | skip-hook FPS 采样（PHU Tier 1A/1E/1F 公式、100 样本 multi-pass 校准、缓存 DMAP 物理地址、`/dev/dce` / AgcDriver / seqlock 发布）；实现来自 [PHU Games Tools](https://github.com/ArkSama) |
 | **libonion_sprx** | 标准 SPRX/PRX 加载用例与最小 INI `SprxCatalog`；策略层与 ptrace 运行时解耦，生产适配器通过远程 `pthread_create` 调用 `sceKernelLoadStartModule`，支持幂等检查、超时、返回码、依赖排序和临时内存清理 |
-| **libonion_detour** | 共享 Detour + hde64 钩子栈 |
+| **libonion_detour** | 共享 Detour 钩子栈（底层反汇编/重定位来自 `onion_x64_reloc`） |
+| **onion_x64_reloc** | 共享 `hde64` + `x64_relocator`（供 `libonion_detour`、`libonion_fps` 与 `daemon` 共用，避免重复编译） |
 | **libonion_proc** | 共享 proc/ucred（allproc 遍历、dynlib、authid）+ **sysctl 进程查询**（`find_pid` / `onion_find_pid_ex` / `isProcessAlive`）；daemon / util / shellui / bootstrapper 共用 |
-| **libonion_platform** | 平台叶子：`if_exists` / `touch_file` / `rmtree`、`OnionHEN_log`（可配置 tag/路径；sink 状态是**进程内**的，每个进程必须自己调 `onion_log_configure`，否则只进 klog/stdout；多进程共享同一路径时靠单次 `O_APPEND` 写入 + `<path>.lock` 非阻塞轮转锁保证一致；上限经 `onion::apply_log_settings` 由 `[logging] max_bytes` 驱动）、`onion_notify`；修一处全树受益 |
+| **libonion_platform** | 平台叶子：`if_exists` / `touch_file` / `rmtree` / `onion_base64_encode`、`OnionHEN_log`（可配置 tag/路径；sink 状态是**进程内**的，每个进程必须自己调 `onion_log_configure`，否则只进 klog/stdout；多进程共享同一路径时靠单次 `O_APPEND` 写入 + `<path>.lock` 非阻塞轮转锁保证一致；上限经 `onion::apply_log_settings` 由 `[logging] max_bytes` 驱动）、`onion_notify`；修一处全树受益 |
 | **libonion_ready** | 跨进程 ready/runtime 标记（`/system_tmp/onionhen/ready/<name>`）及 wait/timeout 协调 |
 | **onion/lnc.h** | 共享 LNC 启动 ABI（`LncAppParam` / `Flag` / 错误码）；daemon `launcher.hpp` 仅为 shim |
-| **libNineS** | ptrace 注入编排；**proc/ucred → libonion_proc**；**pt/elfldr → libonion_elfldr** |
 
 #### Daemon 模块
 

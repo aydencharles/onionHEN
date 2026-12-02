@@ -25,9 +25,18 @@ std::vector<unsigned char> encrypt_decrypt(const unsigned char *data, size_t siz
   return result;
 }
 
-static inline bool is_base64(unsigned char c) {
+namespace {
+
+const std::string kBase64Chars =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    "abcdefghijklmnopqrstuvwxyz"
+    "0123456789+/";
+
+inline bool is_base64(unsigned char c) {
   return (isalnum(c) || (c == '+') || (c == '/'));
 }
+
+} // namespace
 
 std::string base64_decode(const std::string &encoded_string) {
   int in_len = encoded_string.size();
@@ -41,7 +50,7 @@ std::string base64_decode(const std::string &encoded_string) {
     in_++;
     if (i == 4) {
       for (i = 0; i < 4; i++)
-        char_array_4[i] = base64_chars.find(char_array_4[i]);
+        char_array_4[i] = kBase64Chars.find(char_array_4[i]);
 
       char_array_3[0] =
           (char_array_4[0] << 2) + ((char_array_4[1] & 0x30) >> 4);
@@ -60,7 +69,7 @@ std::string base64_decode(const std::string &encoded_string) {
       char_array_4[j] = 0;
 
     for (j = 0; j < 4; j++)
-      char_array_4[j] = base64_chars.find(char_array_4[j]);
+      char_array_4[j] = kBase64Chars.find(char_array_4[j]);
 
     char_array_3[0] = (char_array_4[0] << 2) + ((char_array_4[1] & 0x30) >> 4);
     char_array_3[1] =

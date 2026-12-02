@@ -1,6 +1,7 @@
 # OnionHEN platform leaves: fs / log / net / notify
 
 add_library(onion_platform STATIC
+  source/base64.c
   source/fs.c
   source/tree.c
   source/log.c

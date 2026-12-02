@@ -36,7 +36,7 @@ this chain.
 | Unix IPC client / server | `source/libonion_ipc/` |
 | User-facing strings | `source/i18n/` |
 
-Reuse `libonion_*`, `libNineS`, `libhijacker`, and `libNidResolver`.
+Reuse `libonion_*` and `libNineS` (see [docs/arch.md](docs/arch.md) for the library map).
 Do not copy a helper into a page file because it is closer.
 
 Settings persist through `onion::Settings` and the twin `config.ini` paths.

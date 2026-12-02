@@ -68,6 +68,15 @@ target_compile_options(onion_elfldr_remote PRIVATE
 	$<$<CONFIG:Release>:-Os -DNDEBUG>
 )
 
+add_library(onion_x64_reloc STATIC
+	"${ONIONHEN_SOURCE_DIR}/libonion_detour/source/hde64.cpp"
+	"${ONIONHEN_SOURCE_DIR}/libonion_detour/source/x64_relocator.cpp"
+)
+onion_configure_library(onion_x64_reloc C_STANDARD 11 CXX_STANDARD 20 NO_EXCEPTIONS)
+target_include_directories(onion_x64_reloc PUBLIC
+	"${ONIONHEN_SOURCE_DIR}/libonion_detour/include"
+)
+
 # Core libraries
 add_subdirectory(libonion_platform)
 add_subdirectory(libonion_proc)

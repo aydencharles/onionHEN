@@ -65,11 +65,6 @@ typedef struct {
     char value[MAX_LINE];
 } KeyValue;
 
-static const std::string base64_chars =
-"ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-"abcdefghijklmnopqrstuvwxyz"
-"0123456789+/";
-
 typedef struct IniParser_t {
     KeyValue pairs[MAX_PAIRS];
     int count = 0;

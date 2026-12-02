@@ -2,9 +2,9 @@
 # Initialize pinned external source dependencies for OnionHEN-NG.
 #
 # Both payloads are built from the exact gitlink revisions recorded in this
-# repository. Kstuff is shipped as a separate companion ELF and is never
-# embedded or auto-started by OnionHEN. The external elfldr supplies the
-# first-hop listener on port 9021; OnionHEN also builds its private :9020 loader.
+# repository. Kstuff-ng is embedded in OnionHEN.elf and auto-loaded during
+# bootstrap; a standalone kstuff.elf is also staged. The external elfldr supplies
+# the first-hop listener on port 9021; OnionHEN builds its private :9020 loader.
 
 set -euo pipefail
 
@@ -27,7 +27,7 @@ usage() {
 Initialize OnionHEN's pinned external payload source repositories.
 
 Submodules:
-  third_party/kstuff-ng  kadorna1/kstuff-ng (separate user-loaded payload)
+  third_party/kstuff-ng  kadorna1/kstuff-ng (embedded bootstrap payload)
   third_party/elfldr     kadorna1/elfldr (external first-hop loader, port 9021)
 
 The gitlink commits in this repository are authoritative. Nested kstuff

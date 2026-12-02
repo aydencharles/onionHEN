@@ -3,7 +3,7 @@
 Single implementation of ptrace helpers (`pt_*`) and inject-path ELF loading
 (`elfldr_load`, `elfldr_payload_args`, `elfldr_spawn`,
 `elfldr_raise_privileges`). The integrated loader follows the current `kadorna1/elfldr` v0.28 source
-revision (`569a642092ede64a5fc15f5f859d810bc20fe6e3`): it enables the required
+revision (`3795e9ac65d684b57e9576e57ee89ea4c15b45fc`): it enables the required
 debug flags before ptrace operations and uses the two-breakpoint startup
 sequence (libkernel relocation, then the eboot entry immediately before
 `main`). OnionHEN-specific ELF bounds validation, strict process-record

@@ -16,6 +16,12 @@
 #include <sys/event.h>
 #include <unordered_map>
 
+// libkqueue's event.h defines NOTE_REVOKE and then undefines it.
+// The watch mask still names the bit. Linux does not report it.
+#ifndef NOTE_REVOKE
+#define NOTE_REVOKE 0x0040
+#endif
+
 namespace onion::lifecycle {
 
 class KqueueReactor final {

@@ -14,6 +14,7 @@ Requirements:
 
 - Host `clang` / `c++` (or set `HOST_CC` / `HOST_CXX`)
 - Keystone: `/opt/homebrew` by default (`KEYSTONE_PREFIX=...` if elsewhere)
+- Linux: `libkqueue` from `scripts/install-libkqueue.sh`. The distro package compiles, but a directory watch does not report a new file.
 
 Optional:
 

@@ -288,7 +288,9 @@ make -C source/util/tests test -j8
 ```
 
 Linking the host tests needs Keystone on `KEYSTONE_PREFIX`
-(default: `/opt/homebrew`).
+(default: `/opt/homebrew`). On Linux, run `scripts/install-libkqueue.sh`
+first. The distro `libkqueue` package does not report a new file in a
+watched directory, so the directory-watch tests fail.
 
 <br>
 

@@ -64,13 +64,16 @@ jobs:
       - name: Install host packages
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq "clang-$LLVM_VERSION" "lld-$LLVM_VERSION" "llvm-$LLVM_VERSION" ninja-build cmake xz-utils unzip librsvg2-bin
+          sudo apt-get install -y -qq "clang-$LLVM_VERSION" "lld-$LLVM_VERSION" "llvm-$LLVM_VERSION" ninja-build cmake pkg-config xz-utils unzip librsvg2-bin
           {
             echo "LLVM_CONFIG=/usr/bin/llvm-config-$LLVM_VERSION"
             echo "TOOLCHAIN_DIR=$HOME/toolchain" # outside the checkout, cached below
             echo "PS5_PAYLOAD_SDK=$HOME/toolchain/ps5-payload-sdk"
             echo "KEYSTONE_PREFIX=$HOME/toolchain/keystone"
           } >> "$GITHUB_ENV"
+
+      - name: Install libkqueue
+        run: sh scripts/install-libkqueue.sh
 
       - name: Cache toolchain
         id: cache

@@ -58,9 +58,42 @@ NOTIFY_I18N_CATALOG := $(BUILD_DIR)/generated/notify_i18n_catalog.inc
 # ready.h lives under source/include/onion/
 COMMON_FLAGS += -I$(REPO_ROOT)/source/include
 
+# Linux has no <sys/event.h>. libkqueue provides kqueue/kevent.
+# scripts/install-libkqueue.sh installs a build that reports a new file
+# in a watched directory. The distro package does not.
+UNAME_S := $(shell uname -s)
+NEED_KQUEUE := $(if $(MAKECMDGOALS),$(filter-out clean test-usb-payloads,$(MAKECMDGOALS)),yes)
+ifeq ($(UNAME_S),Linux)
+ifneq ($(strip $(NEED_KQUEUE)),)
+  ifneq ($(strip $(LIBKQUEUE_PREFIX)),)
+    ifneq ($(wildcard $(LIBKQUEUE_PREFIX)/include/kqueue/sys/event.h),)
+      COMMON_FLAGS += -I$(LIBKQUEUE_PREFIX)/include/kqueue
+      KQUEUE_LDFLAGS := -L$(LIBKQUEUE_PREFIX)/lib -Wl,-rpath,$(LIBKQUEUE_PREFIX)/lib -lkqueue
+    else
+      $(error libkqueue not found under LIBKQUEUE_PREFIX=$(LIBKQUEUE_PREFIX). Run LIBKQUEUE_PREFIX=$(LIBKQUEUE_PREFIX) scripts/install-libkqueue.sh)
+    endif
+  else
+    KQUEUE_CFLAGS := $(shell pkg-config --cflags libkqueue 2>/dev/null)
+    KQUEUE_LIBS := $(shell pkg-config --libs libkqueue 2>/dev/null)
+    ifneq ($(strip $(KQUEUE_CFLAGS)),)
+      COMMON_FLAGS += $(KQUEUE_CFLAGS)
+      KQUEUE_LDFLAGS := $(KQUEUE_LIBS)
+    else ifneq ($(wildcard /usr/local/include/kqueue/sys/event.h),)
+      COMMON_FLAGS += -I/usr/local/include/kqueue
+      KQUEUE_LDFLAGS := -L/usr/local/lib -lkqueue
+    else ifneq ($(wildcard /usr/include/kqueue/sys/event.h),)
+      COMMON_FLAGS += -I/usr/include/kqueue
+      KQUEUE_LDFLAGS := -lkqueue
+    else
+      $(error Linux host tests need libkqueue. Run scripts/install-libkqueue.sh)
+    endif
+  endif
+endif
+endif
+
 CFLAGS := $(COMMON_FLAGS) -std=c11 -D_DEFAULT_SOURCE
 CXXFLAGS := $(COMMON_FLAGS) -std=c++20 -D_DEFAULT_SOURCE
-LDFLAGS := $(KEYSTONE_LDFLAGS) -pthread
+LDFLAGS := $(KEYSTONE_LDFLAGS) -pthread $(KQUEUE_LDFLAGS)
 
 # Production sources under test
 PROD_C_SRCS := \

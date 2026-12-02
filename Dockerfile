@@ -38,6 +38,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -sf /usr/lib/llvm-18/bin/llvm-config /usr/local/bin/llvm-config && \
     rm -rf /var/lib/apt/lists/*
 
+COPY scripts/install-libkqueue.sh /tmp/install-libkqueue.sh
+RUN sed -i 's/\r$//' /tmp/install-libkqueue.sh && sh /tmp/install-libkqueue.sh && rm /tmp/install-libkqueue.sh
+
 WORKDIR /workspace
 COPY . /workspace
 

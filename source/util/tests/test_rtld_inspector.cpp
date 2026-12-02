@@ -166,8 +166,10 @@ int test_breaks_cycles_in_proc_and_module_lists(void) {
   TEST_ASSERT_TRUE(!onion::rtld::find_module_by_handle(42, 999, &reader).has_value());
   const auto by_handle = onion::rtld::find_module_by_handle(42, 9, &reader);
   TEST_ASSERT_TRUE(by_handle.has_value());
-  TEST_ASSERT_STREQ("libSceVideoOut.sprx",
-                    std::string(by_handle->basename()).c_str());
+  /* Keep the basename alive across TEST_ASSERT_STREQ. libstdc++ SSO is 15
+   * bytes, so this 19-byte name is freed before strcmp on Linux. */
+  const std::string base(by_handle->basename());
+  TEST_ASSERT_STREQ("libSceVideoOut.sprx", base.c_str());
   return 0;
 }
 

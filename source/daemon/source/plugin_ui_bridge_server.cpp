@@ -7,6 +7,8 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
@@ -65,6 +67,14 @@ pthread_t g_server_thread{};
 std::mutex g_wake_mutex;
 int g_wake_write = -1;
 std::atomic<int> g_listener{-1};
+std::mutex g_listen_wait_mutex;
+std::condition_variable g_listen_cv;
+std::atomic_bool g_server_exited{true};
+
+void notify_listen_wait() noexcept {
+  std::lock_guard<std::mutex> lock(g_listen_wait_mutex);
+  g_listen_cv.notify_all();
+}
 std::atomic<int> g_client{-1};
 std::mutex g_publish_mutex;
 std::mutex g_send_mutex;
@@ -211,6 +221,13 @@ void wake_bridge_server() noexcept {
 }
 
 void *server_thread(void *) {
+  struct ServerExit {
+    ~ServerExit() {
+      g_server_exited.store(true, std::memory_order_release);
+      notify_listen_wait();
+    }
+  } server_exit;
+
   constexpr uintptr_t kRetryTimerIdent = 1u;
   constexpr intptr_t kRetryMs = 250;
 
@@ -286,6 +303,7 @@ void *server_thread(void *) {
     }
     listener = s;
     g_listener.store(s, std::memory_order_release);
+    notify_listen_wait();
     LOG_INFO("[plugin-bridge] listening on %s",
              ONION_SYSTEM_TMP_SHELLUI_PLUGIN_SOCKET);
   };
@@ -381,8 +399,29 @@ bool start(plugin_ui::ProtocolBroker &broker, plugin_ui::Registry &registry) {
   publish_snapshot(registry.snapshot(), nullptr);
   g_restart_requested.store(false, std::memory_order_release);
   g_running.store(true, std::memory_order_release);
+  g_server_exited.store(false, std::memory_order_release);
   if (pthread_create(&g_server_thread, nullptr, server_thread, nullptr) != 0) {
     g_running.store(false, std::memory_order_release);
+    g_server_exited.store(true, std::memory_order_release);
+    broker.set_snapshot_sink(nullptr, nullptr);
+    return false;
+  }
+  /*
+   * The ShellUI client sleeps a full second after a refused connect. Do not
+   * return until this process is accepting, or the server thread has exited.
+   * A still-retrying thread keeps the old "started, bind later" behavior.
+   */
+  {
+    std::unique_lock<std::mutex> wait_lock(g_listen_wait_mutex);
+    (void)g_listen_cv.wait_for(wait_lock, std::chrono::seconds(2), [] {
+      return g_listener.load(std::memory_order_acquire) >= 0 ||
+             g_server_exited.load(std::memory_order_acquire);
+    });
+  }
+  if (g_listener.load(std::memory_order_acquire) < 0 &&
+      g_server_exited.load(std::memory_order_acquire)) {
+    g_running.store(false, std::memory_order_release);
+    (void)pthread_join(g_server_thread, nullptr);
     broker.set_snapshot_sink(nullptr, nullptr);
     return false;
   }

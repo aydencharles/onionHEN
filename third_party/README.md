@@ -20,7 +20,7 @@ projects as recursive Git submodules so every build uses an explicit revision.
   profiles for retail, testkit, and devkit through firmware 13.60, plus the
   latest SELF mapping and suspend security-flag fixes.
 - [`kadorna1/elfldr`](https://github.com/kadorna1/elfldr) is pinned to
-  `569a642092ede64a5fc15f5f859d810bc20fe6e3` (v0.28 source). Its own nested
+  `3795e9ac65d684b57e9576e57ee89ea4c15b45fc` (v0.28 source). Its own nested
   source dependencies are initialized recursively.
 
 The kstuff-ng Makefile and output target remain unchanged in 1.0.1:

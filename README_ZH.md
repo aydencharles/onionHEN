@@ -62,7 +62,7 @@ OnionHEN 面向已越狱的 PS5，提供一套能日常使用、也方便维护�
 
 - **ShellUI 工具箱** — 注入 PS5 ShellUI 的设置页
 - **系统准备** — 提权、重新挂载文件系统、阻断系统更新分区
-- **fSELF / fPKG** — 使用你自己加载的 kstuff；OnionHEN 不再内嵌，启动时也不再拉起它
+- **fSELF / fPKG** — 使用固定版本的 `kstuff-ng`；它已嵌入 `OnionHEN.elf`，并在 bootstrap 阶段自动加载
 - **插件运行时** — 发现、校验、启动、停止和删除带 descriptor 的插件 ELF
 - **PS5 FTP 服务器** — 由可选的外部 `onionHEN-ftpsrv-plugin` 提供
 - **ShadowMount+** — 由可选的外部 `onionHEN-shadowmountplus-plugin` 提供
@@ -122,8 +122,8 @@ FTP 由独立的
 ShadowMount+ 由可选的外部
 [`onionHEN-shadowmountplus-plugin`](https://github.com/OnionBuddies/onionHEN-shadowmountplus-plugin)
 提供。将带 descriptor 的 ELF 安装到 `/data/OnionHEN/plugins/` 后，daemon 统一负责
-发现、启动、停止、替换和删除；插件动态页面提供立即扫描操作。它依赖
-你自己的 `kstuff`，自身选项保存在 `/data/shadowmount/config.ini`。
+发现、启动、停止、替换和删除；插件动态页面提供立即扫描操作。它使用 OnionHEN 从内嵌 payload 自动加载的 Kstuff 能力，
+自身选项保存在 `/data/shadowmount/config.ini`。
 
 ### DPI（网络包安装器）
 
@@ -357,7 +357,7 @@ OnionHEN 在下面两处读写同一份配置：
 
 1. 加载 OnionHEN 前，确认外部 `elfldr` 能从 **9021** 连上。
 2. 确认这份 payload 是用完整的 PS5 Payload SDK、按当前固件构建的。
-3. 工具箱没出现时，先确认已经手动加载 kstuff。没有的话 OnionHEN 会停下。有的话再等 `util → daemon` 启动完，并看日志。
+3. 工具箱没出现时，等待 `util → daemon` 启动完并检查日志。OnionHEN 会自动加载内嵌的 kstuff-ng；如果启动中止，请检查 bootstrap 日志中的 `mprotect` 能力探测。
 4. 报问题时请附上固件、漏洞加载端、SDK 版本、构建类型、日志和复现步骤。
 
 <br>
@@ -417,8 +417,8 @@ OnionHEN 离不开 PS5 自制软件与逆向工程社区。
 ### 实际使用或内嵌
 
 - [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) — Prospero 工具链与头文件
-- [elfldr](https://github.com/ps5-payload-dev/elfldr) — 端口 9021 的首次引导加载器；不打进 payload
-- [kstuff-lite](https://github.com/EchoStretch/kstuff-lite) — EchoStretch、sleirsgoevy 与贡献者；不再内嵌，请自行加载
+- [kadorna1/elfldr](https://github.com/kadorna1/elfldr) — 固定版本的首次引导加载器源码；单独构建为端口 9021 使用的 `elfldr-ps5.elf`
+- [kadorna1/kstuff-ng](https://github.com/kadorna1/kstuff-ng) — 固定版本的内核 payload 源码；嵌入 `OnionHEN.elf` 并在启动时自动加载，同时单独输出 `kstuff.elf` 供诊断/回退使用
 - [onionHEN-ftpsrv-plugin](https://github.com/OnionBuddies/onionHEN-ftpsrv-plugin) — 基于 drakmor/ftpsrv 的可选外部 FTP 插件
 - [onionHEN-shadowmountplus-plugin](https://github.com/OnionBuddies/onionHEN-shadowmountplus-plugin) — 基于 Drakmor 项目的可选外部 ShadowMount+ 扫描/挂载插件
 - [libhijacker](https://github.com/astrelsky/libhijacker) — astrelsky；进程劫持与内核读写

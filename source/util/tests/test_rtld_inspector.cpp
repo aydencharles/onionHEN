@@ -166,8 +166,8 @@ int test_breaks_cycles_in_proc_and_module_lists(void) {
   TEST_ASSERT_TRUE(!onion::rtld::find_module_by_handle(42, 999, &reader).has_value());
   const auto by_handle = onion::rtld::find_module_by_handle(42, 9, &reader);
   TEST_ASSERT_TRUE(by_handle.has_value());
-  TEST_ASSERT_STREQ("libSceVideoOut.sprx",
-                    std::string(by_handle->basename()).c_str());
+  const std::string actual_basename(by_handle->basename());
+  TEST_ASSERT_STREQ("libSceVideoOut.sprx", actual_basename.c_str());
   return 0;
 }
 

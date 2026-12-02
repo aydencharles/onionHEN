@@ -13,6 +13,9 @@
 extern "C" {
 #endif
 
+/** Find a process id by its kernel thread/process name, or -1. */
+pid_t elfldr_find_pid(const char *name);
+
 /** Load ELF image into target process; returns entry VA or 0 on failure. */
 intptr_t elfldr_load(pid_t pid, uint8_t *elf);
 

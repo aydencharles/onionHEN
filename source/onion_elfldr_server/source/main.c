@@ -51,6 +51,68 @@
 
 #define ONION_ELFLDR_STATE ONION_SYSTEM_TMP_ELFLDR_STATE
 
+
+/*
+ * PS5 payload SDK v0.45 removed the convenience accessors for TARGETID,
+ * UTOKEN_FLAGS, and SECURITY_FLAGS while retaining their exported addresses
+ * and kernel_copyin/out. Keep the debug-mode setup using that public API.
+ */
+static int32_t onion_get_targetid(uint8_t *value) {
+  if(!value || !KERNEL_ADDRESS_TARGETID) return -1;
+  return kernel_copyout(KERNEL_ADDRESS_TARGETID, value, sizeof(*value));
+}
+
+static int32_t onion_set_targetid(uint8_t value) {
+  if(!KERNEL_ADDRESS_TARGETID) return -1;
+  return kernel_copyin(&value, KERNEL_ADDRESS_TARGETID, sizeof(value));
+}
+
+static int32_t onion_get_utokflags(uint8_t *value) {
+  if(!value || !KERNEL_ADDRESS_UTOKEN_FLAGS) return -1;
+  return kernel_copyout(KERNEL_ADDRESS_UTOKEN_FLAGS, value, sizeof(*value));
+}
+
+static int32_t onion_set_utokflags(uint8_t value) {
+  if(!KERNEL_ADDRESS_UTOKEN_FLAGS) return -1;
+  return kernel_copyin(&value, KERNEL_ADDRESS_UTOKEN_FLAGS, sizeof(value));
+}
+
+static int32_t onion_get_secflags(uint32_t *value) {
+  if(!value || !KERNEL_ADDRESS_SECURITY_FLAGS) return -1;
+  return kernel_copyout(KERNEL_ADDRESS_SECURITY_FLAGS, value, sizeof(*value));
+}
+
+static int32_t onion_set_secflags(uint32_t value) {
+  if(!KERNEL_ADDRESS_SECURITY_FLAGS) return -1;
+  return kernel_copyin(&value, KERNEL_ADDRESS_SECURITY_FLAGS, sizeof(value));
+}
+
+/* Current kadorna1/elfldr v0.28 debug-mode setup, applied before ptrace. */
+static int enable_debug_mode(void) {
+  uint8_t qa_flags[16];
+  uint32_t sec_flags;
+  uint8_t utok_flags;
+  uint8_t target_id;
+
+  if(onion_get_targetid(&target_id) ||
+     onion_get_secflags(&sec_flags) ||
+     onion_get_utokflags(&utok_flags) ||
+     kernel_get_qaflags(qa_flags)) {
+    return -1;
+  }
+  if(target_id != 0x82 && onion_set_targetid(0x82)) return -1;
+  if((utok_flags & 0x01) != 0x01 &&
+     onion_set_utokflags(utok_flags | 0x01)) return -1;
+  if((sec_flags & 0x14) != 0x14 &&
+     onion_set_secflags(sec_flags | 0x14)) return -1;
+  if((qa_flags[1] & 0x03) != 0x03 || (qa_flags[2] & 0x01) != 0x01) {
+    qa_flags[1] |= 0x03;
+    qa_flags[2] |= 0x01;
+    if(kernel_set_qaflags(qa_flags)) return -1;
+  }
+  return 0;
+}
+
 static void write_state_file(void) {
   mkdir(ONION_SYSTEM_TMP_ROOT, 0777);
   mkdir(ONION_SYSTEM_TMP_PID_ROOT, 0777);
@@ -536,6 +598,10 @@ int main(void) {
 
   if(chdir("/") != 0) {
     LOG_ERROR("chdir failed: %s", strerror(errno));
+  }
+  if(enable_debug_mode() != 0) {
+    LOG_ERROR("enable_debug_mode failed");
+    return -1;
   }
   if(elfldr_raise_privileges(getpid()) != 0) {
     LOG_ERROR("self privilege raise failed");

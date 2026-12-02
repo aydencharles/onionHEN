@@ -62,6 +62,13 @@ CFLAGS := $(COMMON_FLAGS) -std=c11 -D_DEFAULT_SOURCE
 CXXFLAGS := $(COMMON_FLAGS) -std=c++20 -D_DEFAULT_SOURCE
 LDFLAGS := $(KEYSTONE_LDFLAGS) -pthread
 
+# Linux host integration tests use libkqueue; macOS keeps native kqueue.
+ifeq ($(shell uname -s),Linux)
+LIBKQUEUE_PREFIX ?= /usr/local
+CXXFLAGS += -I$(LIBKQUEUE_PREFIX)/include/kqueue
+LDFLAGS += -L$(LIBKQUEUE_PREFIX)/lib -Wl,-rpath,$(LIBKQUEUE_PREFIX)/lib -lkqueue
+endif
+
 # Production sources under test
 PROD_C_SRCS := \
 	$(UTIL_ROOT)/source/faulthandler.c \

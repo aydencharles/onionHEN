@@ -22,6 +22,7 @@ along with this program; see the file COPYING. If not, see
 #include <stdio.h>
 #include <unistd.h>
 
+#include <signal.h>
 #include <sys/ptrace.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -131,6 +132,72 @@ pt_continue(pid_t pid, int sig) {
   }
 
   return 0;
+}
+
+
+int
+pt_breakat(pid_t pid, intptr_t brkpoint) {
+  const intptr_t page = brkpoint & ~((intptr_t)PAGE_SIZE - 1);
+  const uint8_t int3instr = 0xcc;
+  uint8_t orginstr = 0;
+  int status = 0;
+  int patched = 0;
+  int result = -1;
+  int saved_errno = 0;
+
+  /*
+   * libkernel and eboot text are RX. Temporarily make the containing page
+   * writable so the v0.28 two-breakpoint spawn flow can plant an INT3.
+   */
+  if(kernel_mprotect(pid, page, PAGE_SIZE,
+                     PROT_READ | PROT_WRITE | PROT_EXEC)) {
+    return -1;
+  }
+
+  if(pt_copyout(pid, brkpoint, &orginstr, sizeof(orginstr))) {
+    goto out;
+  }
+
+  /* Attempt restoration even if PT_IO reports a partial write failure. */
+  patched = 1;
+  if(pt_copyin(pid, &int3instr, brkpoint, sizeof(int3instr))) {
+    goto out;
+  }
+
+  if(pt_continue(pid, SIGCONT)) {
+    goto out;
+  }
+  if(waitpid(pid, &status, 0) == -1) {
+    goto out;
+  }
+  if(!WIFSTOPPED(status) || WSTOPSIG(status) != SIGTRAP) {
+    errno = EPROTO;
+    goto out;
+  }
+
+  result = 0;
+
+out:
+  saved_errno = errno;
+  if(patched && pt_copyin(pid, &orginstr, brkpoint, sizeof(orginstr))) {
+    if(result == 0) {
+      saved_errno = errno;
+    }
+    result = -1;
+  }
+
+  /* Restore the original code-page access mode after removing the INT3. */
+  if(kernel_mprotect(pid, page, PAGE_SIZE, PROT_READ | PROT_EXEC)) {
+    if(result == 0) {
+      saved_errno = errno;
+    }
+    result = -1;
+  }
+
+  if(result != 0) {
+    errno = saved_errno ? saved_errno : EIO;
+  }
+  return result;
 }
 
 

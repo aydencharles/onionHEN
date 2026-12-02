@@ -19,6 +19,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       lld-18 \
       llvm-18 \
       make \
+      nasm \
+      yasm \
       nodejs \
       npm \
       meson \

@@ -15,6 +15,7 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include <elf.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <signal.h>
@@ -632,16 +633,19 @@ elfldr_rfork_entry(void* argv) {
 
 pid_t
 elfldr_spawn(int stdio, char* const argv[], uint8_t* elf, size_t payload_size) {
-  uint8_t int3instr = 0xcc;
+  intptr_t libkernel_entry;
+  off_t need_reloc_offset;
+  intptr_t eboot_entry;
+  off_t main_offset;
   struct kevent evt;
-  intptr_t brkpoint;
-  uint8_t orginstr;
   void *stack;
   pid_t pid;
   int kq;
 
+  /* Retain OnionHEN's strict input validation before creating a tracee. */
   if(!argv || !argv[0] || !elf || payload_size < sizeof(Elf64_Ehdr) ||
      elfldr_sanity_check(elf, payload_size)) {
+    errno = ENOEXEC;
     return -1;
   }
 
@@ -657,8 +661,8 @@ elfldr_spawn(int stdio, char* const argv[], uint8_t* elf, size_t payload_size) {
   }
 
   if((pid=rfork_thread(RFPROC | RFCFDG | RFMEM,
-		       (uint8_t*)stack + PAGE_SIZE - 8,
-		       elfldr_rfork_entry, (void*)argv)) < 0) {
+                       (uint8_t*)stack + PAGE_SIZE - 8,
+                       elfldr_rfork_entry, (void*)argv)) < 0) {
     LOG_PERROR("rfork_thread");
     free(stack);
     close(kq);
@@ -683,61 +687,122 @@ elfldr_spawn(int stdio, char* const argv[], uint8_t* elf, size_t payload_size) {
   free(stack);
   close(kq);
 
-  if(pt_syscall(pid, 599)) {
-    LOG_PT_PERROR(pid, "sys_dynlib_process_needed_and_relocate");
+  /* The tracee is stopped at the libkernel entry after execve(). */
+  if(!(libkernel_entry=kernel_dynlib_entry_addr(pid, 1))) {
+    LOG_PUTS("kernel_dynlib_entry_addr(libkernel) failed");
     pt_detach(pid, SIGKILL);
     return -1;
   }
 
-  elfldr_set_heap_size(pid, -1);
-
-  if(!(brkpoint=kernel_dynlib_entry_addr(pid, 0))) {
-    LOG_PUTS("kernel_dynlib_entry_addr failed");
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-  brkpoint += 58;
-
-  if(kernel_mprotect(pid, brkpoint, PAGE_SIZE,
-                     PROT_READ | PROT_WRITE | PROT_EXEC)) {
-    LOG_PUTS("kernel_mprotect failed");
+  if(!(eboot_entry=kernel_dynlib_entry_addr(pid, 0))) {
+    LOG_PUTS("kernel_dynlib_entry_addr(eboot) failed");
     pt_detach(pid, SIGKILL);
     return -1;
   }
 
-  if(pt_copyout(pid, brkpoint, &orginstr, sizeof(orginstr))) {
-    LOG_PERROR("pt_copyout");
-    pt_detach(pid, SIGKILL);
-    return -1;
+  if(kernel_get_fw_version() < 0x14000000) {
+    need_reloc_offset = 15;
+    main_offset = 58;
+  } else {
+    need_reloc_offset = 15;
+    main_offset = 63;
   }
-  if(pt_copyin(pid, &int3instr, brkpoint, sizeof(int3instr))) {
-    LOG_PERROR("pt_copyin");
+
+  /*
+   * Match elfldr v0.28: stop immediately after
+   * sys_dynlib_process_needed_and_relocate rather than issuing syscall 599
+   * directly from the stopped process.
+   */
+  if(pt_breakat(pid, libkernel_entry + need_reloc_offset)) {
+    LOG_PERROR("pt_breakat(libkernel relocation)");
     pt_detach(pid, SIGKILL);
     return -1;
   }
 
-  if(pt_continue(pid, SIGCONT)) {
-    LOG_PERROR("pt_continue");
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-  if(waitpid(pid, 0, 0) == -1) {
-    LOG_PERROR("waitpid");
-    pt_detach(pid, SIGKILL);
-    return -1;
-  }
-  if(pt_copyin(pid, &orginstr, brkpoint, sizeof(orginstr))) {
-    LOG_PERROR("pt_copyin");
+  /* Allow libc to allocate its full heap before payload injection. */
+  (void)elfldr_set_heap_size(pid, -1);
+
+  /* Resume until eboot is just before calling main(). */
+  if(pt_breakat(pid, eboot_entry + main_offset)) {
+    LOG_PERROR("pt_breakat(eboot main)");
     pt_detach(pid, SIGKILL);
     return -1;
   }
 
-  elfldr_set_procname(pid, argv[0]);
+  (void)elfldr_set_procname(pid, argv[0]);
+
   if(elfldr_exec(pid, stdio, elf)) {
     kill(pid, SIGKILL);
     return -1;
   }
 
+  return pid;
+}
+
+
+/**
+ * Find the id of a process with the given name.
+ *
+ * This mirrors elfldr v0.28 while validating each returned kinfo_proc record
+ * before reading its fixed-layout pid/name fields.
+ */
+pid_t
+elfldr_find_pid(const char *name) {
+  int mib[4] = {1, 14, 8, 0};
+  const pid_t mypid = getpid();
+  pid_t pid = -1;
+  size_t buf_size = 0;
+  uint8_t *buf;
+
+  if(!name || !name[0]) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  if(sysctl(mib, 4, NULL, &buf_size, NULL, 0) != 0) {
+    LOG_PERROR("sysctl(size)");
+    return -1;
+  }
+  if(buf_size < 448) {
+    errno = EPROTO;
+    return -1;
+  }
+
+  if(!(buf=(uint8_t*)malloc(buf_size))) {
+    LOG_PERROR("malloc");
+    return -1;
+  }
+
+  if(sysctl(mib, 4, buf, &buf_size, NULL, 0) != 0) {
+    LOG_PERROR("sysctl(data)");
+    free(buf);
+    return -1;
+  }
+
+  uint8_t *ptr = buf;
+  uint8_t *end = buf + buf_size;
+  while((size_t)(end - ptr) >= 448) {
+    int record_size = 0;
+    memcpy(&record_size, ptr, sizeof(record_size));
+    if(record_size < 448 || (size_t)record_size > (size_t)(end - ptr)) {
+      LOG_PUTS("elfldr_find_pid: malformed process record");
+      errno = EPROTO;
+      break;
+    }
+
+    pid_t candidate = -1;
+    memcpy(&candidate, ptr + 72, sizeof(candidate));
+    const char *thread_name = (const char *)(ptr + 447);
+    const size_t name_capacity = (size_t)record_size - 447;
+    if(memchr(thread_name, '\0', name_capacity) &&
+       candidate > 1 && candidate != mypid && strcmp(name, thread_name) == 0) {
+      pid = candidate;
+      break;
+    }
+    ptr += record_size;
+  }
+
+  free(buf);
   return pid;
 }
 

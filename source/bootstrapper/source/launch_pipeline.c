@@ -27,6 +27,8 @@ extern uint8_t onion_elfldr_start[];
 extern const unsigned int onion_elfldr_size;
 extern uint8_t shellui_start[];
 extern const unsigned int shellui_size;
+extern uint8_t kstuff_start[];
+extern const unsigned int kstuff_size;
 
 int sceKernelGetProcessName(int pid, char *name);
 
@@ -210,9 +212,47 @@ static bool launch_util(LaunchContext *context) {
   return true;
 }
 
-/* The user already loaded kstuff. Signal ready and do not start another copy. */
-static void note_user_kstuff(void) {
-  LOG_INFO("user kstuff already loaded");
+/*
+ * Kstuff is embedded in the bootstrapper. Keep an already active instance;
+ * otherwise load the pinned kstuff-ng ELF through the external :9021 loader.
+ */
+static bool wait_kstuff_ready(int timeout_ms) {
+  const int poll_ms = 250;
+  for(int waited = 0; waited < timeout_ms; waited += poll_ms) {
+    if(kstuff_mprotect_available()) return true;
+    usleep((useconds_t)poll_ms * 1000);
+  }
+  return kstuff_mprotect_available();
+}
+
+static bool ensure_kstuff_loaded(void) {
+  static const uint8_t elf_magic[4] = {0x7f, 'E', 'L', 'F'};
+  if(kstuff_mprotect_available()) {
+    LOG_INFO("kstuff capability is already active; keeping existing instance");
+    return true;
+  }
+  if(kstuff_size < sizeof(elf_magic) ||
+     memcmp(kstuff_start, elf_magic, sizeof(elf_magic)) != 0) {
+    LOG_ERROR("embedded kstuff payload is missing or is not a valid ELF");
+    return false;
+  }
+  LOG_INFO("loading embedded kstuff-ng (%u bytes) via :%u",
+           kstuff_size, ELFLDR_REMOTE_PORT);
+  if(!elfldr_remote_send_bytes_to(ELFLDR_REMOTE_PORT, kstuff_start, kstuff_size)) {
+    LOG_ERROR("failed to send embedded kstuff to external elfldr :%u",
+              ELFLDR_REMOTE_PORT);
+    return false;
+  }
+  if(!wait_kstuff_ready(30000)) {
+    LOG_ERROR("embedded kstuff was sent, but mprotect capability did not become active");
+    return false;
+  }
+  LOG_INFO("embedded kstuff-ng is active");
+  return true;
+}
+
+static void note_kstuff_ready(void) {
+  LOG_INFO("kstuff capability is active");
   onion_ready_signal(ONION_READY_KSTUFF);
 }
 
@@ -233,17 +273,16 @@ static bool launch_daemon(LaunchContext *context) {
 }
 
 int bootstrap_launch_services(void) {
-  /* kstuff is loaded by the user before OnionHEN. RWX mprotect means it is
-   * already there. Do not start util, daemon, or the toolbox without it. */
-  if (!kstuff_mprotect_available()) {
-    LOG_INFO("kstuff is not loaded; stopping");
-    onion_notify_debug(/*show_watermark=*/0, "notify.kstuff.not_loaded");
-    return -2;
-  }
-
+  /* The external first-hop loader is required for embedded Kstuff and the
+   * bootstrapper to start the private :9020 runtime loader. */
   if (!elfldr_remote_available()) {
     LOG_DEBUG("FATAL: no elfldr on 127.0.0.1:9021");
     bootstrap_notify("notify.elfldr.need_9021");
+    return -2;
+  }
+  if(!ensure_kstuff_loaded()) {
+    LOG_ERROR("Kstuff initialization failed; refusing to start OnionHEN services");
+    onion_notify_debug(/*show_watermark=*/0, "notify.kstuff.load_failed");
     return -2;
   }
 
@@ -263,6 +302,6 @@ int bootstrap_launch_services(void) {
 
   if (!launch_util(&context))
     return -2;
-  note_user_kstuff();
+  note_kstuff_ready();
   return launch_daemon(&context) ? 0 : -2;
 }

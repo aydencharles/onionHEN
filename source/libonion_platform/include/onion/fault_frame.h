@@ -89,7 +89,14 @@ static inline size_t onion_format_backtrace_frames(
   return used;
 }
 
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(ONION_HOST_TEST)
+/* Host tests have no PS5 linker script defining __text_start/__text_end.
+ * Skip native frame walking in the test harness; policy and frame-chain
+ * validation remain covered by their direct unit tests. */
+static inline onion_frame_t *onion_frame_head(void) { return NULL; }
+static inline uintptr_t onion_text_start(void) { return 0; }
+static inline uintptr_t onion_text_end(void) { return 0; }
+#elif defined(__x86_64__) || defined(_M_X64)
 /** Raw %rbp of the caller. Naked: it must not touch the frame it reads. */
 static onion_frame_t *__attribute__((naked, unused)) onion_frame_head(void) {
   __asm__ volatile("push %rbp\n"

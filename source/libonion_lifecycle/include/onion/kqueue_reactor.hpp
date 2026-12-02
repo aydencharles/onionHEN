@@ -14,6 +14,12 @@
 #include <string>
 #include <sys/types.h>
 #include <sys/event.h>
+
+// NOTE_REVOKE is not implemented by every kqueue provider (for example,
+// libkqueue on Linux). Treat it as unsupported when the platform omits it.
+#ifndef NOTE_REVOKE
+#define NOTE_REVOKE 0
+#endif
 #include <unordered_map>
 
 namespace onion::lifecycle {

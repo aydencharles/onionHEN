@@ -52,6 +52,41 @@
 #define ONION_ELFLDR_STATE ONION_SYSTEM_TMP_ELFLDR_STATE
 
 
+/*
+ * PS5 payload SDK v0.45 removed the convenience accessors for TARGETID,
+ * UTOKEN_FLAGS, and SECURITY_FLAGS while retaining their exported addresses
+ * and kernel_copyin/out. Keep the debug-mode setup using that public API.
+ */
+static int32_t onion_get_targetid(uint8_t *value) {
+  if(!value || !KERNEL_ADDRESS_TARGETID) return -1;
+  return kernel_copyout(KERNEL_ADDRESS_TARGETID, value, sizeof(*value));
+}
+
+static int32_t onion_set_targetid(uint8_t value) {
+  if(!KERNEL_ADDRESS_TARGETID) return -1;
+  return kernel_copyin(&value, KERNEL_ADDRESS_TARGETID, sizeof(value));
+}
+
+static int32_t onion_get_utokflags(uint8_t *value) {
+  if(!value || !KERNEL_ADDRESS_UTOKEN_FLAGS) return -1;
+  return kernel_copyout(KERNEL_ADDRESS_UTOKEN_FLAGS, value, sizeof(*value));
+}
+
+static int32_t onion_set_utokflags(uint8_t value) {
+  if(!KERNEL_ADDRESS_UTOKEN_FLAGS) return -1;
+  return kernel_copyin(&value, KERNEL_ADDRESS_UTOKEN_FLAGS, sizeof(value));
+}
+
+static int32_t onion_get_secflags(uint32_t *value) {
+  if(!value || !KERNEL_ADDRESS_SECURITY_FLAGS) return -1;
+  return kernel_copyout(KERNEL_ADDRESS_SECURITY_FLAGS, value, sizeof(*value));
+}
+
+static int32_t onion_set_secflags(uint32_t value) {
+  if(!KERNEL_ADDRESS_SECURITY_FLAGS) return -1;
+  return kernel_copyin(&value, KERNEL_ADDRESS_SECURITY_FLAGS, sizeof(value));
+}
+
 /* Current kadorna1/elfldr v0.28 debug-mode setup, applied before ptrace. */
 static int enable_debug_mode(void) {
   uint8_t qa_flags[16];
@@ -59,17 +94,17 @@ static int enable_debug_mode(void) {
   uint8_t utok_flags;
   uint8_t target_id;
 
-  if(kernel_get_targetid(&target_id) ||
-     kernel_get_secflags(&sec_flags) ||
-     kernel_get_utokflags(&utok_flags) ||
+  if(onion_get_targetid(&target_id) ||
+     onion_get_secflags(&sec_flags) ||
+     onion_get_utokflags(&utok_flags) ||
      kernel_get_qaflags(qa_flags)) {
     return -1;
   }
-  if(target_id != 0x82 && kernel_set_targetid(0x82)) return -1;
+  if(target_id != 0x82 && onion_set_targetid(0x82)) return -1;
   if((utok_flags & 0x01) != 0x01 &&
-     kernel_set_utokflags(utok_flags | 0x01)) return -1;
+     onion_set_utokflags(utok_flags | 0x01)) return -1;
   if((sec_flags & 0x14) != 0x14 &&
-     kernel_set_secflags(sec_flags | 0x14)) return -1;
+     onion_set_secflags(sec_flags | 0x14)) return -1;
   if((qa_flags[1] & 0x03) != 0x03 || (qa_flags[2] & 0x01) != 0x01) {
     qa_flags[1] |= 0x03;
     qa_flags[2] |= 0x01;

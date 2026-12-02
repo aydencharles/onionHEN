@@ -39,6 +39,7 @@ env:
   PACBREW_VERSION: v0.41.1 # https://github.com/ps5-payload-dev/pacbrew-repo/releases (libcurl, openssl, zlib)
   KEYSTONE_VERSION: 0.9.2 # host unit tests only
   LLVM_VERSION: 19
+  LIBKQUEUE_COMMIT: 46a3e130f88b0b0742575dcb01d77e336538024b # Linux kqueue compatibility for host integration tests
 
 jobs:
   check:
@@ -79,7 +80,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/apt-cache
-          key: host-packages-ubuntu-26.04-llvm-${{ env.LLVM_VERSION }}-v2
+          key: host-packages-ubuntu-26.04-llvm-${{ env.LLVM_VERSION }}-v1
       - name: Install host packages
         env:
           APT_CACHE_DIR: ${{ runner.temp }}/apt-cache
@@ -98,7 +99,7 @@ jobs:
           )
           packages=(
             build-essential nasm yasm "clang-$LLVM_VERSION" "lld-$LLVM_VERSION"
-            "llvm-$LLVM_VERSION" ninja-build cmake xz-utils unzip librsvg2-bin libkqueue-dev
+            "llvm-$LLVM_VERSION" ninja-build cmake xz-utils unzip librsvg2-bin
           )
           if [[ "$APT_CACHE_HIT" == "true" ]]; then
             echo "Restored host-package cache; trying an offline install."
@@ -116,8 +117,6 @@ jobs:
           sudo rm -f "$APT_CACHE_DIR/archives/lock" "$APT_CACHE_DIR/lists/lock"
           sudo rm -rf "$APT_CACHE_DIR/archives/partial" "$APT_CACHE_DIR/lists/partial"
           sudo chown -R "$(id -u):$(id -g)" "$APT_CACHE_DIR"
-          test -f /usr/include/sys/event.h
-          test -e /usr/lib/x86_64-linux-gnu/libkqueue.so
           {
             echo "LLVM_CONFIG=/usr/bin/llvm-config-$LLVM_VERSION"
             echo "TOOLCHAIN_DIR=$HOME/toolchain" # outside the checkout, cached below
@@ -130,7 +129,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/apt-cache
-          key: host-packages-ubuntu-26.04-llvm-${{ env.LLVM_VERSION }}-v2
+          key: host-packages-ubuntu-26.04-llvm-${{ env.LLVM_VERSION }}-v1
       - name: Cache toolchain
         id: cache
         uses: actions/cache@v6
@@ -183,9 +182,43 @@ jobs:
           export PATH="/usr/lib/llvm-$LLVM_VERSION/bin:$PS5_PAYLOAD_SDK/bin:$PATH"
           ./scripts/build.sh --release --jobs "$(nproc)"
 
+      - name: Cache libkqueue host compatibility library
+        id: libkqueue-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/toolchain/libkqueue
+          key: libkqueue-linux-${{ env.LIBKQUEUE_COMMIT }}-v1
+
+      - name: Build libkqueue for host integration tests
+        if: steps.libkqueue-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/libkqueue-src"
+          build="$RUNNER_TEMP/libkqueue-build"
+          prefix="$HOME/toolchain/libkqueue"
+          git clone --filter=blob:none https://github.com/mheily/libkqueue.git "$src"
+          git -C "$src" checkout --detach "$LIBKQUEUE_COMMIT"
+          cmake -S "$src" -B "$build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$prefix" \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DENABLE_SHARED=ON -DENABLE_STATIC=OFF
+          cmake --build "$build" --parallel "$(nproc)"
+          cmake --install "$build"
+          test -f "$prefix/include/kqueue/sys/event.h"
+          test -f "$prefix/lib/libkqueue.so"
+          rm -rf "$src" "$build"
+
+      - name: Save libkqueue host compatibility library
+        if: steps.libkqueue-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/toolchain/libkqueue
+          key: libkqueue-linux-${{ env.LIBKQUEUE_COMMIT }}-v1
+
       - name: Host unit tests
         run: |
-          make -C source/util/tests KEYSTONE_PREFIX="$KEYSTONE_PREFIX" HOST_CC="cc -include stdlib.h" -j"$(nproc)" test
+          make -C source/util/tests KEYSTONE_PREFIX="$KEYSTONE_PREFIX" LIBKQUEUE_PREFIX="$HOME/toolchain/libkqueue" HOST_CC="cc -include stdlib.h" -j"$(nproc)" test
           git ls-files -z '*.py' ':!third_party' | xargs -0 -r python3 -m py_compile
 
       - uses: actions/upload-artifact@v7

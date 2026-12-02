@@ -89,7 +89,7 @@ static inline size_t onion_format_backtrace_frames(
   return used;
 }
 
-#if defined(__x86_64__) || defined(_M_X64)
+#if !defined(ONION_HOST_TEST) && (defined(__x86_64__) || defined(_M_X64))
 /** Raw %rbp of the caller. Naked: it must not touch the frame it reads. */
 static onion_frame_t *__attribute__((naked, unused)) onion_frame_head(void) {
   __asm__ volatile("push %rbp\n"

@@ -15,10 +15,11 @@ projects as recursive Git submodules so every build uses an explicit revision.
 ## Pinned payload sources
 
 - [`kadorna1/kstuff-ng`](https://github.com/kadorna1/kstuff-ng) is pinned to
-  `ddfbbc5fec112c1bfc601016559031fd37a8bb13` (the 1.0.1 line / source version
+  `cfb9752fc8fc5e8e20e35c01d6b5b8e5acdd21d2` (the 1.0.1 line / source version
   1.01). This revision includes the updated FPKG profile layout and firmware
   profiles for retail, testkit, and devkit through firmware 13.60, plus the
-  latest SELF mapping and suspend security-flag fixes.
+  latest SELF mapping and suspend security-flag fixes. It also adapts FPKG
+  suspend security-flag access to the PS5 SDK v0.45 `kernel_copyin/out` API.
 - [`kadorna1/elfldr`](https://github.com/kadorna1/elfldr) is pinned to
   `3795e9ac65d684b57e9576e57ee89ea4c15b45fc` (v0.28 source). Its own nested
   source dependencies are initialized recursively.

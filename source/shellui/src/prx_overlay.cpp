@@ -3,6 +3,7 @@
 #include "external_symbols.hpp"
 #include "hooked_funcs.hpp"
 #include "ipc.hpp"
+#include "overlay_cpu_usage.hpp"
 #include "overlay_runtime.hpp"
 #include "overlay_text_metrics.hpp"
 #include "plugin_progress.hpp"
@@ -14,27 +15,21 @@
 #include <onion/net.h>
 #include <onion/settings.hpp>
 
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 
-struct OrbisKernelTimespec {
-  int64_t tv_sec;
-  int64_t tv_nsec;
-};
-
-struct ProcStats {
-  int32_t lo_data;                         // 0x00
-  uint32_t td_tid;                         // 0x04
-  OrbisKernelTimespec user_cpu_usage_time; // 0x08
-  OrbisKernelTimespec system_cpu_usage_time; // 0x18
-}; // 0x28
+using OrbisKernelTimespec = onion::overlay::KernelTimespec;
+using ProcStats = onion::overlay::ProcStats;
+using onion::overlay::calc_cpu_usage;
+using onion::overlay::kCpuCores;
+using onion::overlay::kMaxProcThreads;
+using onion::overlay::ThreadUsageBank;
 
 extern "C" {
 int sceKernelGetSocSensorTemperature(int sensorId, int *soctime);
 int get_page_table_stats(int vm, int type, int *total, int *free);
-int sceKernelGetCpuUsage(struct ProcStats *out, int32_t *size);
+int sceKernelGetCpuUsage(ProcStats *out, int32_t *size);
 int sceKernelGetThreadName(uint32_t id, char *out);
 int sceKernelGetCpuTemperature(int *cputemp);
 int sceKernelClockGettime(int clockId, OrbisKernelTimespec *tp);
@@ -47,8 +42,6 @@ int KillAppWithReason_Hook(int appId, int reason) {
 
 namespace {
 
-constexpr int kMaxProcThreads = 3072;
-constexpr int kCpuCores = 8;
 constexpr int kOverlayInitDelayFrames = 30;
 constexpr int kOverlayUpdateIntervalFrames = 60;
 constexpr int kFpsUpdateIntervalFrames = 2;
@@ -62,12 +55,6 @@ struct PageTableMemory {
   int used = 0;
   int free = 0;
   int total = 0;
-};
-
-struct ThreadUsageBank {
-  OrbisKernelTimespec current_time{};
-  int thread_count = 0;
-  ProcStats threads[kMaxProcThreads]{};
 };
 
 /**
@@ -120,72 +107,6 @@ bool read_page_table_stats(int vm, int type, PageTableMemory *out) {
     out->used = total - free_mem;
   }
   return true;
-}
-
-void calc_cpu_usage(const unsigned int idle_tid[kCpuCores],
-                    const ThreadUsageBank *cur, const ThreadUsageBank *prev,
-                    float usage_out[kCpuCores]) {
-  if (!cur || !prev || cur->thread_count <= 0 || prev->thread_count <= 0)
-    return;
-
-  const float current_time_total =
-      ((prev->current_time.tv_sec +
-        (prev->current_time.tv_nsec / 1000000000.0f)) -
-       (cur->current_time.tv_sec +
-        (cur->current_time.tv_nsec / 1000000000.0f)));
-  if (!std::isfinite(current_time_total) ||
-      std::fabs(current_time_total) < 1e-6f) {
-    return;
-  }
-
-  struct IdlePair {
-    const ProcStats *cur = nullptr;
-    const ProcStats *prev = nullptr;
-  };
-  IdlePair data[kCpuCores]{};
-
-  for (int i = 0; i < cur->thread_count && i < kMaxProcThreads; ++i) {
-    for (int j = 0; j < kCpuCores; ++j) {
-      if (idle_tid[j] != 0 && idle_tid[j] == cur->threads[i].td_tid)
-        data[j].cur = &cur->threads[i];
-    }
-  }
-
-  for (int i = 0; i < prev->thread_count && i < kMaxProcThreads; ++i) {
-    for (int j = 0; j < kCpuCores; ++j) {
-      if (idle_tid[j] != 0 && idle_tid[j] == prev->threads[i].td_tid)
-        data[j].prev = &prev->threads[i];
-    }
-  }
-
-  for (int i = 0; i < kCpuCores; ++i) {
-    if (!data[i].cur || !data[i].prev) {
-      usage_out[i] = 0.0f;
-      continue;
-    }
-
-    float prev_usage_time =
-        (data[i].prev->system_cpu_usage_time.tv_sec +
-         (data[i].prev->system_cpu_usage_time.tv_nsec / 1000000.0f));
-    prev_usage_time +=
-        (data[i].prev->user_cpu_usage_time.tv_sec +
-         (data[i].prev->user_cpu_usage_time.tv_nsec / 1000000.0f));
-
-    float cur_usage_time =
-        (data[i].cur->system_cpu_usage_time.tv_sec +
-         (data[i].cur->system_cpu_usage_time.tv_nsec / 1000000.0f));
-    cur_usage_time +=
-        (data[i].cur->user_cpu_usage_time.tv_sec +
-         (data[i].cur->user_cpu_usage_time.tv_nsec / 1000000.0f));
-
-    float idle_usage = (prev_usage_time - cur_usage_time) / current_time_total;
-    if (idle_usage > 1.0f)
-      idle_usage = 1.0f;
-    if (idle_usage < 0.0f)
-      idle_usage = 0.0f;
-
-    usage_out[i] = (1.0f - idle_usage) * 100.0f;
-  }
 }
 
 void discover_idle_thread_ids(CpuUsageSampler &sampler) {

@@ -1,6 +1,7 @@
 /* Host tests for libonion_platform fs helpers. */
 #include "test_harness.h"
 
+#include <ini.h>
 #include <onion/fs.h>
 #include <onion/tree.h>
 
@@ -259,6 +260,51 @@ static int test_read_file_alloc_str(void) {
   return 0;
 }
 
+static int test_ini_parser_bounds_and_long_lines(void) {
+  char dir[64];
+  char path[128];
+  TEST_ASSERT_EQ_INT(0, make_temp_dir(dir, sizeof(dir)));
+  snprintf(path, sizeof(path), "%s/test.ini", dir);
+
+  /* Include leading-space comment, overlong (>255 byte) line, oversized
+   * section+key combination, and a final line without trailing newline. */
+  char long_comment[320];
+  memset(long_comment, 'x', sizeof(long_comment) - 1);
+  long_comment[0] = '#';
+  long_comment[sizeof(long_comment) - 1] = '\0';
+
+  char long_sec[240];
+  memset(long_sec, 's', sizeof(long_sec) - 1);
+  long_sec[sizeof(long_sec) - 1] = '\0';
+
+  char ini_body[1200];
+  int n = snprintf(
+      ini_body, sizeof(ini_body),
+      "  ; leading space comment\n"
+      "[  Main  ]\n"
+      "  host = 127.0.0.1  \n"
+      "%s\n"
+      "after_long_comment=ok\n"
+      "[%s]\n"
+      "too_long_combined_key_for_256_buffer=skip\n"
+      "[Tail]\n"
+      "no_trailing_nl=yes",
+      long_comment, long_sec);
+  TEST_ASSERT_TRUE(n > 0 && (size_t)n < sizeof(ini_body));
+  TEST_ASSERT_TRUE(write_file_atomic(path, ini_body, (size_t)n));
+
+  IniParser parser;
+  TEST_ASSERT_EQ_INT(1, ini_parser_load(&parser, path));
+  TEST_ASSERT_STREQ("127.0.0.1", ini_parser_get(&parser, "Main.host", "miss"));
+  TEST_ASSERT_STREQ("ok",
+                    ini_parser_get(&parser, "Main.after_long_comment", "miss"));
+  TEST_ASSERT_STREQ("yes",
+                    ini_parser_get(&parser, "Tail.no_trailing_nl", "miss"));
+
+  TEST_ASSERT_TRUE(rmtree(dir));
+  return 0;
+}
+
 int test_platform_fs_suite(void) {
   int failures = 0;
   failures += onion_test_run("fs_if_exists_null_missing", test_if_exists_null_and_missing);
@@ -269,5 +315,7 @@ int test_platform_fs_suite(void) {
   failures += onion_test_run("fs_mkdir_tree", test_mkdir_tree);
   failures += onion_test_run("fs_rmtree_nested", test_rmtree_nested);
   failures += onion_test_run("fs_rmtree_progress", test_rmtree_progress);
+  failures += onion_test_run("ini_parser_bounds_and_long_lines",
+                             test_ini_parser_bounds_and_long_lines);
   return failures;
 }

@@ -38,6 +38,9 @@ static const char SHNEXT_PROCESS_KEY[] = "#my*S3cr3t";
 
 static int shnext_deflate_decompress(const uint8_t *data, size_t data_len,
                                      uint8_t **out, size_t *out_len) {
+  if (data == NULL || data_len == 0 || data_len > (SIZE_MAX - 1024) / 10) {
+    return -1;
+  }
   size_t buf_len = data_len * 10 + 1024;
   uint8_t *buf = NULL;
 
@@ -60,6 +63,9 @@ static int shnext_deflate_decompress(const uint8_t *data, size_t data_len,
     }
     onion_cheat_secure_zero(buf, buf_len);
     free(buf);
+    if (buf_len > SIZE_MAX / 2) {
+      return -1;
+    }
     buf_len *= 2;
     buf = (uint8_t *)malloc(buf_len);
     if (buf == NULL) {
@@ -148,6 +154,10 @@ static char *shnext_decrypt_process_name(const char *b64_blob) {
   size_t plain_len = 0;
   char *result = NULL;
 
+  if (b64_blob == NULL) {
+    return NULL;
+  }
+
   raw = base64_decode((const unsigned char *)b64_blob, strlen(b64_blob),
                       &raw_len);
   if (raw == NULL || raw_len < 17) {
@@ -172,16 +182,14 @@ static char *shnext_decrypt_process_name(const char *b64_blob) {
     uint32_t str_len = ((uint32_t)plain[19] << 24) |
                        ((uint32_t)plain[20] << 16) |
                        ((uint32_t)plain[21] << 8) | ((uint32_t)plain[22]);
-    if (23 + str_len <= plain_len) {
-      result = (char *)malloc(str_len + 1);
+    if ((size_t)str_len <= plain_len - 23) {
+      result = (char *)malloc((size_t)str_len + 1);
       if (result != NULL) {
         memcpy(result, plain + 23, str_len);
         result[str_len] = '\0';
       }
     }
-  }
-
-  if (result == NULL) {
+  } else {
     result = (char *)malloc(plain_len + 1);
     if (result != NULL) {
       memcpy(result, plain, plain_len);

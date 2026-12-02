@@ -84,12 +84,13 @@ bootstrap_payload_status bootstrap_payload_decompress(uint8_t **out,
     return BOOTSTRAP_PAYLOAD_NOMEM;
 
   size_t dest_len = expected;
-  size_t src_len = onionhen_compressed_size;
+  size_t src_len = (size_t)onionhen_compressed_size - LZMA_CLI_HEADER_SIZE;
   const int res =
       LzmaUncompress(buf, &dest_len, onionhen_compressed + LZMA_CLI_HEADER_SIZE,
                      &src_len, onionhen_compressed, LZMA_PROPS_SIZE);
-  if (res != 0 || dest_len == 0) {
-    LOG_ERROR("LzmaUncompress failed: %d", res);
+  if (res != 0 || dest_len != expected) {
+    LOG_ERROR("LzmaUncompress failed: %d (got=%zu expected=%zu)", res,
+              dest_len, expected);
     free(buf);
     return BOOTSTRAP_PAYLOAD_LZMA;
   }

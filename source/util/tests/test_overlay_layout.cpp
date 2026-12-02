@@ -1,6 +1,9 @@
 #include "test_harness.h"
 
+#include "overlay_cpu_usage.hpp"
 #include "overlay_layout.hpp"
+
+#include <memory>
 
 namespace {
 
@@ -277,6 +280,51 @@ int test_edge_and_align_mapping() {
   return 0;
 }
 
+int test_cpu_usage_nsec_units_and_epoch_precision() {
+  using onion::overlay::calc_cpu_usage;
+  using onion::overlay::kCpuCores;
+  using onion::overlay::ThreadUsageBank;
+
+  auto prev = std::make_unique<ThreadUsageBank>();
+  auto cur = std::make_unique<ThreadUsageBank>();
+  unsigned int idle_tid[kCpuCores] = {101, 102, 103, 104, 105, 106, 107, 108};
+
+  /* Epoch-scale timestamps (~1.796e9 s) previously lost precision in float32. */
+  prev->current_time = {1796200000, 900000000};
+  cur->current_time = {1796200001, 900000000}; /* +1.0 s elapsed */
+  prev->thread_count = kCpuCores;
+  cur->thread_count = kCpuCores;
+
+  for (int i = 0; i < kCpuCores; ++i) {
+    prev->threads[i].td_tid = idle_tid[i];
+    cur->threads[i].td_tid = idle_tid[i];
+  }
+
+  /* Core 0: +0.5s idle across second rollover -> 50% busy. */
+  prev->threads[0].user_cpu_usage_time = {10, 900000000};
+  cur->threads[0].user_cpu_usage_time = {11, 400000000};
+  /* Core 1: +0.25s user + +0.25s sys = +0.5s idle across rollover -> 50% busy. */
+  prev->threads[1].user_cpu_usage_time = {20, 800000000};
+  cur->threads[1].user_cpu_usage_time = {21, 50000000};
+  prev->threads[1].system_cpu_usage_time = {1, 800000000};
+  cur->threads[1].system_cpu_usage_time = {2, 50000000};
+  /* Core 2: 0s idle -> 100% busy. */
+  prev->threads[2].user_cpu_usage_time = {5, 100000000};
+  cur->threads[2].user_cpu_usage_time = {5, 100000000};
+  /* Core 3: >= 1.0s idle -> clamped to 0% busy. */
+  prev->threads[3].user_cpu_usage_time = {30, 0};
+  cur->threads[3].user_cpu_usage_time = {31, 200000000};
+
+  float usage[kCpuCores] = {};
+  calc_cpu_usage(idle_tid, cur.get(), prev.get(), usage);
+
+  TEST_ASSERT_TRUE(usage[0] > 49.5f && usage[0] < 50.5f);
+  TEST_ASSERT_TRUE(usage[1] > 49.5f && usage[1] < 50.5f);
+  TEST_ASSERT_TRUE(usage[2] > 99.5f && usage[2] <= 100.0f);
+  TEST_ASSERT_TRUE(usage[3] >= 0.0f && usage[3] < 0.5f);
+  return 0;
+}
+
 } // namespace
 
 extern "C" int test_overlay_layout_suite(void) {
@@ -317,5 +365,7 @@ extern "C" int test_overlay_layout_suite(void) {
                              test_custom_order_packs_requested_sequence);
   failures += onion_test_run("overlay_layout.large_font",
                              test_large_font_scales_slot_widths);
+  failures += onion_test_run("overlay_cpu_usage.nsec_and_epoch",
+                             test_cpu_usage_nsec_units_and_epoch_precision);
   return failures;
 }

@@ -6,8 +6,15 @@
 #include "cheats/cheat_master.hpp"
 #include "cheats/i_cheat_parser.hpp"
 #include "cheats/cheat_engine.h"
+#include "miniz.h"
 #include "test_harness.h"
 #include "test_support.h"
+
+extern "C" {
+#include "mc4/aes.h"
+#include "mc4/base64.h"
+#include "sha256.h"
+}
 
 using onion::cheats::CheatParserFactory;
 
@@ -525,6 +532,87 @@ int test_factory_extension_routing() {
   return 0;
 }
 
+std::string make_shnext_process_blob(const uint8_t *plain, size_t plain_len) {
+  static constexpr char kProcKey[] = "#my*S3cr3t";
+  uint8_t proc_key[32]{};
+  SHA256_CTX sha{};
+  sha256_init(&sha);
+  sha256_update(&sha, reinterpret_cast<const uint8_t *>(kProcKey),
+                std::strlen(kProcKey));
+  sha256_final(&sha, proc_key);
+
+  const uint8_t pad = static_cast<uint8_t>(16 - (plain_len % 16));
+  const size_t ct_len = plain_len + pad;
+  std::string raw(16 + ct_len, '\0');
+  for (size_t i = 0; i < 16; ++i)
+    raw[i] = static_cast<char>(0x10 + i);
+  std::memcpy(&raw[16], plain, plain_len);
+  std::memset(&raw[16 + plain_len], pad, pad);
+
+  struct AES_ctx ctx {};
+  AES_init_ctx_iv(&ctx, proc_key, reinterpret_cast<const uint8_t *>(&raw[0]));
+  AES_CBC_encrypt_buffer(&ctx, reinterpret_cast<uint8_t *>(&raw[16]), ct_len);
+
+  size_t b64_len = 0;
+  unsigned char *b64 = base64_encode(
+      reinterpret_cast<const unsigned char *>(raw.data()), raw.size(), &b64_len);
+  std::string out(reinterpret_cast<const char *>(b64), b64_len);
+  std::free(b64);
+  return out;
+}
+
+int parse_shnext_json(const std::string &json, onion_cheat_file_t &file) {
+  size_t comp_len = 0;
+  void *comp = tdefl_compress_mem_to_heap(json.data(), json.size(), &comp_len,
+                                          128);
+  TEST_ASSERT_TRUE(comp != nullptr);
+  const int rc = CheatParserFactory::load_buffer(
+      "shnext", static_cast<const uint8_t *>(comp), comp_len, file);
+  std::free(comp);
+  return rc;
+}
+
+int test_shnext_rejects_process_name_len_overflow() {
+  /* Valid 0x06 header extracts exact process name. */
+  {
+    uint8_t plain[32]{};
+    plain[17] = 0x06;
+    plain[22] = 9;
+    std::memcpy(plain + 23, "eboot.bin", 9);
+    const std::string blob = make_shnext_process_blob(plain, sizeof(plain));
+    const std::string json =
+        "{\"Game\":\"Valid\",\"ProcessName\":\"" + blob +
+        "\",\"patchEntries\":[]}";
+    static onion_cheat_file_t file;
+    (void)parse_shnext_json(json, file);
+    TEST_ASSERT_STREQ("Valid", file.name);
+    TEST_ASSERT_STREQ("eboot.bin", file.process);
+    onion_cheat_file_clear(&file);
+  }
+
+  /* Crafted uint32 lengths >= 0xFFFFFFE9 used to wrap (23 + str_len) past check. */
+  const uint32_t bad_lens[] = {0xFFFFFFE9u, 0xFFFFFFFFu, 100u};
+  for (uint32_t bad_len : bad_lens) {
+    uint8_t plain[28]{};
+    plain[17] = 0x06;
+    plain[19] = static_cast<uint8_t>((bad_len >> 24) & 0xFF);
+    plain[20] = static_cast<uint8_t>((bad_len >> 16) & 0xFF);
+    plain[21] = static_cast<uint8_t>((bad_len >> 8) & 0xFF);
+    plain[22] = static_cast<uint8_t>(bad_len & 0xFF);
+    std::memcpy(plain + 23, "evil!", 5);
+    const std::string blob = make_shnext_process_blob(plain, sizeof(plain));
+    const std::string json =
+        "{\"Game\":\"Overflow\",\"ProcessName\":\"" + blob +
+        "\",\"patchEntries\":[]}";
+    static onion_cheat_file_t file;
+    (void)parse_shnext_json(json, file);
+    TEST_ASSERT_STREQ("Overflow", file.name);
+    TEST_ASSERT_STREQ("", file.process);
+    onion_cheat_file_clear(&file);
+  }
+  return 0;
+}
+
 } // namespace
 
 extern "C" int test_cheat_parsers_suite(void) {
@@ -568,6 +656,8 @@ extern "C" int test_cheat_parsers_suite(void) {
       onion_test_run("fixture mc4 file loads", test_fixture_mc4_file_loads);
   failures += onion_test_run("fixture shnext file loads",
                              test_fixture_shnext_file_loads);
+  failures += onion_test_run("shnext rejects process_name length overflow",
+                             test_shnext_rejects_process_name_len_overflow);
   failures += onion_test_run("parser factory extension routing",
                              test_factory_extension_routing);
   return failures;

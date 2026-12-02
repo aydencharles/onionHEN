@@ -29,29 +29,43 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
+      - name: Cache host package downloads
+        id: host-packages-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/apt-cache
+          key: host-packages-ubuntu-24.04-nightly-build-llvm-18-v1
       - name: Install build packages
+        env:
+          APT_CACHE_DIR: ${{ runner.temp }}/apt-cache
+          APT_CACHE_HIT: ${{ steps.host-packages-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            ca-certificates \
-            clang-18 \
-            cmake \
-            curl \
-            file \
-            git \
-            libssl-dev \
-            librsvg2-bin \
-            lld-18 \
-            llvm-18 \
-            ninja-build \
-            pkg-config \
-            python3 \
-            python3-pyelftools \
-            unzip \
-            wget \
-            xz-utils
+          mkdir -p "$APT_CACHE_DIR/archives/partial" "$APT_CACHE_DIR/lists/partial"
+          APT_OPTIONS=(
+            -o "Dir::Cache::archives=$APT_CACHE_DIR/archives"
+            -o "Dir::State::lists=$APT_CACHE_DIR/lists"
+            -o "Acquire::Retries=3"
+            -o "Acquire::http::Timeout=30"
+            -o "Acquire::https::Timeout=30"
+          )
+          packages=(
+            build-essential ca-certificates clang-18 cmake curl file git libssl-dev
+            librsvg2-bin lld-18 llvm-18 ninja-build pkg-config python3
+            python3-pyelftools unzip wget xz-utils
+          )
+          if [[ "$APT_CACHE_HIT" == "true" ]]; then
+            echo "Restored host-package cache; trying an offline install."
+            if ! sudo apt-get "${APT_OPTIONS[@]}" install -y --no-install-recommends --no-download "${packages[@]}"; then
+              echo "The restored cache is incomplete; refreshing APT metadata and retrying."
+              sudo apt-get "${APT_OPTIONS[@]}" update
+              sudo apt-get "${APT_OPTIONS[@]}" install -y --no-install-recommends "${packages[@]}"
+            fi
+          else
+            echo "No host-package cache found; downloading packages for subsequent runs."
+            sudo apt-get "${APT_OPTIONS[@]}" update
+            sudo apt-get "${APT_OPTIONS[@]}" install -y --no-install-recommends "${packages[@]}"
+          fi
           sudo ln -sf /usr/lib/llvm-18/bin/llvm-config /usr/local/bin/llvm-config
 
       - name: Resolve PS5 Payload SDK release

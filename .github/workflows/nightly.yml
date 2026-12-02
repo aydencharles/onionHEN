@@ -67,17 +67,49 @@ jobs:
     name: Build
     needs: check
     if: needs.check.outputs.build == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
 
+      - name: Cache host package downloads
+        id: host-packages-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/apt-cache
+          key: host-packages-ubuntu-26.04-llvm-${{ env.LLVM_VERSION }}-v1
       - name: Install host packages
+        env:
+          APT_CACHE_DIR: ${{ runner.temp }}/apt-cache
+          APT_CACHE_HIT: ${{ steps.host-packages-cache.outputs.cache-hit }}
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq build-essential nasm yasm "clang-$LLVM_VERSION" "lld-$LLVM_VERSION" "llvm-$LLVM_VERSION" ninja-build cmake xz-utils unzip librsvg2-bin
+          set -euo pipefail
+          mkdir -p "$APT_CACHE_DIR/archives/partial" "$APT_CACHE_DIR/lists/partial"
+          APT_OPTIONS=(
+            -o "Dir::Cache::archives=$APT_CACHE_DIR/archives"
+            -o "Dir::State::lists=$APT_CACHE_DIR/lists"
+            -o "Acquire::Retries=3"
+            -o "Acquire::http::Timeout=30"
+            -o "Acquire::https::Timeout=30"
+          )
+          packages=(
+            build-essential nasm yasm "clang-$LLVM_VERSION" "lld-$LLVM_VERSION"
+            "llvm-$LLVM_VERSION" ninja-build cmake xz-utils unzip librsvg2-bin
+          )
+          if [[ "$APT_CACHE_HIT" == "true" ]]; then
+            echo "Restored host-package cache; trying an offline install."
+            if ! sudo apt-get "${APT_OPTIONS[@]}" install -y -qq --no-install-recommends --no-download "${packages[@]}"; then
+              echo "The restored cache is incomplete; refreshing APT metadata and retrying."
+              sudo apt-get "${APT_OPTIONS[@]}" update
+              sudo apt-get "${APT_OPTIONS[@]}" install -y -qq --no-install-recommends "${packages[@]}"
+            fi
+          else
+            echo "No host-package cache found; downloading packages for subsequent runs."
+            sudo apt-get "${APT_OPTIONS[@]}" update
+            sudo apt-get "${APT_OPTIONS[@]}" install -y -qq --no-install-recommends "${packages[@]}"
+          fi
           {
             echo "LLVM_CONFIG=/usr/bin/llvm-config-$LLVM_VERSION"
             echo "TOOLCHAIN_DIR=$HOME/toolchain" # outside the checkout, cached below

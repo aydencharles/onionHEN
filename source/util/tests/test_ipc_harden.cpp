@@ -74,9 +74,24 @@ static int test_ipc_large_variable_payload_and_reconnect(void) {
   opts.running = &running;
   opts.server_fd = &server_fd;
 
-  pthread_t server_thread{};
-  TEST_ASSERT_EQ_INT(0, pthread_create(&server_thread, nullptr,
+  struct ServerStop {
+    pthread_t thread{};
+    onion::IpcServerOptions *opts = nullptr;
+    bool armed = false;
+    void finish() {
+      if (!armed)
+        return;
+      armed = false;
+      onion::ipc_server_stop(opts);
+      (void)pthread_join(thread, nullptr);
+    }
+    ~ServerStop() { finish(); }
+  } server_stop;
+
+  TEST_ASSERT_EQ_INT(0, pthread_create(&server_stop.thread, nullptr,
                                        onion::ipc_server_loop, &opts));
+  server_stop.opts = &opts;
+  server_stop.armed = true;
 
   for (int i = 0; i < 100 && server_fd.load(std::memory_order_acquire) < 0; ++i) {
     usleep(10 * 1000);
@@ -112,8 +127,7 @@ static int test_ipc_large_variable_payload_and_reconnect(void) {
   TEST_ASSERT_TRUE(client.ipc_send_command(BREW_UTIL_TEST_CONNECTION, reply));
   TEST_ASSERT_STREQ("pong:2", reply.c_str());
 
-  onion::ipc_server_stop(&opts);
-  TEST_ASSERT_EQ_INT(0, pthread_join(server_thread, nullptr));
+  server_stop.finish();
 
   struct stat st {};
   TEST_ASSERT_TRUE(stat(sock_path, &st) != 0);

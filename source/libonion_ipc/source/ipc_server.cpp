@@ -621,13 +621,39 @@ void *ipc_server_loop(void *options_ptr) {
     }
   };
 
+  /*
+   * libkqueue keeps the userspace knote after close(). Native kqueue drops
+   * it and treats a later EV_ADD as an update. A restarted listener reuses
+   * the fd number, EV_ADD hits the stale socket knote, and libkqueue's
+   * read-filter modify fails (errno is often a leftover EEXIST from mkdir).
+   */
+  auto drop_read_watch = [&](int fd) {
+    if (fd < 0)
+      return;
+    struct kevent del {};
+    EV_SET(&del, static_cast<uintptr_t>(fd), EVFILT_READ, EV_DELETE, 0, 0,
+           nullptr);
+    (void)kevent(kq, &del, 1, nullptr, 0, nullptr);
+  };
+
+  auto add_read_watch = [&](int fd) -> bool {
+    struct kevent ev {};
+    EV_SET(&ev, static_cast<uintptr_t>(fd), EVFILT_READ, EV_ADD | EV_ENABLE, 0,
+           0, nullptr);
+    if (kevent(kq, &ev, 1, nullptr, 0, nullptr) == 0)
+      return true;
+    drop_read_watch(fd);
+    return kevent(kq, &ev, 1, nullptr, 0, nullptr) == 0;
+  };
+
   auto close_listener = [&]() {
     if (listener_fd < 0)
       return;
     const int old_fd = listener_fd;
     listener_fd = -1;
+    /* Drop the knote even when ipc_release_listen_fd already closed old_fd. */
+    drop_read_watch(old_fd);
     if (opts->server_fd) {
-      /* ipc_release_listen_fd may already have exchanged & closed old_fd. */
       int expected = old_fd;
       if (opts->server_fd->compare_exchange_strong(expected, -1)) {
         (void)shutdown(old_fd, SHUT_RDWR);
@@ -650,10 +676,7 @@ void *ipc_server_loop(void *options_ptr) {
       ctrl->live_client_fds.erase(fd);
     }
     clear_active_request_id(fd);
-    struct kevent dev {};
-    EV_SET(&dev, static_cast<uintptr_t>(fd), EVFILT_READ, EV_DELETE, 0, 0,
-           nullptr);
-    (void)kevent(kq, &dev, 1, nullptr, 0, nullptr);
+    drop_read_watch(fd);
     (void)shutdown(fd, SHUT_RDWR);
     ipc_network_close(fd);
     LOG_DEBUG("[%s][client %i] IPC Connection disconnected", tag, cl_nmb);
@@ -696,10 +719,7 @@ void *ipc_server_loop(void *options_ptr) {
       return;
     }
     (void)set_fd_nonblocking(s, true);
-    struct kevent lev {};
-    EV_SET(&lev, static_cast<uintptr_t>(s), EVFILT_READ, EV_ADD | EV_ENABLE, 0,
-           0, nullptr);
-    if (kevent(kq, &lev, 1, nullptr, 0, nullptr) != 0) {
+    if (!add_read_watch(s)) {
       LOG_ERROR("[%s] kevent listener add failed: %s", tag, strerror(errno));
       ipc_network_close(s);
       arm_relisten_timer();
@@ -836,10 +856,7 @@ void *ipc_server_loop(void *options_ptr) {
       session->args.socket = client_fd;
       session->args.cl_nmb = next_client_num++;
 
-      struct kevent cev {};
-      EV_SET(&cev, static_cast<uintptr_t>(client_fd), EVFILT_READ,
-             EV_ADD | EV_ENABLE, 0, 0, nullptr);
-      if (kevent(kq, &cev, 1, nullptr, 0, nullptr) != 0) {
+      if (!add_read_watch(client_fd)) {
         ipc_network_close(client_fd);
         continue;
       }
@@ -932,7 +949,7 @@ void *ipc_server_loop(void *options_ptr) {
     if (opts->server_fd && listener_fd >= 0 &&
         opts->server_fd->load(std::memory_order_acquire) < 0 &&
         !should_stop()) {
-      listener_fd = -1;
+      close_listener();
       close_all_sessions();
       try_bind_listener();
     }

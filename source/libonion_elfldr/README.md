@@ -2,11 +2,14 @@
 
 Single implementation of ptrace helpers (`pt_*`) and inject-path ELF loading
 (`elfldr_load`, `elfldr_payload_args`, `elfldr_spawn`,
-`elfldr_raise_privileges`). The spawn path is updated to the two-breakpoint
-startup sequence from `kadorna1/elfldr` v0.28 (libkernel relocation, then the
-eboot entry immediately before `main`). OnionHEN-specific ELF bounds checks,
-ptrace stack isolation, register/FPU preservation, and authid policy remain
-local and are intentionally not replaced by upstream's generic `pt.c`.
+`elfldr_raise_privileges`). The integrated loader follows the current `kadorna1/elfldr` v0.28 source
+revision (`569a642092ede64a5fc15f5f859d810bc20fe6e3`): it enables the required
+debug flags before ptrace operations and uses the two-breakpoint startup
+sequence (libkernel relocation, then the eboot entry immediately before
+`main`). OnionHEN-specific ELF bounds validation, strict process-record
+validation, ptrace stack isolation, register/FPU preservation, and its
+single-window authid policy remain local hardening; the upstream generic
+per-syscall authid flip is intentionally not used.
 
 ## Authid policy
 

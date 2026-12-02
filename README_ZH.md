@@ -78,8 +78,10 @@ OnionHEN 面向已越狱的 PS5，提供一套能日常使用、也方便维护�
 - **可恢复运行时** — 关键守护进程和工具守护进程分开；主进程可以拉起工具进程
 - **统一配置** — 工具箱和守护进程共用一份带版本号的 `config.ini`
 
-OnionHEN 不内置内核漏洞。第一次引导仍需要外部 **9021** 上的 `elfldr`。
-之后会启动自己的私有 **9020** 加载器，用来加载后续 ELF 和用户 payload。
+OnionHEN 不内置内核漏洞。第一次引导仍需要外部 **9021** 上的
+`elfldr-ps5.elf`。当前 `kstuff-ng` 会嵌入 `OnionHEN.elf`，并在
+bootstrap 阶段自动加载。之后会启动自己的私有 **9020** 加载器，
+用于加载后续 ELF 和用户 payload。
 
 <br>
 
@@ -88,23 +90,24 @@ OnionHEN 不内置内核漏洞。第一次引导仍需要外部 **9021** 上的 
 ### 运行要求
 
 1. 一台已越狱的 PS5
-2. 一个监听 **9021**、用于第一次引导的外部 [PS5 `elfldr`](https://github.com/kadorna1/elfldr)
+2. 一个监听 **9021**、用于第一次引导的外部 `elfldr-ps5.elf`
 
 ### 加载 OnionHEN
 
 1. 运行内核漏洞利用，并加载构建产物 `elfldr-ps5.elf`，启动外部 **9021** 首次引导服务。
-2. 使用漏洞加载端加载单独构建的 `kstuff.elf`，等待 kstuff 初始化完成。
-3. 通过外部加载器发送 `OnionHEN.elf`。如果 kstuff 尚未启用，OnionHEN 会停止并提示。
+2. 通过该加载器发送 `OnionHEN.elf`。
+3. OnionHEN 会自动加载内嵌的 `kstuff-ng`，并等待 RWX `mprotect` 能力启用，然后启动自己的服务。
 4. 打开 PS5 设置，进入 OnionHEN 工具箱。
 
-启动是按固定顺序进行的。第一次引导之后，OnionHEN 使用自己的
-`onion_elfldr.elf`（端口 **9020**），**9021** 只作为兼容回退。
+启动按固定顺序进行。第一次引导之后，OnionHEN 使用更新后的私有
+`onion_elfldr.elf`（端口 **9020**）处理运行时服务和后续 payload。
+外部 **9021** 加载器仍负责首次引导传输和恢复。
 
 ```text
 OnionHEN.elf → bootstrapper → onion_elfldr.elf (:9020) → util.elf → daemon.elf → Toolbox
 ```
 
-外部插件由 daemon 发现并启动。标准构建会同时生成 `elfldr-ps5.elf` 和 `kstuff.elf`；kstuff 仍需你单独加载，OnionHEN 不会把它嵌入或自动启动。启动时要是没检测到，就停在这里，不再往下走。
+外部插件由 daemon 发现并启动。启动时会通过 `mprotect` 能力探测确认内嵌 Kstuff 已真正初始化；如果自动加载失败，OnionHEN 会明确报错并停止启动。
 
 ### FTP 服务器
 
@@ -207,7 +210,7 @@ export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
 ./scripts/build.sh --jobs 8
 ```
 
-脚本会配置项目，并按所需顺序构建整条嵌入链。kstuff 不会被下载或打进 payload。
+脚本会构建外部首次引导加载器、当前 kstuff-ng，并按顺序构建整条嵌入链。生成的 `kstuff.elf` 会被打进最终 `OnionHEN.elf`，启动时自动加载；外部首次引导加载器仍需先运行。
 
 使用 Docker 进行可复现构建：
 

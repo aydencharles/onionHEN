@@ -29,10 +29,12 @@ sources and checked-in embed metadata are compiled directly; the removed
 local `tools/` generator is not a build prerequisite. Its recursive
 BearSSL and isa-l_crypto submodule revisions are unchanged.
 
-The two companion ELFs are copied into `build/bin/` and published alongside
-`OnionHEN.elf`. Kstuff is not embedded into OnionHEN and is not auto-started:
-load `kstuff.elf` before launching OnionHEN. The built `elfldr-ps5.elf`
-provides the external first-hop listener on port 9021.
+The companion `elfldr-ps5.elf` and standalone `kstuff.elf` are copied into
+`build/bin/` and published for diagnostics/fallback use. The same `kstuff.elf`
+is embedded into the bootstrapper through `daemon.c` and auto-loaded at startup
+through the already-running external :9021 loader. The external `elfldr-ps5.elf`
+is still required as the first hop; it cannot be self-started by the payload it
+must load.
 
 ## OnionHEN's private runtime loader
 
@@ -40,8 +42,10 @@ OnionHEN continues to build `onion_elfldr.elf` from
 `source/libonion_elfldr/` and `source/onion_elfldr_server/`. It listens on
 127.0.0.1:9020 after the initial external 9021 loader has started it. Its local
 ptrace stack isolation, register/FPU preservation, authid policy, and strict
-ELF bounds checks are retained; the spawn sequence is updated to the v0.28
-two-breakpoint flow.
+ELF bounds checks are retained. The integrated implementation follows the
+current `kadorna1/elfldr` v0.28 revision
+(`569a642092ede64a5fc15f5f859d810bc20fe6e3`), including debug-mode flag setup
+before ptrace operations and the two-breakpoint spawn flow.
 
 Initialize all pinned sources with:
 

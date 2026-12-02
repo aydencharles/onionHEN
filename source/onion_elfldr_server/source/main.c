@@ -51,6 +51,33 @@
 
 #define ONION_ELFLDR_STATE ONION_SYSTEM_TMP_ELFLDR_STATE
 
+
+/* Current kadorna1/elfldr v0.28 debug-mode setup, applied before ptrace. */
+static int enable_debug_mode(void) {
+  uint8_t qa_flags[16];
+  uint32_t sec_flags;
+  uint8_t utok_flags;
+  uint8_t target_id;
+
+  if(kernel_get_targetid(&target_id) ||
+     kernel_get_secflags(&sec_flags) ||
+     kernel_get_utokflags(&utok_flags) ||
+     kernel_get_qaflags(qa_flags)) {
+    return -1;
+  }
+  if(target_id != 0x82 && kernel_set_targetid(0x82)) return -1;
+  if((utok_flags & 0x01) != 0x01 &&
+     kernel_set_utokflags(utok_flags | 0x01)) return -1;
+  if((sec_flags & 0x14) != 0x14 &&
+     kernel_set_secflags(sec_flags | 0x14)) return -1;
+  if((qa_flags[1] & 0x03) != 0x03 || (qa_flags[2] & 0x01) != 0x01) {
+    qa_flags[1] |= 0x03;
+    qa_flags[2] |= 0x01;
+    if(kernel_set_qaflags(qa_flags)) return -1;
+  }
+  return 0;
+}
+
 static void write_state_file(void) {
   mkdir(ONION_SYSTEM_TMP_ROOT, 0777);
   mkdir(ONION_SYSTEM_TMP_PID_ROOT, 0777);
@@ -536,6 +563,10 @@ int main(void) {
 
   if(chdir("/") != 0) {
     LOG_ERROR("chdir failed: %s", strerror(errno));
+  }
+  if(enable_debug_mode() != 0) {
+    LOG_ERROR("enable_debug_mode failed");
+    return -1;
   }
   if(elfldr_raise_privileges(getpid()) != 0) {
     LOG_ERROR("self privilege raise failed");

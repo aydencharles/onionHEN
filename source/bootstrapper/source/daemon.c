@@ -10,6 +10,9 @@
 #ifndef ONIONHEN_SHELLUI_ELF
 #define ONIONHEN_SHELLUI_ELF "../../bin/shellui.elf"
 #endif
+#ifndef ONIONHEN_KSTUFF_ELF
+#define ONIONHEN_KSTUFF_ELF "../../bin/kstuff.elf"
+#endif
 #ifndef ONIONHEN_ICON_ASSET_DIR
 #define ONIONHEN_ICON_ASSET_DIR "../assets"
 #endif
@@ -64,7 +67,17 @@ __asm__(".intel_syntax noprefix\n"
         "shellui_size:\n"
         ".int    shellui_end - shellui_start\n"
 
-        ".global sicon_start\n"
+        ".global kstuff_start\n"
+        ".type   kstuff_start, @object\n"
+        ".align  16\n"
+        "kstuff_start:\n"
+        ".incbin \"" ONIONHEN_KSTUFF_ELF "\"\n"
+        "kstuff_end:\n"
+        ".global kstuff_size\n"
+        ".type   kstuff_size, @object\n"
+        ".align  4\n"
+        "kstuff_size:\n"
+        ".int    kstuff_end - kstuff_start\n\n        ".global sicon_start\n"
         ".type   sicon_start, @object\n"
         ".align  16\n"
         "sicon_start:\n"

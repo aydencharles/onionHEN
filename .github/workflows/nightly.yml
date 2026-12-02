@@ -79,7 +79,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/apt-cache
-          key: host-packages-ubuntu-26.04-llvm-${{ env.LLVM_VERSION }}-v1
+          key: host-packages-ubuntu-26.04-llvm-${{ env.LLVM_VERSION }}-v2
       - name: Install host packages
         env:
           APT_CACHE_DIR: ${{ runner.temp }}/apt-cache
@@ -98,7 +98,7 @@ jobs:
           )
           packages=(
             build-essential nasm yasm "clang-$LLVM_VERSION" "lld-$LLVM_VERSION"
-            "llvm-$LLVM_VERSION" ninja-build cmake xz-utils unzip librsvg2-bin
+            "llvm-$LLVM_VERSION" ninja-build cmake xz-utils unzip librsvg2-bin libkqueue-dev
           )
           if [[ "$APT_CACHE_HIT" == "true" ]]; then
             echo "Restored host-package cache; trying an offline install."
@@ -116,6 +116,8 @@ jobs:
           sudo rm -f "$APT_CACHE_DIR/archives/lock" "$APT_CACHE_DIR/lists/lock"
           sudo rm -rf "$APT_CACHE_DIR/archives/partial" "$APT_CACHE_DIR/lists/partial"
           sudo chown -R "$(id -u):$(id -g)" "$APT_CACHE_DIR"
+          test -f /usr/include/sys/event.h
+          test -e /usr/lib/x86_64-linux-gnu/libkqueue.so
           {
             echo "LLVM_CONFIG=/usr/bin/llvm-config-$LLVM_VERSION"
             echo "TOOLCHAIN_DIR=$HOME/toolchain" # outside the checkout, cached below
@@ -128,7 +130,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/apt-cache
-          key: host-packages-ubuntu-26.04-llvm-${{ env.LLVM_VERSION }}-v1
+          key: host-packages-ubuntu-26.04-llvm-${{ env.LLVM_VERSION }}-v2
       - name: Cache toolchain
         id: cache
         uses: actions/cache@v6

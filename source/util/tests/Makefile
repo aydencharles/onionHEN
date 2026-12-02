@@ -62,6 +62,12 @@ CFLAGS := $(COMMON_FLAGS) -std=c11 -D_DEFAULT_SOURCE
 CXXFLAGS := $(COMMON_FLAGS) -std=c++20 -D_DEFAULT_SOURCE
 LDFLAGS := $(KEYSTONE_LDFLAGS) -pthread
 
+# Ubuntu does not provide native kqueue; use libkqueue for the Linux host
+# integration tests. macOS continues to use its native kqueue implementation.
+ifeq ($(shell uname -s),Linux)
+LDFLAGS += -lkqueue
+endif
+
 # Production sources under test
 PROD_C_SRCS := \
 	$(UTIL_ROOT)/source/faulthandler.c \

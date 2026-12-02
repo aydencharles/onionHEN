@@ -76,7 +76,7 @@ jobs:
 
       - name: Cache host package downloads
         id: host-packages-cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/apt-cache
           key: host-packages-ubuntu-26.04-llvm-${{ env.LLVM_VERSION }}-v1
@@ -117,6 +117,12 @@ jobs:
             echo "KEYSTONE_PREFIX=$HOME/toolchain/keystone"
           } >> "$GITHUB_ENV"
 
+      - name: Save host package downloads
+        if: steps.host-packages-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/apt-cache
+          key: host-packages-ubuntu-26.04-llvm-${{ env.LLVM_VERSION }}-v1
       - name: Cache toolchain
         id: cache
         uses: actions/cache@v6

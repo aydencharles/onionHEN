@@ -31,7 +31,7 @@ jobs:
 
       - name: Cache host package downloads
         id: host-packages-cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/apt-cache
           key: host-packages-ubuntu-24.04-nightly-build-llvm-18-v1
@@ -68,6 +68,12 @@ jobs:
           fi
           sudo ln -sf /usr/lib/llvm-18/bin/llvm-config /usr/local/bin/llvm-config
 
+      - name: Save host package downloads
+        if: steps.host-packages-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/apt-cache
+          key: host-packages-ubuntu-24.04-nightly-build-llvm-18-v1
       - name: Resolve PS5 Payload SDK release
         id: sdk
         run: |

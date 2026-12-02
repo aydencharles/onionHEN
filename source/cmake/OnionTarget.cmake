@@ -1,60 +1,20 @@
-# OnionHEN shared CMake helpers.
+# OnionHEN shared CMake helpers and base PS5 interface targets.
 #
-# Every module under source/ used to repeat the same prologue: language
-# standards, the PS5 SDK header paths, a clang check, the cross-compile target
-# triple, the output directories, and an objcopy strip step. That was 17 copies
-# of the triple, 11 of the IS_SUBPROJECT dance, 9 clang checks and 6 strip
-# blocks — all of which had to be kept in sync by hand.
-#
-# Modules now call:
-#   onion_module_prologue()          # standards + SDK includes + clang check
-#   onion_output_dirs()              # bin/ and lib/ layout
-#   onion_strip_debug(<target>)      # post-build objcopy (ELF targets only)
-#
-# Compiler flags stay per-module: the modules genuinely differ (libhijacker
-# builds -O3 -fno-exceptions, shellui adds -pedantic, libNidResolver is
-# -nostdlib). ONION_PS5_TARGET_FLAGS holds only the part that is identical
-# everywhere, so a module composes it with its own flags rather than retyping
-# the triple.
+# All first-party modules share target-based defaults via:
+#   onion_define_base_targets()
+#   onion_configure_library(<target> ...)
+#   onion_configure_executable(<target> ...)
+#   onion_add_i18n_catalog(TARGET <t> CATALOG <name> OUTPUT <inc>)
+#   onion_strip_debug(<target>)
 
 include_guard(GLOBAL)
 
-# Cross-compile target + platform defines. Identical in all 17 modules.
-# NOTE: no -march here — a few modules place it at a different position in
-# their flag string, so they append it themselves.
-set(ONION_PS5_TARGET_FLAGS
-	"--target=x86_64-sie-ps5 -DPPR -DPS5")
-
-# Same, with -march=znver2 folded in, which is what most modules want.
-set(ONION_PS5_TARGET_FLAGS_MARCH
-	"--target=x86_64-sie-ps5 -march=znver2 -DPPR -DPS5")
-
-# Language standards, PS5 SDK headers, and a compiler sanity check.
-# A macro (not a function) so the CMAKE_* settings land in the caller's scope.
-#
-# Usage: onion_module_prologue([C_STANDARD <n>] [CXX_STANDARD <n>])
-#
-# The standards are opt-in because modules genuinely differ: the loader-side
-# C modules (NidResolver, NineS, onion_elfldr, elfldr_server) are C17 while
-# the rest are C11. Setting a default here would silently downgrade them.
-macro(onion_module_prologue)
-	cmake_parse_arguments(_onion "" "C_STANDARD;CXX_STANDARD" "" ${ARGN})
-	if(DEFINED _onion_C_STANDARD)
-		set(CMAKE_C_STANDARD ${_onion_C_STANDARD})
-		set(CMAKE_C_STANDARD_REQUIRED ON)
-	endif()
-	if(DEFINED _onion_CXX_STANDARD)
-		set(CMAKE_CXX_STANDARD ${_onion_CXX_STANDARD})
-		set(CMAKE_CXX_STANDARD_REQUIRED ON)
-		set(CMAKE_CXX_EXTENSIONS ON)
+# Define shared PS5 interface targets and verify the Clang toolchain once.
+function(onion_define_base_targets)
+	if(TARGET onion_ps5_base)
+		return()
 	endif()
 
-	include_directories(SYSTEM "${PS5_PAYLOAD_SDK}")
-	include_directories(SYSTEM "${PS5_PAYLOAD_SDK}/include")
-
-	# Check whichever language the module actually enabled — asking about
-	# CMAKE_CXX_COMPILER_ID in a `project(... C)` module reads as empty and
-	# would fail the check spuriously.
 	get_property(_onion_langs GLOBAL PROPERTY ENABLED_LANGUAGES)
 	if("CXX" IN_LIST _onion_langs)
 		set(_onion_compiler_id "${CMAKE_CXX_COMPILER_ID}")
@@ -63,40 +23,61 @@ macro(onion_module_prologue)
 	endif()
 	if(NOT "${_onion_compiler_id}" MATCHES "[Cc]lang")
 		message(FATAL_ERROR
-			"${PROJECT_NAME} must be built with clang! CompilerID: ${_onion_compiler_id}")
+			"OnionHEN must be built with Clang (got: ${_onion_compiler_id})")
 	endif()
-	unset(_onion_langs)
-	unset(_onion_compiler_id)
 
-	message("========== build: ${PROJECT_NAME} ==========")
-	set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-endmacro()
-
-# Artifact layout: ELFs to bin/, static libs to lib/. Falls back to a
-# module-local directory for standalone (non-superbuild) configures.
-macro(onion_output_dirs)
-	if(DEFINED ONIONHEN_OUT_BIN)
-		set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${ONIONHEN_OUT_BIN}")
-	else()
-		set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/../bin")
+	add_library(onion_ps5_base INTERFACE)
+	target_compile_options(onion_ps5_base INTERFACE
+		--target=x86_64-sie-ps5
+	)
+	target_compile_definitions(onion_ps5_base INTERFACE
+		PPR
+		PS5
+		$<$<NOT:$<CONFIG:Release>>:DEBUG>
+	)
+	if(DEFINED ONIONHEN_GENERATED_INCLUDE_DIR)
+		target_include_directories(onion_ps5_base BEFORE INTERFACE
+			"${ONIONHEN_GENERATED_INCLUDE_DIR}"
+		)
 	endif()
-	if(DEFINED ONIONHEN_OUT_LIB)
-		set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${ONIONHEN_OUT_LIB}")
-		set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${ONIONHEN_OUT_LIB}")
-	else()
-		set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/bin")
-		set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/bin")
-	endif()
-endmacro()
+	target_include_directories(onion_ps5_base INTERFACE
+		"${ONIONHEN_SOURCE_DIR}/include"
+	)
+	target_include_directories(onion_ps5_base SYSTEM INTERFACE
+		"${PS5_PAYLOAD_SDK}"
+		"${PS5_PAYLOAD_SDK}/include"
+	)
+	target_link_directories(onion_ps5_base INTERFACE
+		"${ONIONHEN_OUT_LIB}"
+		"${ONIONHEN_PS5_STUB_DIR}"
+	)
 
-# Define DEBUG for non-Release builds only.
-#
-# DEBUG used to be hardcoded into the flag string, so a --release build defined
-# both DEBUG and NDEBUG. That left every #ifdef DEBUG branch — extra checks in
-# libhijacker's containers, verbose logging — compiled into shipped payloads,
-# and made "Release" mean nothing for them.
-function(onion_target_debug_define target)
-	target_compile_definitions(${target} PRIVATE $<$<NOT:$<CONFIG:Release>>:DEBUG>)
+	add_library(onion_ps5_gc_sections INTERFACE)
+	target_compile_options(onion_ps5_gc_sections INTERFACE
+		-ffunction-sections
+		-fdata-sections
+	)
+	target_link_options(onion_ps5_gc_sections INTERFACE
+		"-Wl,--gc-sections"
+		"-Wl,--icf=safe"
+	)
+endfunction()
+
+function(_onion_apply_standards target)
+	cmake_parse_arguments(_std "" "C_STANDARD;CXX_STANDARD" "" ${ARGN})
+	if(DEFINED _std_C_STANDARD)
+		set_target_properties(${target} PROPERTIES
+			C_STANDARD ${_std_C_STANDARD}
+			C_STANDARD_REQUIRED ON
+		)
+	endif()
+	if(DEFINED _std_CXX_STANDARD)
+		set_target_properties(${target} PROPERTIES
+			CXX_STANDARD ${_std_CXX_STANDARD}
+			CXX_STANDARD_REQUIRED ON
+			CXX_EXTENSIONS ON
+		)
+	endif()
 endfunction()
 
 # Drop DWARF sections from a linked ELF. Keeps the on-device payload small;
@@ -112,4 +93,165 @@ function(onion_strip_debug target)
 			--strip-unneeded $<TARGET_FILE:${target}>
 		COMMENT "Stripping debugging information from ${target}"
 	)
+endfunction()
+
+# Configure a first-party static (or object) library target.
+#
+# Usage:
+#   onion_configure_library(<target>
+#     [C_STANDARD <n>] [CXX_STANDARD <n>]
+#     [PROFILE <standard|nostdlib_c|sprx>]
+#     [NO_EXCEPTIONS] [C_G0])
+function(onion_configure_library target)
+	cmake_parse_arguments(_lib
+		"NO_EXCEPTIONS;C_G0"
+		"C_STANDARD;CXX_STANDARD;PROFILE"
+		""
+		${ARGN}
+	)
+	if(NOT DEFINED _lib_PROFILE)
+		set(_lib_PROFILE "standard")
+	endif()
+
+	_onion_apply_standards(${target} ${ARGN})
+
+	get_target_property(_type ${target} TYPE)
+	if(NOT _type STREQUAL "OBJECT_LIBRARY")
+		set_target_properties(${target} PROPERTIES OUTPUT_NAME "${target}")
+	endif()
+
+	target_link_libraries(${target} PUBLIC onion_ps5_base)
+
+	if(_lib_PROFILE STREQUAL "standard")
+		target_compile_options(${target} PRIVATE
+			-march=znver2
+			-fPIC
+			-fstack-protector-all
+			$<$<NOT:$<CONFIG:Release>>:-O2>
+			-Wall
+			-Wextra
+			-Werror
+		)
+		if(_lib_NO_EXCEPTIONS)
+			target_compile_options(${target} PRIVATE
+				$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+			)
+		endif()
+		if(_lib_C_G0)
+			target_compile_options(${target} PRIVATE
+				$<$<COMPILE_LANGUAGE:C>:-g0>
+			)
+		endif()
+	elseif(_lib_PROFILE STREQUAL "nostdlib_c")
+		target_compile_definitions(${target} PRIVATE
+			_POSIX_SOURCE
+			_POSIX_C_SOURCE=200112
+			__BSD_VISIBLE=1
+			__XSI_VISIBLE=500
+		)
+		target_compile_options(${target} PRIVATE
+			-march=znver2
+			-fno-builtin
+			-nostdlib
+			-fPIC
+			-gfull
+			-O3
+			-Wall
+		)
+	elseif(_lib_PROFILE STREQUAL "sprx")
+		target_link_libraries(${target} PRIVATE onion_ps5_gc_sections)
+		target_compile_options(${target} PRIVATE
+			-gfull
+			-gdwarf-2
+			-pedantic
+			-pedantic-errors
+			-Wall
+			-Werror
+			-fPIC
+			$<$<CONFIG:Release>:-Os -DNDEBUG>
+		)
+	else()
+		message(FATAL_ERROR "Unknown library profile '${_lib_PROFILE}' for ${target}")
+	endif()
+endfunction()
+
+# Configure a first-party PS5 ELF executable target.
+#
+# Usage:
+#   onion_configure_executable(<target>
+#     [C_STANDARD <n>] [CXX_STANDARD <n>] [OUTPUT_NAME <name>]
+#     [NO_GC_SECTIONS] [NO_CXX_PEDANTIC] [RELEASE_O3] [NO_STRIP])
+function(onion_configure_executable target)
+	cmake_parse_arguments(_exe
+		"NO_GC_SECTIONS;NO_CXX_PEDANTIC;RELEASE_O3;NO_STRIP"
+		"C_STANDARD;CXX_STANDARD;OUTPUT_NAME"
+		""
+		${ARGN}
+	)
+	if(NOT DEFINED _exe_OUTPUT_NAME)
+		set(_exe_OUTPUT_NAME "${target}.elf")
+	endif()
+
+	_onion_apply_standards(${target} ${ARGN})
+	set_target_properties(${target} PROPERTIES OUTPUT_NAME "${_exe_OUTPUT_NAME}")
+
+	target_link_libraries(${target} PRIVATE onion_ps5_base)
+	if(NOT _exe_NO_GC_SECTIONS)
+		target_link_libraries(${target} PRIVATE onion_ps5_gc_sections)
+	endif()
+
+	target_compile_options(${target} PRIVATE
+		-march=znver2
+		-fPIC
+		-fPIE
+		-fstack-protector-all
+		-Wall
+		-Werror
+		-Wno-keyword-macro
+	)
+	if(NOT _exe_NO_CXX_PEDANTIC)
+		target_compile_options(${target} PRIVATE
+			$<$<COMPILE_LANGUAGE:CXX>:-gfull -gdwarf-2 -pedantic -pedantic-errors>
+		)
+	endif()
+	if(NOT _exe_RELEASE_O3)
+		target_compile_options(${target} PRIVATE
+			$<$<CONFIG:Release>:-Os -DNDEBUG>
+		)
+	endif()
+
+	if(NOT _exe_NO_STRIP)
+		onion_strip_debug(${target})
+	endif()
+endfunction()
+
+# Generate an i18n catalog include file from source/i18n/*.json and attach it to target.
+function(onion_add_i18n_catalog)
+	cmake_parse_arguments(_i18n "" "TARGET;CATALOG;OUTPUT" "" ${ARGN})
+	if(NOT DEFINED _i18n_TARGET OR NOT DEFINED _i18n_CATALOG OR NOT DEFINED _i18n_OUTPUT)
+		message(FATAL_ERROR "onion_add_i18n_catalog requires TARGET, CATALOG, and OUTPUT")
+	endif()
+
+	find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+	set(_i18n_dir "${ONIONHEN_SOURCE_DIR}/i18n")
+	file(GLOB _locale_json CONFIGURE_DEPENDS "${_i18n_dir}/*.json")
+	get_filename_component(_out_dir "${_i18n_OUTPUT}" DIRECTORY)
+
+	add_custom_command(
+		OUTPUT "${_i18n_OUTPUT}"
+		COMMAND ${CMAKE_COMMAND} -E make_directory "${_out_dir}"
+		COMMAND "${Python3_EXECUTABLE}" "${_i18n_dir}/generate_catalog.py"
+			--locales-dir "${_i18n_dir}"
+			--catalog "${_i18n_CATALOG}"
+			--output "${_i18n_OUTPUT}"
+		DEPENDS
+			"${_i18n_dir}/generate_catalog.py"
+			${_locale_json}
+		COMMENT "Generating ${_i18n_CATALOG} i18n catalog"
+		VERBATIM
+	)
+	set(_gen_target "${_i18n_TARGET}_i18n_catalog")
+	add_custom_target(${_gen_target} DEPENDS "${_i18n_OUTPUT}")
+	add_dependencies(${_i18n_TARGET} ${_gen_target})
 endfunction()

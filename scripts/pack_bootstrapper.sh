@@ -5,13 +5,6 @@ set -euo pipefail
 elf="${TARGET_ELF:?TARGET_ELF not set}"
 [[ -f "${elf}" ]] || { echo "missing ${elf}" >&2; exit 1; }
 
-# Original (decompressed) size for unpacker
-if stat -f%z "${elf}" >/dev/null 2>&1; then
-  stat -f%z "${elf}" > "${elf}.lzma.size"
-else
-  stat -c%s "${elf}" > "${elf}.lzma.size"
-fi
-
 # SHA-1 of the uncompressed ELF (not the .lzma). Unpacker embeds this and
 # uses it to decide whether /user/data/OnionHEN/onionhen.elf is still valid.
 write_sha1() {
@@ -36,10 +29,8 @@ write_sha1() {
   printf '%s\n' "${hash}" > "${dest}"
 }
 
-write_sha1 "${elf}" "${elf}.sha1"
-
-# Keep a copy — some lzma tools replace/remove the input
-cp -f "${elf}" "${elf}.pre-lzma"
+# Keep a copy with preserved mtime — some lzma tools replace/remove the input.
+cp -pf "${elf}" "${elf}.pre-lzma"
 
 if command -v lzma >/dev/null 2>&1; then
   # Prefer writing alongside without deleting the original if -k is supported
@@ -53,15 +44,23 @@ elif command -v xz >/dev/null 2>&1; then
   xz -F lzma -f -9 -c "${elf}.pre-lzma" > "${elf}.lzma"
 else
   echo "lzma or xz required" >&2
+  rm -f "${elf}.pre-lzma"
   exit 1
 fi
 
-# Normalize to ${elf}.lzma and restore ${elf}
+# Normalize to ${elf}.lzma and restore ${elf} without bumping its mtime.
 if [[ -f "${elf}.lzma" ]]; then
-  :
+  if [[ -f "${elf}" ]] && cmp -s "${elf}" "${elf}.pre-lzma" 2>/dev/null; then
+    rm -f "${elf}.pre-lzma"
+  else
+    mv -f "${elf}.pre-lzma" "${elf}"
+  fi
 elif [[ -f "${elf}" ]] && ! cmp -s "${elf}" "${elf}.pre-lzma" 2>/dev/null; then
   # Input was replaced in-place with compressed data under same name
-  mv "${elf}" "${elf}.lzma"
+  mv -f "${elf}" "${elf}.lzma"
+  mv -f "${elf}.pre-lzma" "${elf}"
+else
+  rm -f "${elf}.pre-lzma"
 fi
 
 if [[ ! -f "${elf}.lzma" ]]; then
@@ -69,7 +68,12 @@ if [[ ! -f "${elf}.lzma" ]]; then
   exit 1
 fi
 
-# Always leave uncompressed elf present for debugging / re-pack
-mv -f "${elf}.pre-lzma" "${elf}"
+# Write metadata outputs after ${elf} is finalized so their mtimes stay >= ${elf}.
+if stat -f%z "${elf}" >/dev/null 2>&1; then
+  stat -f%z "${elf}" > "${elf}.lzma.size"
+else
+  stat -c%s "${elf}" > "${elf}.lzma.size"
+fi
+write_sha1 "${elf}" "${elf}.sha1"
 
 echo "packed: ${elf}.lzma (size: ${elf}.lzma.size, sha1: ${elf}.sha1)"

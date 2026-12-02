@@ -1,27 +1,18 @@
-cmake_minimum_required(VERSION 3.20)
-
-set(basename "onion_elfldr_server")
-project(${basename} C)
-
-set(D_CWD "${CMAKE_CURRENT_SOURCE_DIR}")
-onion_output_dirs()
-
-onion_module_prologue(C_STANDARD 17)
-
-add_executable(${PROJECT_NAME} source/main.c)
-set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "onion_elfldr.elf")
-
-set(CMAKE_C_FLAGS "${ONION_PS5_TARGET_FLAGS} ")
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -D_POSIX_SOURCE -D_POSIX_C_SOURCE=200112 -D__BSD_VISIBLE=1 -D__XSI_VISIBLE=500")
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wno-keyword-macro -fPIC -fPIE -march=znver2 -Wall -Werror -fstack-protector-all -O2")
-
-target_include_directories(${PROJECT_NAME} PRIVATE
-  "${PROJECT_ROOT}/include"
-  "${PROJECT_ROOT}/libonion_elfldr/include"
-  "${PROJECT_ROOT}/libonion_platform/include"
+add_executable(onion_elfldr_server source/main.c)
+onion_configure_executable(onion_elfldr_server
+  C_STANDARD 17
+  OUTPUT_NAME "onion_elfldr.elf"
+  NO_GC_SECTIONS
+  NO_CXX_PEDANTIC
+  RELEASE_O3
 )
-target_link_directories(${PROJECT_NAME} PUBLIC "${ONIONHEN_PS5_STUB_DIR}")
-add_dependencies(${PROJECT_NAME} onion_elfldr)
-target_link_libraries(${PROJECT_NAME} PUBLIC onion_platform onion_elfldr)
-
-onion_strip_debug(${PROJECT_NAME})
+target_compile_definitions(onion_elfldr_server PRIVATE
+  _POSIX_SOURCE
+  _POSIX_C_SOURCE=200112
+  __BSD_VISIBLE=1
+  __XSI_VISIBLE=500
+)
+target_compile_options(onion_elfldr_server PRIVATE
+  $<$<NOT:$<CONFIG:Release>>:-O2>
+)
+target_link_libraries(onion_elfldr_server PRIVATE onion_platform onion_elfldr)

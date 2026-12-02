@@ -1,12 +1,3 @@
-cmake_minimum_required(VERSION 3.20)
-
-set(basename "onion_plugin_ui")
-project(${basename} CXX)
-
-onion_module_prologue(CXX_STANDARD 20)
-
-add_library(${PROJECT_NAME} STATIC source/plugin_ui.cpp)
-set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "${PROJECT_NAME}")
-set(CMAKE_CXX_FLAGS "${ONION_PS5_TARGET_FLAGS_MARCH} -fPIC -fstack-protector-all -O2 -Wall -Wextra -Werror -fno-exceptions")
-target_include_directories(${PROJECT_NAME} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-
+add_library(onion_plugin_ui STATIC source/plugin_ui.cpp)
+onion_configure_library(onion_plugin_ui CXX_STANDARD 20 NO_EXCEPTIONS)
+target_include_directories(onion_plugin_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

@@ -326,113 +326,23 @@ main() {
     exit 0
   fi
 
-  # Phase 1 — libraries + injectables (all outputs stay under build/bin)
-  log "Phase 1/5: libraries + shellui"
-  build_targets \
-    onion_rtld \
-    NineS \
-    shellui
-
-  # shellui.elf is staged by bootstrapper into /data/OnionHEN/bin/shellui.elf.
-  if [[ -f "${BIN}/shellui.elf" ]]; then
-    ok "built shellui.elf"
+  if [[ "${SKIP_UNPACKER}" -eq 1 ]]; then
+    log "Building bootstrapper + packed payload (--skip-unpacker)"
+    build_targets bootstrapper_packed
   else
-    die "expected ${BIN}/shellui.elf after phase 1"
+    log "Building OnionHEN (${BUILD_TYPE})"
+    cmake --build "${BUILD}" -j"${JOBS}"
   fi
 
-  # Phase 2 — private loader + daemons (no cross-ELF .incbin coupling)
-  log "Phase 2/5: onion_elfldr_server + util + daemon"
-  build_targets onion_elfldr_server util daemon
-
-  for f in onion_elfldr.elf daemon.elf util.elf; do
-    [[ -f "${BIN}/${f}" ]] || die "missing ${BIN}/${f} after phase 2"
-    ok "built ${f}"
+  for f in shellui.elf onion_elfldr.elf daemon.elf util.elf \
+           bootstrapper.elf bootstrapper.elf.lzma \
+           bootstrapper.elf.lzma.size bootstrapper.elf.sha1; do
+    [[ -f "${BIN}/${f}" ]] || die "missing expected artifact: ${BIN}/${f}"
   done
 
-  # Phase 3 — bootstrapper (embeds daemon/util + assets)
-  log "Phase 3/5: bootstrapper"
-  build_targets bootstrapper bootstrapper_packed
-
-  # CMake declares bootstrapper.elf.lzma as an output and compresses it from
-  # bootstrapper.elf. If the output is unavailable, retain the manual fallback
-  # for older build trees.
-  # and writes bootstrapper.elf.lzma.size. If lzma replaced the elf, restore
-  # naming expected by unpacker.
-  if [[ -f "${BIN}/bootstrapper.elf.lzma" ]]; then
-    ok "bootstrapper.elf.lzma ready"
-  elif [[ -f "${BIN}/bootstrapper.elf" ]]; then
-    warn "lzma not produced by CMake output rule; packing manually"
-    local elf="${BIN}/bootstrapper.elf"
-    if stat -f%z "${elf}" >/dev/null 2>&1; then
-      stat -f%z "${elf}" > "${elf}.lzma.size"
-    else
-      stat -c%s "${elf}" > "${elf}.lzma.size"
-    fi
-    if command -v lzma >/dev/null 2>&1; then
-      # lzma -9 replaces file with .lzma suffix on some implementations
-      cp -f "${elf}" "${elf}.bak"
-      lzma -f -9 -k "${elf}" 2>/dev/null || lzma -f -9 "${elf}"
-      if [[ -f "${elf}.lzma" ]]; then
-        :
-      elif [[ -f "${elf}" ]] && file "${elf}" | grep -qi lzma; then
-        mv "${elf}" "${elf}.lzma"
-        mv "${elf}.bak" "${elf}"
-      fi
-      [[ -f "${elf}.bak" ]] && mv -f "${elf}.bak" "${elf}" 2>/dev/null || true
-    else
-      xz -F lzma -f -9 -k -c "${elf}" > "${elf}.lzma"
-    fi
-    [[ -f "${BIN}/bootstrapper.elf.lzma" ]] || die "failed to produce bootstrapper.elf.lzma"
-    ok "manual lzma pack done"
-  else
-    die "bootstrapper.elf missing in ${BIN}"
-  fi
-
-  if [[ ! -f "${BIN}/bootstrapper.elf.lzma.size" ]]; then
-    # size file must be original decompressed size (ascii or raw — upstream uses stat text)
-    if [[ -f "${BIN}/bootstrapper.elf" ]]; then
-      if stat -f%z "${BIN}/bootstrapper.elf" >/dev/null 2>&1; then
-        stat -f%z "${BIN}/bootstrapper.elf" > "${BIN}/bootstrapper.elf.lzma.size"
-      else
-        stat -c%s "${BIN}/bootstrapper.elf" > "${BIN}/bootstrapper.elf.lzma.size"
-      fi
-    fi
-  fi
-
-  if [[ ! -f "${BIN}/bootstrapper.elf.sha1" && -f "${BIN}/bootstrapper.elf" ]]; then
-    local hash=""
-    if command -v shasum >/dev/null 2>&1; then
-      hash="$(shasum -a 1 "${BIN}/bootstrapper.elf" | awk '{print $1}')"
-    elif command -v sha1sum >/dev/null 2>&1; then
-      hash="$(sha1sum "${BIN}/bootstrapper.elf" | awk '{print $1}')"
-    elif command -v openssl >/dev/null 2>&1; then
-      hash="$(openssl dgst -sha1 "${BIN}/bootstrapper.elf" | awk '{print $NF}')"
-    fi
-    hash="$(printf '%s' "${hash}" | tr 'A-F' 'a-f')"
-    if [[ "${hash}" =~ ^[0-9a-f]{40}$ ]]; then
-      printf '%s\n' "${hash}" > "${BIN}/bootstrapper.elf.sha1"
-    else
-      die "failed to produce bootstrapper.elf.sha1"
-    fi
-  fi
-
-  if [[ "${SKIP_UNPACKER}" -eq 1 ]]; then
-    log "Skip unpacker (--skip-unpacker)"
-  else
-    # Phase 5 — final payload (OnionHEN.elf embeds lzma bootstrapper)
-    log "Phase 5/5: unpacker (OnionHEN.elf)"
-    # Target project name is OnionHEN (see unpacker/CMakeLists.txt)
-    if cmake --build "${BUILD}" -j"${JOBS}" --target OnionHEN 2>/dev/null; then
-      ok "OnionHEN target built"
-    else
-      build_targets unpacker 2>/dev/null || build_targets OnionHEN
-    fi
-    if [[ -f "${BIN}/OnionHEN.elf" ]]; then
-      ok "final payload: ${BIN}/OnionHEN.elf"
-    else
-      warn "OnionHEN.elf not found under bin/ — check unpacker target name/output"
-      ls -la "${BIN}" || true
-    fi
+  if [[ "${SKIP_UNPACKER}" -eq 0 ]]; then
+    [[ -f "${BIN}/OnionHEN.elf" ]] || die "missing expected artifact: ${BIN}/OnionHEN.elf"
+    ok "final payload: ${BIN}/OnionHEN.elf"
   fi
 
   log "Build finished"

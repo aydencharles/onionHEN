@@ -48,7 +48,7 @@ OnionHEN continues to build `onion_elfldr.elf` from
 ptrace stack isolation, register/FPU preservation, authid policy, and strict
 ELF bounds checks are retained. The integrated implementation follows the
 current `kadorna1/elfldr` v0.28 revision
-(`569a642092ede64a5fc15f5f859d810bc20fe6e3`), including debug-mode flag setup
+(`3795e9ac65d684b57e9576e57ee89ea4c15b45fc`), including debug-mode flag setup
 before ptrace operations and the two-breakpoint spawn flow.
 
 Initialize all pinned sources with:

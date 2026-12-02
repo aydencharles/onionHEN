@@ -86,7 +86,9 @@ jobs:
           APT_CACHE_HIT: ${{ steps.host-packages-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          mkdir -p "$APT_CACHE_DIR/archives/partial" "$APT_CACHE_DIR/lists/partial"
+          mkdir -p "$APT_CACHE_DIR/archives" "$APT_CACHE_DIR/lists"
+          sudo chown -R root:root "$APT_CACHE_DIR"
+          sudo install -d -o _apt -g root -m 700 "$APT_CACHE_DIR/archives/partial" "$APT_CACHE_DIR/lists/partial"
           APT_OPTIONS=(
             -o "Dir::Cache::archives=$APT_CACHE_DIR/archives"
             -o "Dir::State::lists=$APT_CACHE_DIR/lists"
@@ -110,6 +112,10 @@ jobs:
             sudo apt-get "${APT_OPTIONS[@]}" update
             sudo apt-get "${APT_OPTIONS[@]}" install -y -qq --no-install-recommends "${packages[@]}"
           fi
+          # Make the cached package/index files readable by the runner-side cache action.
+          sudo rm -f "$APT_CACHE_DIR/archives/lock" "$APT_CACHE_DIR/lists/lock"
+          sudo rm -rf "$APT_CACHE_DIR/archives/partial" "$APT_CACHE_DIR/lists/partial"
+          sudo chown -R "$(id -u):$(id -g)" "$APT_CACHE_DIR"
           {
             echo "LLVM_CONFIG=/usr/bin/llvm-config-$LLVM_VERSION"
             echo "TOOLCHAIN_DIR=$HOME/toolchain" # outside the checkout, cached below
@@ -146,6 +152,8 @@ jobs:
             "https://github.com/ps5-payload-dev/pacbrew-repo/releases/download/$PACBREW_VERSION/ps5-payload-dev.tar.gz" |
             tar -xz -C "$PS5_PAYLOAD_SDK" --strip-components=2 "$hb/include" "$hb/lib" "$hb/etc"
           test -f "$PS5_PAYLOAD_SDK/target/user/homebrew/lib/libcurl.a"
+          test -f "$PS5_PAYLOAD_SDK/target/user/homebrew/include/sqlite3.h"
+          test -f "$PS5_PAYLOAD_SDK/target/user/homebrew/lib/libsqlite3.a"
           rm -rf sdk sdk.zip
 
       - name: Build keystone (host tests)

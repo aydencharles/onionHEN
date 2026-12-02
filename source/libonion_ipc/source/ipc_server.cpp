@@ -626,6 +626,14 @@ void *ipc_server_loop(void *options_ptr) {
       return;
     const int old_fd = listener_fd;
     listener_fd = -1;
+
+    /* Explicitly remove the filter before descriptor reuse. BSD kqueue
+     * normally drops it on close; libkqueue host tests require the delete. */
+    struct kevent delete_ev {};
+    EV_SET(&delete_ev, static_cast<uintptr_t>(old_fd), EVFILT_READ, EV_DELETE,
+           0, 0, nullptr);
+    (void)kevent(kq, &delete_ev, 1, nullptr, 0, nullptr);
+
     if (opts->server_fd) {
       /* ipc_release_listen_fd may already have exchanged & closed old_fd. */
       int expected = old_fd;
@@ -932,7 +940,9 @@ void *ipc_server_loop(void *options_ptr) {
     if (opts->server_fd && listener_fd >= 0 &&
         opts->server_fd->load(std::memory_order_acquire) < 0 &&
         !should_stop()) {
-      listener_fd = -1;
+      /* The listener was closed outside this thread; retire its kqueue
+       * registration before rebinding a socket that may reuse the same fd. */
+      close_listener();
       close_all_sessions();
       try_bind_listener();
     }

@@ -13,7 +13,7 @@ make test
 Requirements:
 
 - Host `clang` / `c++` (or set `HOST_CC` / `HOST_CXX`)
-- Keystone: `/opt/homebrew` by default (`KEYSTONE_PREFIX=...` if elsewhere)
+- Keystone: auto-detected via `pkg-config` or `/opt/homebrew`, `/usr/local`, `/usr` (set `KEYSTONE_PREFIX=...` to override)
 - Linux: `libkqueue` from `scripts/install-libkqueue.sh`. The distro package compiles, but a directory watch does not report a new file.
 
 Optional:

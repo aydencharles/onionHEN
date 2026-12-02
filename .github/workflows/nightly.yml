@@ -153,7 +153,7 @@ jobs:
 
       - name: Host unit tests
         run: |
-          make -C source/util/tests KEYSTONE_PREFIX="$KEYSTONE_PREFIX" HOST_CC="cc -include stdlib.h" -j"$(nproc)" test
+          make -C source/util/tests KEYSTONE_PREFIX="$KEYSTONE_PREFIX" -j"$(nproc)" test
           git ls-files -z '*.py' ':!third_party' | xargs -0 -r python3 -m py_compile
 
       - uses: actions/upload-artifact@v7

@@ -14,9 +14,20 @@ TEST_DATA_ROOT := $(BUILD_DIR)/runtime
 HOST_CC ?= cc
 HOST_CXX ?= c++
 PYTHON ?= python3
-KEYSTONE_PREFIX ?= /opt/homebrew
+KEYSTONE_PREFIX ?=
 KEYSTONE_CFLAGS := -I$(THIRD_PARTY_ROOT)/keystone/include
-KEYSTONE_LDFLAGS := -L$(KEYSTONE_PREFIX)/lib -lkeystone
+
+ifneq ($(strip $(KEYSTONE_PREFIX)),)
+  KEYSTONE_LDFLAGS := -L$(KEYSTONE_PREFIX)/lib -lkeystone
+else
+  KEYSTONE_PKG_LIBS := $(strip $(shell pkg-config --libs keystone 2>/dev/null))
+  ifneq ($(KEYSTONE_PKG_LIBS),)
+    KEYSTONE_LDFLAGS := $(KEYSTONE_PKG_LIBS)
+  else
+    KEYSTONE_AUTO_PREFIX := $(firstword $(foreach dir,/opt/homebrew /usr/local /usr,$(if $(wildcard $(dir)/lib/libkeystone.*),$(dir))))
+    KEYSTONE_LDFLAGS := $(if $(KEYSTONE_AUTO_PREFIX),-L$(KEYSTONE_AUTO_PREFIX)/lib -lkeystone,-lkeystone)
+  endif
+endif
 
 DEPFLAGS := -MMD -MP
 COMMON_FLAGS := -Wall -Wextra -g -O0 $(DEPFLAGS) -DONION_HOST_TEST=1 -DCBC=1 \
@@ -55,9 +66,6 @@ I18N_JSON := $(wildcard $(I18N_DIR)/*.json)
 I18N_CATALOG := $(BUILD_DIR)/generated/toolbox_i18n_catalog.inc
 NOTIFY_I18N_CATALOG := $(BUILD_DIR)/generated/notify_i18n_catalog.inc
 
-# ready.h lives under source/include/onion/
-COMMON_FLAGS += -I$(REPO_ROOT)/source/include
-
 # Linux has no <sys/event.h>. libkqueue provides kqueue/kevent.
 # scripts/install-libkqueue.sh installs a build that reports a new file
 # in a watched directory. The distro package does not.
@@ -95,13 +103,14 @@ CFLAGS := $(COMMON_FLAGS) -std=c11 -D_DEFAULT_SOURCE
 CXXFLAGS := $(COMMON_FLAGS) -std=c++20 -D_DEFAULT_SOURCE
 LDFLAGS := $(KEYSTONE_LDFLAGS) -pthread $(KQUEUE_LDFLAGS)
 
-# Production sources under test
+# Production sources under test (all live under $(REPO_ROOT), single source of truth)
 PROD_C_SRCS := \
 	$(UTIL_ROOT)/source/faulthandler.c \
 	$(UTIL_ROOT)/source/util_language.c \
 	$(UTIL_ROOT)/source/cheats/cheat_engine_utils.c \
 	$(UTIL_ROOT)/source/cheats/cheat_engine_parser_shnext.c \
 	$(UTIL_ROOT)/source/cheats/cheat_flatten.c \
+	$(REPO_ROOT)/source/libonion_platform/source/base64.c \
 	$(REPO_ROOT)/source/libonion_platform/source/fs.c \
 	$(REPO_ROOT)/source/libonion_platform/source/tree.c \
 	$(REPO_ROOT)/source/libonion_platform/source/log.c \
@@ -116,6 +125,8 @@ PROD_C_SRCS := \
 	$(REPO_ROOT)/source/libonion_conflict/source/conflict.c \
 	$(REPO_ROOT)/source/libonion_patch/source/cheat_file_model.c \
 	$(REPO_ROOT)/source/unpacker/source/bootstrap_cache.c
+
+CHEAT_SUPPORT_SRCS := $(wildcard $(THIRD_PARTY_ROOT)/cheat_support/*.c)
 
 PROD_CXX_SRCS := \
 	$(UTIL_ROOT)/source/cheats/json_cheat_parser.cpp \
@@ -138,23 +149,47 @@ PROD_CXX_SRCS := \
 	$(UTIL_ROOT)/source/cheats/sync/http_transport_ps5.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/zip_archive.cpp \
 	$(THIRD_PARTY_ROOT)/cjson/cJSON.cpp \
+	$(REPO_ROOT)/source/libonion_detour/source/hde64.cpp \
+	$(REPO_ROOT)/source/libonion_detour/source/hotpatch.cpp \
+	$(REPO_ROOT)/source/libonion_detour/source/trampoline_arena.cpp \
+	$(REPO_ROOT)/source/libonion_detour/source/x64_relocator.cpp \
+	$(REPO_ROOT)/source/libonion_patch/source/cheat_applier.cpp \
+	$(REPO_ROOT)/source/libonion_patch/source/patch_engine.cpp \
+	$(REPO_ROOT)/source/libonion_patch/source/target_coordinator.cpp \
+	$(REPO_ROOT)/source/libonion_rtld/source/rtld_inspector.cpp \
 	$(REPO_ROOT)/source/libonion_settings/source/settings.cpp \
 	$(REPO_ROOT)/source/libonion_ipc/source/ipc_client.cpp \
 	$(REPO_ROOT)/source/libonion_ipc/source/ipc_router.cpp \
 	$(REPO_ROOT)/source/libonion_ipc/source/ipc_server.cpp \
 	$(REPO_ROOT)/source/libonion_plugin_manager/source/plugin_descriptor.cpp \
 	$(REPO_ROOT)/source/libonion_plugin_manager/source/plugin_manager.cpp \
+	$(REPO_ROOT)/source/shellui/src/hook_lifecycle.cpp \
+	$(REPO_ROOT)/source/shellui/src/startup_guard.cpp \
 	$(REPO_ROOT)/source/shellui/src/ps5_settings_ui.cpp \
+	$(REPO_ROOT)/source/shellui/src/settings_page_update.cpp \
 	$(REPO_ROOT)/source/shellui/src/toolbox_route.cpp \
+	$(REPO_ROOT)/source/shellui/src/usb_payload_importer.cpp \
 	$(REPO_ROOT)/source/shellui/src/toolbox_i18n.cpp \
+	$(REPO_ROOT)/source/shellui/src/plugin_sprx_pages.cpp \
+	$(REPO_ROOT)/source/shellui/src/pkg_installer.cpp \
+	$(REPO_ROOT)/source/shellui/src/file_browser.cpp \
 	$(REPO_ROOT)/source/shellui/src/dynamic_ui_xml.cpp \
 	$(REPO_ROOT)/source/shellui/src/dynamic_ui_runtime.cpp \
+	$(REPO_ROOT)/source/shellui/src/plugin_ui_bridge_client.cpp \
+	$(REPO_ROOT)/source/shellui/src/progress_auto_return.cpp \
 	$(REPO_ROOT)/source/libonion_fps/source/fps_formula.cpp \
 	$(REPO_ROOT)/source/libonion_lifecycle/source/app_lifecycle.cpp \
 	$(REPO_ROOT)/source/libonion_lifecycle/source/kqueue_reactor.cpp \
 	$(REPO_ROOT)/source/libonion_sprx/source/sprx_loader.cpp \
 	$(REPO_ROOT)/source/libonion_sprx/source/sprx_catalog.cpp \
-	$(REPO_ROOT)/source/libonion_sprx/source/sprx_plugin_manager.cpp
+	$(REPO_ROOT)/source/libonion_sprx/source/sprx_plugin_manager.cpp \
+	$(REPO_ROOT)/source/libonion_plugin_ui/source/plugin_ui.cpp \
+	$(REPO_ROOT)/source/libonion_plugin_bridge/source/plugin_ui_bridge.cpp \
+	$(REPO_ROOT)/source/libonion_plugin_session/source/plugin_session.cpp \
+	$(REPO_ROOT)/source/daemon/source/plugin_ipc_server.cpp \
+	$(REPO_ROOT)/source/daemon/source/plugin_ui_bridge_server.cpp \
+	$(REPO_ROOT)/source/daemon/source/plugin_host_services.cpp \
+	$(REPO_ROOT)/source/daemon/source/plugin_directory_watcher.cpp
 
 TEST_C_SRCS := \
 	test_harness.c \
@@ -198,11 +233,11 @@ TEST_CXX_SRCS := \
 	test_usb_payload_importer.cpp \
 	test_onpress_policy.cpp \
 	test_toolbox_helpers.cpp \
-  test_toolbox_i18n.cpp \
-  test_toolbox_injection.cpp \
-  test_overlay_text_metrics.cpp \
-  test_overlay_layout.cpp \
-  test_overlay_bar_cache.cpp \
+	test_toolbox_i18n.cpp \
+	test_toolbox_injection.cpp \
+	test_overlay_text_metrics.cpp \
+	test_overlay_layout.cpp \
+	test_overlay_bar_cache.cpp \
 	test_fps_formula.cpp \
 	test_app_lifecycle.cpp \
 	test_sprx_loader.cpp \
@@ -225,70 +260,9 @@ TEST_CXX_SRCS := \
 	test_x64_relocator.cpp \
 	test_main.cpp
 
-PROD_C_OBJS := $(patsubst $(UTIL_ROOT)/%.c,$(BUILD_DIR)/prod/%.o,$(filter $(UTIL_ROOT)/%,$(PROD_C_SRCS)))
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_platform/base64.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_platform/fs.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_platform/tree.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_platform/log.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_platform/net.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_platform/notify.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_platform/notify_i18n.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_platform/sha1.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_platform/runtime_bins.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_ready/ready.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_payload/payload.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_payload/payload_config.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_conflict/conflict.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/libonion_patch/cheat_file_model.o
-PROD_C_OBJS += $(BUILD_DIR)/prod/unpacker/bootstrap_cache.o
-
-CHEAT_SUPPORT_SRCS := $(wildcard $(THIRD_PARTY_ROOT)/cheat_support/*.c)
-CHEAT_SUPPORT_OBJS := $(patsubst $(THIRD_PARTY_ROOT)/cheat_support/%.c,$(BUILD_DIR)/prod/third_party/cheat_support/%.o,$(CHEAT_SUPPORT_SRCS))
-
-PROD_CXX_OBJS := $(patsubst $(UTIL_ROOT)/%.cpp,$(BUILD_DIR)/prod/%.o,$(filter $(UTIL_ROOT)/%,$(PROD_CXX_SRCS)))
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/third_party/cjson.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_detour/hde64.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_patch/cheat_applier.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_patch/patch_engine.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_patch/target_coordinator.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_rtld/rtld_inspector.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_settings/settings.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_ipc/ipc_client.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_ipc/ipc_router.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_ipc/ipc_server.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_plugin_manager/plugin_descriptor.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_plugin_manager/plugin_manager.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_detour/hotpatch.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_detour/trampoline_arena.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_detour/x64_relocator.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/hook_lifecycle.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/startup_guard.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/ps5_settings_ui.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/settings_page_update.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/toolbox_route.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/usb_payload_importer.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/toolbox_i18n.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/plugin_sprx_pages.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/pkg_installer.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/file_browser.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_fps/fps_formula.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_lifecycle/app_lifecycle.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_lifecycle/kqueue_reactor.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_sprx/sprx_loader.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_sprx/sprx_catalog.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_sprx/sprx_plugin_manager.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_plugin_ui/plugin_ui.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_plugin_bridge/plugin_ui_bridge.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/libonion_plugin_session/plugin_session.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/daemon/plugin_ipc_server.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/daemon/plugin_ui_bridge_server.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/daemon/plugin_host_services.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/daemon/plugin_directory_watcher.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/dynamic_ui_xml.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/dynamic_ui_runtime.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/plugin_ui_bridge_client.o
-PROD_CXX_OBJS += $(BUILD_DIR)/prod/shellui/progress_auto_return.o
-
+PROD_C_OBJS := $(patsubst $(REPO_ROOT)/%.c,$(BUILD_DIR)/prod/%.o,$(PROD_C_SRCS))
+CHEAT_SUPPORT_OBJS := $(patsubst $(REPO_ROOT)/%.c,$(BUILD_DIR)/prod/%.o,$(CHEAT_SUPPORT_SRCS))
+PROD_CXX_OBJS := $(patsubst $(REPO_ROOT)/%.cpp,$(BUILD_DIR)/prod/%.o,$(PROD_CXX_SRCS))
 TEST_C_OBJS := $(patsubst %.c,$(BUILD_DIR)/tests/%.o,$(TEST_C_SRCS))
 TEST_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/tests/%.o,$(TEST_CXX_SRCS))
 
@@ -308,7 +282,7 @@ test: $(BIN)
 USB_TEST_BIN := $(BUILD_DIR)/onion-usb-payload-tests
 USB_TEST_OBJS := $(BUILD_DIR)/tests/test_harness.o \
 	$(BUILD_DIR)/tests/test_usb_payload_importer_main.o \
-	$(BUILD_DIR)/prod/shellui/usb_payload_importer.o
+	$(BUILD_DIR)/prod/source/shellui/src/usb_payload_importer.o
 
 test-usb-payloads: $(USB_TEST_BIN)
 	$(USB_TEST_BIN)
@@ -322,118 +296,6 @@ $(BUILD_DIR)/tests/test_usb_payload_importer_main.o: test_usb_payload_importer.c
 
 $(BIN): $(ALL_OBJS) | $(BUILD_DIR)
 	$(HOST_CXX) -o $@ $^ $(LDFLAGS)
-
-$(BUILD_DIR)/prod/third_party/cheat_support/%.o: $(THIRD_PARTY_ROOT)/cheat_support/%.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) $(THIRD_PARTY_FLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/source/cheats/cheat_engine_parser_shnext.o: $(UTIL_ROOT)/source/cheats/cheat_engine_parser_shnext.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -Wno-unused-function -c -o $@ $<
-
-$(BUILD_DIR)/prod/%.o: $(UTIL_ROOT)/%.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/%.o: $(UTIL_ROOT)/%.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/third_party/cjson.o: $(THIRD_PARTY_ROOT)/cjson/cJSON.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) $(THIRD_PARTY_FLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_settings/settings.o: $(REPO_ROOT)/source/libonion_settings/source/settings.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_ipc/ipc_client.o: $(REPO_ROOT)/source/libonion_ipc/source/ipc_client.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_ipc/ipc_router.o: $(REPO_ROOT)/source/libonion_ipc/source/ipc_router.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_ipc/ipc_server.o: $(REPO_ROOT)/source/libonion_ipc/source/ipc_server.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_plugin_manager/%.o: $(REPO_ROOT)/source/libonion_plugin_manager/source/%.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_detour/x64_relocator.o: $(REPO_ROOT)/source/libonion_detour/source/x64_relocator.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_detour/hotpatch.o: $(REPO_ROOT)/source/libonion_detour/source/hotpatch.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_detour/trampoline_arena.o: $(REPO_ROOT)/source/libonion_detour/source/trampoline_arena.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/shellui/hook_lifecycle.o: $(REPO_ROOT)/source/shellui/src/hook_lifecycle.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/shellui/ps5_settings_ui.o: $(REPO_ROOT)/source/shellui/src/ps5_settings_ui.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/shellui/toolbox_route.o: $(REPO_ROOT)/source/shellui/src/toolbox_route.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/shellui/usb_payload_importer.o: $(REPO_ROOT)/source/shellui/src/usb_payload_importer.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -Dlink=onion_test_usb_link -c -o $@ $<
-
-$(BUILD_DIR)/prod/shellui/dynamic_ui_xml.o: $(REPO_ROOT)/source/shellui/src/dynamic_ui_xml.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/shellui/dynamic_ui_runtime.o: $(REPO_ROOT)/source/shellui/src/dynamic_ui_runtime.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/shellui/plugin_ui_bridge_client.o: $(REPO_ROOT)/source/shellui/src/plugin_ui_bridge_client.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/shellui/progress_auto_return.o: $(REPO_ROOT)/source/shellui/src/progress_auto_return.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_plugin_ui/plugin_ui.o: $(REPO_ROOT)/source/libonion_plugin_ui/source/plugin_ui.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_plugin_bridge/plugin_ui_bridge.o: $(REPO_ROOT)/source/libonion_plugin_bridge/source/plugin_ui_bridge.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_plugin_session/plugin_session.o: $(REPO_ROOT)/source/libonion_plugin_session/source/plugin_session.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/daemon/plugin_ipc_server.o: $(REPO_ROOT)/source/daemon/source/plugin_ipc_server.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/daemon/plugin_ui_bridge_server.o: $(REPO_ROOT)/source/daemon/source/plugin_ui_bridge_server.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/daemon/plugin_host_services.o: $(REPO_ROOT)/source/daemon/source/plugin_host_services.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/daemon/plugin_directory_watcher.o: $(REPO_ROOT)/source/daemon/source/plugin_directory_watcher.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 
 $(I18N_CATALOG): $(I18N_DIR)/generate_catalog.py $(I18N_JSON) | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
@@ -449,127 +311,28 @@ $(NOTIFY_I18N_CATALOG): $(I18N_DIR)/generate_catalog.py $(I18N_JSON) | $(BUILD_D
 		--catalog notifications \
 		--output $@
 
-$(BUILD_DIR)/prod/shellui/toolbox_i18n.o: $(REPO_ROOT)/source/shellui/src/toolbox_i18n.cpp $(I18N_CATALOG) | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
+# Per-file flags and generated-header dependencies
+$(BUILD_DIR)/prod/third_party/%.o: CFLAGS += $(THIRD_PARTY_FLAGS)
+$(BUILD_DIR)/prod/third_party/%.o: CXXFLAGS += $(THIRD_PARTY_FLAGS)
+$(BUILD_DIR)/prod/source/util/source/cheats/cheat_engine_parser_shnext.o: CFLAGS += -Wno-unused-function
+$(BUILD_DIR)/prod/source/shellui/src/usb_payload_importer.o: CXXFLAGS += -Dlink=onion_test_usb_link
+$(BUILD_DIR)/prod/source/libonion_platform/source/notify_i18n.o: $(NOTIFY_I18N_CATALOG)
+$(BUILD_DIR)/prod/source/shellui/src/toolbox_i18n.o: $(I18N_CATALOG)
+$(BUILD_DIR)/prod/source/shellui/src/plugin_sprx_pages.o: $(I18N_CATALOG)
+$(BUILD_DIR)/prod/source/shellui/src/file_browser.o: $(I18N_CATALOG)
+$(BUILD_DIR)/tests/test_payload_autostart.o: CFLAGS += -I$(REPO_ROOT)/source/bootstrapper/include
 
-$(BUILD_DIR)/prod/shellui/plugin_sprx_pages.o: $(REPO_ROOT)/source/shellui/src/plugin_sprx_pages.cpp $(I18N_CATALOG) | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/shellui/pkg_installer.o: $(REPO_ROOT)/source/shellui/src/pkg_installer.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/shellui/file_browser.o: $(REPO_ROOT)/source/shellui/src/file_browser.cpp $(I18N_CATALOG) | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/shellui/settings_page_update.o: $(REPO_ROOT)/source/shellui/src/settings_page_update.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/shellui/startup_guard.o: $(REPO_ROOT)/source/shellui/src/startup_guard.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_fps/fps_formula.o: $(REPO_ROOT)/source/libonion_fps/source/fps_formula.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_lifecycle/app_lifecycle.o: $(REPO_ROOT)/source/libonion_lifecycle/source/app_lifecycle.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_lifecycle/kqueue_reactor.o: $(REPO_ROOT)/source/libonion_lifecycle/source/kqueue_reactor.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_sprx/sprx_loader.o: $(REPO_ROOT)/source/libonion_sprx/source/sprx_loader.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_sprx/sprx_catalog.o: $(REPO_ROOT)/source/libonion_sprx/source/sprx_catalog.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_sprx/sprx_plugin_manager.o: $(REPO_ROOT)/source/libonion_sprx/source/sprx_plugin_manager.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_ready/ready.o: $(REPO_ROOT)/source/libonion_ready/source/ready.c | $(BUILD_DIR)
+$(BUILD_DIR)/prod/%.o: $(REPO_ROOT)/%.c | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(CFLAGS) -c -o $@ $<
 
-$(BUILD_DIR)/prod/libonion_platform/base64.o: $(REPO_ROOT)/source/libonion_platform/source/base64.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_platform/fs.o: $(REPO_ROOT)/source/libonion_platform/source/fs.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_platform/tree.o: $(REPO_ROOT)/source/libonion_platform/source/tree.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_platform/log.o: $(REPO_ROOT)/source/libonion_platform/source/log.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_platform/net.o: $(REPO_ROOT)/source/libonion_platform/source/net.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_platform/notify.o: $(REPO_ROOT)/source/libonion_platform/source/notify.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_platform/notify_i18n.o: $(REPO_ROOT)/source/libonion_platform/source/notify_i18n.c $(NOTIFY_I18N_CATALOG) | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_platform/sha1.o: $(REPO_ROOT)/source/libonion_platform/source/sha1.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_platform/runtime_bins.o: $(REPO_ROOT)/source/libonion_platform/source/runtime_bins.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_payload/%.o: $(REPO_ROOT)/source/libonion_payload/source/%.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_conflict/conflict.o: $(REPO_ROOT)/source/libonion_conflict/source/conflict.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_patch/cheat_file_model.o: $(REPO_ROOT)/source/libonion_patch/source/cheat_file_model.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_patch/%.o: $(REPO_ROOT)/source/libonion_patch/source/%.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_rtld/rtld_inspector.o: $(REPO_ROOT)/source/libonion_rtld/source/rtld_inspector.cpp | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/unpacker/%.o: $(REPO_ROOT)/source/unpacker/source/%.c | $(BUILD_DIR)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/prod/libonion_detour/hde64.o: $(REPO_ROOT)/source/libonion_detour/source/hde64.cpp | $(BUILD_DIR)
+$(BUILD_DIR)/prod/%.o: $(REPO_ROOT)/%.cpp | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(CXXFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/tests/%.o: %.c | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(CFLAGS) -c -o $@ $<
-
-$(BUILD_DIR)/tests/test_payload_autostart.o: CFLAGS += -I$(REPO_ROOT)/source/bootstrapper/include
 
 $(BUILD_DIR)/tests/%.o: %.cpp | $(BUILD_DIR)
 	@mkdir -p $(dir $@)

@@ -253,7 +253,7 @@ make -C source/util/tests clean
 make -C source/util/tests test -j8
 ```
 
-链接主机侧测试时需要能通过 `KEYSTONE_PREFIX` 找到 Keystone，默认是 `/opt/homebrew`。Linux 上先跑 `scripts/install-libkqueue.sh`。发行版自带的 `libkqueue` 能编过，但监视目录时不会把新建文件报出来，目录监视测试会失败。
+链接主机侧测试时需要能找到 Keystone（默认通过 `pkg-config` 或 `/opt/homebrew`、`/usr/local`、`/usr` 自动探测，也可手动传入 `KEYSTONE_PREFIX=...`）。Linux 上先跑 `scripts/install-libkqueue.sh`。发行版自带的 `libkqueue` 能编过，但监视目录时不会把新建文件报出来，目录监视测试会失败。
 
 <br>
 

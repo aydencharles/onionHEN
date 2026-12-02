@@ -41,6 +41,5 @@ services:
       /bin/bash -lc "set -euo pipefail; git config --global --add safe.directory /workspace; make -C source/util/tests clean; make -C source/util/tests test"
     environment:
       KEYSTONE_PREFIX: /usr/local
-      HOST_CC: cc -include stdlib.h
     stdin_open: true
     tty: true

@@ -15,7 +15,7 @@ projects as recursive Git submodules so every build uses an explicit revision.
 ## Pinned payload sources
 
 - [`kadorna1/kstuff-ng`](https://github.com/kadorna1/kstuff-ng) is pinned to
-  `cfb9752fc8fc5e8e20e35c01d6b5b8e5acdd21d2` (the 1.0.1 line / source version
+  `76cc63f8201cce50641bcdc4304c8fbd24bab8db` (the 1.0.1 line / source version
   1.01). This revision includes the updated FPKG profile layout and firmware
   profiles for retail, testkit, and devkit through firmware 13.60, plus the
   latest SELF mapping and suspend security-flag fixes. It also adapts FPKG
@@ -24,10 +24,11 @@ projects as recursive Git submodules so every build uses an explicit revision.
   `3795e9ac65d684b57e9576e57ee89ea4c15b45fc` (v0.28 source). Its own nested
   source dependencies are initialized recursively.
 
-The kstuff-ng Makefile and output target remain unchanged in 1.0.1:
-the standard build continues to produce `kstuff.elf`. The updated FPKG
-sources and checked-in embed metadata are compiled directly; the removed
-local `tools/` generator is not a build prerequisite. Its recursive
+The kstuff-ng build still produces `kstuff.elf`. Its Makefile now adds the
+PS5 Pacbrew homebrew include and library paths so `sqlite3.h` and `libsqlite3`
+resolve from the target SDK package rather than depending on host headers.
+The updated FPKG sources and checked-in embed metadata are compiled directly;
+the removed local `tools/` generator is not a build prerequisite. Its recursive
 BearSSL and isa-l_crypto submodule revisions are unchanged.
 
 The companion `elfldr-ps5.elf` and standalone `kstuff.elf` are copied into

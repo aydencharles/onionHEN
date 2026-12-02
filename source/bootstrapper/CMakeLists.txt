@@ -146,15 +146,17 @@ add_custom_command(TARGET bootstrapper POST_BUILD
 )
 onion_strip_debug(bootstrapper)
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
 # Declare the compressed payload as a real build output for unpacker.
 set(_bootstrapper_lzma "${ONIONHEN_OUT_BIN}/bootstrapper.elf.lzma")
 set(_bootstrapper_lzma_size "${ONIONHEN_OUT_BIN}/bootstrapper.elf.lzma.size")
 set(_bootstrapper_sha1 "${ONIONHEN_OUT_BIN}/bootstrapper.elf.sha1")
 add_custom_command(
   OUTPUT "${_bootstrapper_lzma}" "${_bootstrapper_lzma_size}" "${_bootstrapper_sha1}"
-  COMMAND ${CMAKE_COMMAND} -E env "TARGET_ELF=$<TARGET_FILE:bootstrapper>"
-    "${ONIONHEN_ROOT}/scripts/pack_bootstrapper.sh"
-  DEPENDS bootstrapper
+  COMMAND "${Python3_EXECUTABLE}" "${ONIONHEN_ROOT}/scripts/pack_bootstrapper.py"
+    --input "$<TARGET_FILE:bootstrapper>"
+  DEPENDS bootstrapper "${ONIONHEN_ROOT}/scripts/pack_bootstrapper.py"
   COMMENT "Packing bootstrapper (lzma + size + sha1 of uncompressed ELF)"
   VERBATIM
 )

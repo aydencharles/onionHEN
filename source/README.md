@@ -40,14 +40,20 @@ Configures with `prospero-cmake` and builds all libraries, `shellui`, `onion_elf
 See [`../third_party/README.md`](../third_party/README.md) and
 `./scripts/build.sh --help`.
 
-Manual CMake:
+Manual CMake (from `source/CMakePresets.json` or SDK wrappers):
 
 ```bash
-./scripts/ps5_cmake.sh -S source -B build -G Ninja
+# Configure & build with a preset (ps5-debug or ps5-release)
+cmake -S source --preset ps5-debug
+cmake --build build/ps5-debug
+
+# Or directly via the SDK CMake wrapper
+"$PS5_PAYLOAD_SDK/bin/prospero-cmake" -S source -B build -G Ninja
 cmake --build build
 ```
 
-Build products go under `build/bin/` and `build/lib/` (repo root; gitignored).
+Preset builds write to `build/<preset>/bin/` and `build/<preset>/lib/`;
+manual `-B build` builds write under `build/bin/` and `build/lib/`.
 
 ## Further reading
 

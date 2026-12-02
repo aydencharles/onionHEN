@@ -170,9 +170,11 @@ need_cmd() { command -v "$1" >/dev/null 2>&1 || die "missing command: $1"; }
 need_cmd cmake
 need_cmd ninja
 need_cmd python3
-# lzma or xz required later for bootstrapper packing
-if ! command -v lzma >/dev/null 2>&1 && ! command -v xz >/dev/null 2>&1; then
-  die "need lzma or xz (e.g. brew install xz)"
+# Python lzma module or lzma/xz CLI required later for bootstrapper packing
+if ! python3 -c 'import lzma' >/dev/null 2>&1 \
+   && ! command -v lzma >/dev/null 2>&1 \
+   && ! command -v xz >/dev/null 2>&1; then
+  die "need python3 lzma module, lzma, or xz (e.g. brew install xz)"
 fi
 
 #

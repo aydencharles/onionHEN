@@ -295,8 +295,7 @@ OverlayLayout         仅 shellui：由 overlay.edge + overlay.align 派生；�
 | `launch.py` | IPC 控制应用 |
 | `shutdown_onion.py` / `kill_daemon.py` | 从 PC 关栈：util → 重启 ShellUI → daemon 退出；**不杀 kstuff**（TCP **9048**） |
 | `daemon_log.py` | 守护进程日志 |
-| `ps5_cmake.sh` | Prospero CMake 封装 |
-| `pack_bootstrapper.sh` | bootstrapper 尺寸记录 + lzma 打包 |
+| `pack_bootstrapper.py` | bootstrapper 尺寸、SHA-1 与 LZMA 打包（跨平台 Python） |
 
 ---
 
@@ -576,9 +575,14 @@ export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
 # ./scripts/build.sh --stub-missing
 ```
 
-手动 CMake：
+手动 CMake（支持 `source/CMakePresets.json` 或直接调用 SDK 包装）：
 
 ```bash
-./scripts/ps5_cmake.sh -S source -B build -G Ninja
+# 使用预设配置与构建（ps5-debug 或 ps5-release）
+cmake -S source --preset ps5-debug
+cmake --build build/ps5-debug
+
+# 或直接调用 SDK 自带 CMake 包装
+"$PS5_PAYLOAD_SDK/bin/prospero-cmake" -S source -B build -G Ninja
 cmake --build build
 ```

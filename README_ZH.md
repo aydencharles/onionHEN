@@ -197,7 +197,8 @@ OnionHEN 插件属于独立类别，应放在 `/data/OnionHEN/plugins/`。
 | [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) | Prospero 编译器、目标头文件、运行库和 CMake 封装 |
 | CMake 3.20+ 与 Ninja | 配置并构建整套 payload |
 | Clang / LLVM | 编译 `x86_64-sie-ps5` 目标 |
-| `lzma` 或 `xz` | 压缩 bootstrapper |
+| Python 3 | 生成 i18n 目录并对 bootstrapper 做 LZMA 打包 |
+| `rsvg-convert` 或 ImageMagick | 光栅化 SVG 菜单图标 |
 | Git | 检出源码 |
 
 ### 完整构建
@@ -318,7 +319,6 @@ OnionHEN 在下面两处读写同一份配置：
 | --- | --- |
 | [`scripts/daemon_log.py`](scripts/daemon_log.py) | 从主机拉取守护进程日志 |
 | [`scripts/shutdown_onion.py`](scripts/shutdown_onion.py) | 关闭 OnionHEN 用户态进程，但不结束 `kstuff` |
-| [`scripts/ps5_cmake.sh`](scripts/ps5_cmake.sh) | 通过 PS5 Payload SDK 运行 CMake |
 | [`scripts/sync_dependencies.sh`](scripts/sync_dependencies.sh) | 获取或构建外部 payload 输入 |
 
 <br>

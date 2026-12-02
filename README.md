@@ -230,7 +230,8 @@ For example, a `CUSA00001_01.00.xml` file can contain:
 | [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) | Prospero compiler, target headers, runtime, and CMake wrapper |
 | CMake 3.20+ and Ninja | Configure and build the payload graph |
 | Clang / LLVM | Compile the `x86_64-sie-ps5` targets |
-| `lzma` or `xz` | Compress the bootstrapper |
+| Python 3 | Generate i18n catalogs and LZMA-pack the bootstrapper |
+| `rsvg-convert` or ImageMagick | Rasterize SVG menu icons |
 | Git | Check out the source tree |
 
 ### Full build
@@ -359,7 +360,6 @@ Firmware-specific package support still needs console validation.
 | --- | --- |
 | [`scripts/daemon_log.py`](scripts/daemon_log.py) | Stream daemon logs; use [`scripts/capture_klog.py`](scripts/capture_klog.py) to capture kernel logs |
 | [`scripts/shutdown_onion.py`](scripts/shutdown_onion.py) | Shut down the OnionHEN userland stack without killing `kstuff` |
-| [`scripts/ps5_cmake.sh`](scripts/ps5_cmake.sh) | Run CMake through the PS5 payload SDK |
 | [`scripts/sync_dependencies.sh`](scripts/sync_dependencies.sh) | Fetch or build external payload inputs |
 
 <br>

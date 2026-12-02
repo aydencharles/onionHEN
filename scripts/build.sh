@@ -7,8 +7,8 @@
 #   3) build OnionHEN libraries, private loader, daemons and bootstrapper
 #   4) build unpacker / OnionHEN.elf (embeds bootstrapper.elf.lzma)
 #
-# kstuff and the external elfldr are separate companion ELFs, not embedded
-# into OnionHEN.elf. Load kstuff before OnionHEN; elfldr provides the 9021 hop.
+# kstuff-ng is embedded in OnionHEN.elf and auto-loaded through the external
+# elfldr first hop (:9021). The standalone kstuff.elf is also staged for fallback.
 #
 # Usage:
 #   export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
@@ -88,7 +88,7 @@ Third-party (pinned source under third_party/ + release fallbacks):
   See third_party/README.md and scripts/sync_dependencies.sh
 
   third_party/kstuff-ng and third_party/elfldr are pinned source submodules.
-  The build produces kstuff.elf (user-loaded) and elfldr-ps5.elf (first hop @ 9021).
+  The build embeds kstuff-ng and stages standalone kstuff.elf plus elfldr-ps5.elf (first hop @ 9021).
   OnionHEN separately builds its hardened private onion_elfldr.elf @ 9020.
 
   Removed: ps5debug, app-dumper, Byepervisor/hen, Discord RPC; no legacy payload blobs are embedded
@@ -326,7 +326,7 @@ build_companion_payloads() {
   chmod 0755 "${BIN}/elfldr-ps5.elf"
   ok "staged elfldr-ps5.elf"
 
-  log "Build kstuff-ng (separate user-loaded kernel payload)"
+  log "Build kstuff-ng (embedded kernel payload; stage standalone copy)"
   make -C "${kstuff_source}" clean
   make -C "${kstuff_source}" -j"${JOBS}" all PS5_PAYLOAD_SDK="${PS5_PAYLOAD_SDK}"
   [[ -s "${kstuff_source}/kstuff.elf" ]] || die "kstuff-ng build did not produce kstuff.elf"

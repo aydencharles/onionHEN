@@ -9,7 +9,9 @@ sequence (libkernel relocation, then the eboot entry immediately before
 `main`). OnionHEN-specific ELF bounds validation, strict process-record
 validation, ptrace stack isolation, register/FPU preservation, and its
 single-window authid policy remain local hardening; the upstream generic
-per-syscall authid flip is intentionally not used.
+per-syscall authid flip is intentionally not used. The local `pt_breakat()`
+implementation supplies the v0.28 two-breakpoint flow, validates the SIGTRAP
+stop, removes the temporary INT3, and restores the executable page to RX.
 
 ## Authid policy
 

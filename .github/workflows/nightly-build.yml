@@ -187,5 +187,5 @@ jobs:
             - Build type: Release
 
             Download `OnionHEN.elf`, `elfldr-ps5.elf`, and `kstuff.elf`.
-            Load the external elfldr and kstuff separately as described in the README.
+            Start the external elfldr on port 9021 before sending OnionHEN. The kstuff-ng payload is embedded and auto-loaded; the standalone kstuff.elf is provided as a fallback/diagnostic artifact.
             This is not a tagged stable release.

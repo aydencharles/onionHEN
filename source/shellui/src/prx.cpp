@@ -943,6 +943,10 @@ int main(int argc, char const* argv[]) {
              "inject worker");
     if (run_deferred_shellui_init("inject worker fallback")) {
       coordinator.mark_worker_fallback_done();
+      if (!rt.hooks.on_render) {
+        LOG_WARN("PUI.Application.Update unavailable; applying NPXS40002 home reload from worker");
+        (void)shellui_poll_home_reload();
+      }
     } else {
       coordinator.mark_failed();
       rt.teardown();

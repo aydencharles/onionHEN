@@ -29,17 +29,11 @@ static const char *kWmdwJwmNames[] = {
     NULL,
 };
 
-static const char *kCheatRunnerNames[] = {
-    "CheatRunner.elf",
-    NULL,
-};
-
 static const OnionConflictStrategy kStrategies[] = {
     {"etaHEN", kEtaHenNames},
     {"Yoncore", kYoncoreNames},
     {"kylin-core", kKylinCoreNames},
     {"wmdw-jwm", kWmdwJwmNames},
-    {"CheatRunner", kCheatRunnerNames},
 };
 
 const OnionConflictStrategy *onion_conflict_strategies(size_t *out_count) {

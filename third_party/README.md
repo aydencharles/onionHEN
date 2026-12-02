@@ -18,6 +18,21 @@ review.
 This repository has no git submodules. `scripts/sync_dependencies.sh` no
 longer downloads a payload blob. Generated blobs do not belong in `source/`.
 
+## Prebuilt `keystone/` archive provenance
+
+[`keystone/lib/libkeystone.a`](keystone/lib/libkeystone.a) is a static X86-only
+Keystone `0.9.2` archive prebuilt for `x86_64-sie-ps5` so normal builds do not
+need to cross-compile LLVM/Keystone every time.
+
+- **Upstream version**: `0.9.2` (`KS_API_MAJOR=0`, `KS_API_MINOR=9`, `KS_VERSION_EXTRA=2` in [`keystone.h`](keystone/include/keystone/keystone.h))
+- **Recorded toolchain / ABI**: `Ubuntu clang version 18.1.8`, target `x86_64-sie-ps5` (`FreeBSD` errno + LLVM `std::__1` libc++ ABI)
+- **Archive configuration**: static X86-only build (`BUILD_SHARED_LIBS=OFF`, `BUILD_LIBS_ONLY=ON`, `LLVM_TARGETS_TO_BUILD=X86`)
+- **Size**: `4279628` bytes
+- **SHA-256**: `cae97fd163a6c966c2871563dbdf56889c8a99678da5cf285b0ddfa98897f22e`
+
+If you upgrade the PS5 Payload SDK or host LLVM major version (libc++ ABI),
+rebuild the static archive with `scripts/build_keystone_ps5.sh`.
+
 ## Runtime-only external dependency
 
 [ps5-payload-dev/elfldr](https://github.com/ps5-payload-dev/elfldr) on port 9021

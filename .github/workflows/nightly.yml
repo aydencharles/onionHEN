@@ -31,7 +31,7 @@ env:
   PS5_SDK_VERSION: v0.45 # https://github.com/ps5-payload-dev/sdk/releases
   PACBREW_VERSION: v0.41.1 # https://github.com/ps5-payload-dev/pacbrew-repo/releases (libcurl, openssl, zlib)
   KEYSTONE_VERSION: 0.9.2 # host unit tests only
-  LLVM_VERSION: 19
+  LLVM_VERSION: 18
   NIGHTLY_TZ: Asia/Shanghai
   KEEP_NIGHTLIES: 7
 

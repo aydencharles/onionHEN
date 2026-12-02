@@ -20,6 +20,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib/toolchain.sh
+source "${ROOT}/scripts/lib/toolchain.sh"
 SOURCE="${ROOT}/source"
 # CMake binary dir + final ELFs/libs: <repo>/build/{bin,lib}/
 BUILD="${BUILD_DIR:-${ROOT}/build}"
@@ -31,23 +33,12 @@ DEFAULT_BUILD_TYPE="Debug"
 BUILD_TYPE="${BUILD_TYPE:-}"
 BUILD_TYPE_EXPLICIT=0
 [[ -n "${BUILD_TYPE}" ]] && BUILD_TYPE_EXPLICIT=1
-JOBS="${JOBS:-}"
+JOBS="${JOBS:-$(onion_detect_jobs)}"
 CONFIGURE_ONLY=0
 STUB_MISSING=0
 SKIP_UNPACKER=0
 SKIP_DEPENDENCY_SYNC=0
 FORCE_DEPENDENCY_SYNC=0
-
-# Auto job count
-if [[ -z "${JOBS}" ]]; then
-  if command -v nproc >/dev/null 2>&1; then
-    JOBS="$(nproc)"
-  elif command -v sysctl >/dev/null 2>&1; then
-    JOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
-  else
-    JOBS=4
-  fi
-fi
 
 log()  { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m[ok]\033[0m %s\n' "$*"; }
@@ -167,7 +158,13 @@ select_build_type
 
 export PS5_PAYLOAD_SDK
 export PATH="${PS5_PAYLOAD_SDK}/bin:${PATH}"
-export LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm@18/bin/llvm-config}"
+rc=0
+detected_llvm_config="$(onion_resolve_llvm_config)" || rc=$?
+if [[ "${rc}" -eq 0 ]]; then
+  export LLVM_CONFIG="${detected_llvm_config}"
+elif [[ "${rc}" -eq 2 ]]; then
+  exit 1
+fi
 
 need_cmd() { command -v "$1" >/dev/null 2>&1 || die "missing command: $1"; }
 need_cmd cmake

@@ -9,17 +9,19 @@ projects as recursive Git submodules so every build uses an explicit revision.
 | [`cjson/`](cjson/) | Vendored source | JSON parsing and serialization |
 | [`cheat_support/`](cheat_support/) | Vendored source | AES, base64, miniz and SHA-256 used by cheat parsers |
 | [`keystone/`](keystone/) | Headers + prebuilt archive | ShnExt assembly support |
-| [`kstuff-ng/`](kstuff-ng/) | Pinned Git submodule | Companion kernel payload, built as `kstuff.elf` |
+| [`kstuff-ng/`](kstuff-ng/) | Pinned Git submodule | Kernel payload embedded in OnionHEN; standalone `kstuff.elf` is also staged |
 | [`elfldr/`](elfldr/) | Pinned Git submodule | External first-hop loader, built as `elfldr-ps5.elf` |
 
 ## Pinned payload sources
 
 - [`kadorna1/kstuff-ng`](https://github.com/kadorna1/kstuff-ng) is pinned to
-  `76cc63f8201cce50641bcdc4304c8fbd24bab8db` (the 1.0.1 line / source version
+  `0e7e989d87201d4dfaef0053fe68f647533f9859` (the 1.0.1 line / source version
   1.01). This revision includes the updated FPKG profile layout and firmware
-  profiles for retail, testkit, and devkit through firmware 13.60, plus the
+  profiles for retail, testkit, and devkit through firmware 14.23, plus the
   latest SELF mapping and suspend security-flag fixes. It also adapts FPKG
   suspend security-flag access to the PS5 SDK v0.45 `kernel_copyin/out` API.
+  This pin also narrows the kdata-anchor correction to the firmware 2.50 table,
+  where it is required.
 - [`kadorna1/elfldr`](https://github.com/kadorna1/elfldr) is pinned to
   `3795e9ac65d684b57e9576e57ee89ea4c15b45fc` (v0.28 source). Its own nested
   source dependencies are initialized recursively.

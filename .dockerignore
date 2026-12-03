@@ -3,6 +3,9 @@ build/
 .cache/
 source/util/build/
 .DS_Store
+
+# The frontend is built inside the container; keep source/webui/dist for the
+# payload build, but never copy the local dependency tree into the image.
 source/webui/node_modules/
 source/webui/.vite/
 source/webui/.eslintcache

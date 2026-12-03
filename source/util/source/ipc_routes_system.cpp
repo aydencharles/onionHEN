@@ -91,12 +91,14 @@ Reply handle_reload_settings(const RequestContext &) {
 
 Reply handle_kill_daemon(const RequestContext &ctx) {
   /* Reply before exiting — use _exit() so detached workers (CheatSyncService,
-   * ip_thread, IPC clients) cannot race with C++ static destructors. */
+   * IPC clients) cannot race with C++ static destructors, and never call
+   * stop_util_ipc_server() from inside an IpcServer worker thread (which would
+   * mutually pthread_join with ipc_server_loop). */
   fault_handler_set_enabled(false);
   onion_ready_clear(ONION_READY_UTIL);
   ctx.flush_reply(Reply::ok());
   usleep(50 * 1000);
-  stop_util_ipc_server();
+  (void)unlink(UTIL_IPC_SOC);
   _exit(1337);
 }
 

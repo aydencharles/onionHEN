@@ -4,9 +4,11 @@
 #include "dynamic_ui_runtime.hpp"
 #include "ps5_settings_ui.hpp"
 #include "plugin_ipc_server.hpp"
+#include "plugin_host_services.hpp"
 #include "plugin_ui_bridge_client.hpp"
 #include "plugin_ui_bridge_server.hpp"
 #include <onion/ipc_server.hpp>
+#include <onion/platform.h>
 #include <onion/plugin_session.hpp>
 #include <onion/plugin_ui.hpp>
 #include <onion/plugin_ui_bridge.hpp>
@@ -1085,6 +1087,56 @@ int test_plugin_ui_bridge_client_stoppable_lifecycle() {
   return 0;
 }
 
+int test_plugin_host_config_store_persistence_and_rollback(void) {
+  using onion::daemon::plugin_host::ConfigStore;
+  using onion::plugin_ui::Status;
+
+  const std::string base =
+      "/tmp/oh_plugin_cfg_" + std::to_string(static_cast<int>(getpid()));
+  (void)rmtree(base.c_str());
+
+  /* Missing nested directory is created automatically and written atomically. */
+  const std::string cfg_root = base + "/plugins/config";
+  {
+    ConfigStore store(cfg_root);
+    TEST_ASSERT_EQ_INT(static_cast<int>(Status::Ok),
+                       static_cast<int>(store.set("FTPSRV01", "port", "2121")));
+    TEST_ASSERT_EQ_INT(
+        static_cast<int>(Status::InvalidArgument),
+        static_cast<int>(store.set("../escape", "port", "2121")));
+  }
+  {
+    ConfigStore reloaded(cfg_root);
+    std::vector<uint8_t> val;
+    TEST_ASSERT_EQ_INT(static_cast<int>(Status::Ok),
+                       static_cast<int>(reloaded.get("FTPSRV01", "port", val)));
+    const std::string text(val.begin(), val.end());
+    TEST_ASSERT_STREQ("2121", text.c_str());
+  }
+
+  /* Obstructed directory reports Status::IoError and rolls back in-memory cache
+   * instead of silently returning Status::Ok. */
+  const std::string blocker_file = base + "/blocker";
+  const int bfd =
+      open(blocker_file.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  TEST_ASSERT_TRUE(bfd >= 0);
+  close(bfd);
+
+  ConfigStore broken_store(blocker_file + "/config");
+  const Status fail_status = broken_store.set("FTPSRV01", "port", "9999");
+  TEST_ASSERT_EQ_INT(static_cast<int>(Status::IoError),
+                     static_cast<int>(fail_status));
+  TEST_ASSERT_EQ_INT(-2, onion::plugin_session::wire_status(fail_status));
+
+  std::vector<uint8_t> after_fail;
+  TEST_ASSERT_EQ_INT(
+      static_cast<int>(Status::NotFound),
+      static_cast<int>(broken_store.get("FTPSRV01", "port", after_fail)));
+
+  (void)rmtree(base.c_str());
+  return 0;
+}
+
 } // namespace
 
 extern "C" int test_plugin_ui_suite(void) {
@@ -1120,5 +1172,8 @@ extern "C" int test_plugin_ui_suite(void) {
   failures += onion_test_run(
       "plugin_ui_bridge_client_stoppable_lifecycle",
       test_plugin_ui_bridge_client_stoppable_lifecycle);
+  failures += onion_test_run(
+      "plugin_ui_config_store_persistence_and_rollback",
+      test_plugin_host_config_store_persistence_and_rollback);
   return failures;
 }

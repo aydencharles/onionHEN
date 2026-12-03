@@ -87,6 +87,7 @@ enum class Status {
   InvalidState,
   NotSupported,
   Busy,
+  IoError,
 };
 
 Status decode_document(std::span<const uint8_t> encoded, Document &out,

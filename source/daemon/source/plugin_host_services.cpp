@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -17,6 +18,15 @@ namespace onion::daemon::plugin_host {
 namespace {
 
 constexpr size_t kMaxConfigFile = 64u * 1024u;
+
+bool valid_owner(std::string_view owner) {
+  if (owner.empty() || owner == "." || owner == ".." || owner.size() >= 64)
+    return false;
+  return std::all_of(owner.begin(), owner.end(), [](unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+  });
+}
 
 bool valid_key(std::string_view key) {
   if (key.empty() || key.size() >= 64) return false;
@@ -49,20 +59,66 @@ bool read_file(const std::string &path, std::string &out) {
   return count == 0;
 }
 
-bool write_file(const std::string &path, const std::string &body) {
-  const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+bool ensure_directory_recursive(const std::string &dir) {
+  if (dir.empty()) return false;
+  struct stat st {};
+  if (stat(dir.c_str(), &st) == 0) return S_ISDIR(st.st_mode);
+
+  std::string cur;
+  cur.reserve(dir.size());
+  for (size_t i = 0; i < dir.size(); ++i) {
+    if (dir[i] == '/' && !cur.empty()) {
+      struct stat parent_st {};
+      if (stat(cur.c_str(), &parent_st) == 0) {
+        if (!S_ISDIR(parent_st.st_mode)) return false;
+      } else if (mkdir(cur.c_str(), 0777) != 0 && errno != EEXIST) {
+        return false;
+      }
+    }
+    cur.push_back(dir[i]);
+  }
+  if (stat(cur.c_str(), &st) == 0) return S_ISDIR(st.st_mode);
+  if (mkdir(cur.c_str(), 0777) != 0 && errno != EEXIST) return false;
+  return stat(cur.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+bool write_file_atomic(const std::string &dir, const std::string &path,
+                       const std::string &body) {
+  if (!ensure_directory_recursive(dir)) return false;
+  std::string temp_path = path + ".tmp.XXXXXX";
+  const int fd = mkstemp(temp_path.data());
   if (fd < 0) return false;
+  const int fdfl = fcntl(fd, F_GETFD, 0);
+  if (fdfl >= 0) (void)fcntl(fd, F_SETFD, fdfl | FD_CLOEXEC);
+  (void)fchmod(fd, 0666);
+
   size_t offset = 0;
   while (offset < body.size()) {
     const ssize_t count =
         write(fd, body.data() + offset, body.size() - offset);
+    if (count < 0 && errno == EINTR) continue;
     if (count <= 0) {
+      const int err = count < 0 ? errno : EIO;
       close(fd);
+      (void)unlink(temp_path.c_str());
+      errno = err;
       return false;
     }
     offset += static_cast<size_t>(count);
   }
-  return close(fd) == 0;
+  if (close(fd) != 0) {
+    const int err = errno;
+    (void)unlink(temp_path.c_str());
+    errno = err;
+    return false;
+  }
+  if (std::rename(temp_path.c_str(), path.c_str()) != 0) {
+    const int err = errno;
+    (void)unlink(temp_path.c_str());
+    errno = err;
+    return false;
+  }
+  return true;
 }
 
 } // namespace
@@ -109,14 +165,15 @@ bool ConfigStore::save(std::string_view owner) {
     body += value;
     body += '\n';
   }
-  if (!write_file(path_for(owner), body)) return false;
-  return true;
+  return write_file_atomic(root_, path_for(owner), body);
 }
 
 plugin_ui::Status ConfigStore::get(std::string_view owner,
                                    std::string_view key,
                                    std::vector<uint8_t> &value) {
   value.clear();
+  if (!valid_owner(owner) || !valid_key(key))
+    return plugin_ui::Status::InvalidArgument;
   std::lock_guard<std::mutex> lock(mutex_);
   const std::string owner_str(owner);
   if (!cache_.contains(owner_str)) (void)load(owner);
@@ -131,14 +188,28 @@ plugin_ui::Status ConfigStore::get(std::string_view owner,
 plugin_ui::Status ConfigStore::set(std::string_view owner,
                                    std::string_view key,
                                    std::string_view value) {
-  if (!valid_key(key) || !valid_value(value))
+  if (!valid_owner(owner) || !valid_key(key) || !valid_value(value))
     return plugin_ui::Status::InvalidArgument;
   std::lock_guard<std::mutex> lock(mutex_);
   const std::string owner_str(owner);
   if (!cache_.contains(owner_str)) (void)load(owner);
-  cache_[owner_str][std::string(key)] = std::string(value);
-  if (!save(owner))
-    LOG_WARN("[plugins] config persist failed for %s", owner_str.c_str());
+  auto &owner_map = cache_[owner_str];
+  const std::string key_str(key);
+  const auto prev_it = owner_map.find(key_str);
+  const bool had_prev = (prev_it != owner_map.end());
+  std::string prev_val = had_prev ? prev_it->second : std::string{};
+
+  owner_map[key_str] = std::string(value);
+  if (!save(owner)) {
+    const int err = errno;
+    if (had_prev)
+      owner_map[key_str] = std::move(prev_val);
+    else
+      owner_map.erase(key_str);
+    LOG_ERROR("[plugins] config persist failed for %s: %s", owner_str.c_str(),
+              std::strerror(err));
+    return plugin_ui::Status::IoError;
+  }
   return plugin_ui::Status::Ok;
 }
 

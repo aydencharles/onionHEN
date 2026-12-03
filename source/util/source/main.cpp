@@ -133,6 +133,7 @@ void sync_settings_from_shm() {
 int main(void) {
     /* Raw elfldr uploads default to "payload.elf"; publish our stable name. */
     (void)syscall(SYS_thr_set_name, -1, "onion_util.elf");
+    (void)signal(SIGPIPE, SIG_IGN);
 
     sceNetCtlInit();
     sceUserServiceInitialize(NULL);

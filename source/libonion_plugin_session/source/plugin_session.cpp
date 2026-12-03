@@ -195,6 +195,7 @@ int32_t wire_status(plugin_ui::Status status) {
     return -1;
   case plugin_ui::Status::InvalidState:
   case plugin_ui::Status::Stale:
+  case plugin_ui::Status::IoError:
     return -2;
   case plugin_ui::Status::NotSupported:
     return -5;

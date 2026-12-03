@@ -52,11 +52,22 @@ typedef enum {
   ROT_LOCK_UNAVAILABLE, /* no sidecar to lock: rotate unlocked, as before */
 } rotate_lock_state;
 
-/* Consecutive busy turns before we conclude the peer is wedged, not slow. */
+/* Consecutive busy turns + minimum elapsed monotonic time before we conclude
+ * the peer holding <path>.lock is wedged rather than actively renaming files. */
 #define ROT_LOCK_BUSY_LIMIT 8u
+#define ROT_LOCK_WEDGE_MS 2000ull
 
 static int g_rotate_lock_fd = -1;
 static unsigned g_rotate_lock_busy_streak = 0;
+static uint64_t g_rotate_lock_busy_since_ms = 0;
+
+static uint64_t monotonic_ms(void) {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+    return 0;
+  }
+  return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)(ts.tv_nsec / 1000000);
+}
 
 volatile int onion_log_runtime_level = ONION_LOG_DEFAULT_LEVEL;
 
@@ -178,6 +189,7 @@ static void close_rotate_lock_locked(void) {
     g_rotate_lock_fd = -1;
   }
   g_rotate_lock_busy_streak = 0;
+  g_rotate_lock_busy_since_ms = 0;
 }
 
 /*
@@ -209,6 +221,7 @@ static rotate_lock_state rotate_lock_try_locked(void) {
   }
   if (flock(g_rotate_lock_fd, LOCK_EX | LOCK_NB) == 0) {
     g_rotate_lock_busy_streak = 0;
+    g_rotate_lock_busy_since_ms = 0;
     return ROT_LOCK_HELD;
   }
   return ROT_LOCK_BUSY;
@@ -220,21 +233,30 @@ static void rotate_lock_release_locked(void) {
   }
 }
 
-/* Follow the configured path if it was replaced or removed externally. */
-static void refresh_file_locked(void) {
+/* Follow the configured path if it was replaced or removed externally, and
+ * hand back the live descriptor's fstat() so callers avoid a second syscall. */
+static bool refresh_file_locked(struct stat *fd_st_out) {
   struct stat fd_st;
   struct stat path_st;
 
-  if (g_fd < 0) {
-    open_file_locked();
-    return;
+  if (g_fd >= 0) {
+    if (fstat(g_fd, &fd_st) == 0 && stat(g_log_path, &path_st) == 0 &&
+        fd_st.st_dev == path_st.st_dev && fd_st.st_ino == path_st.st_ino) {
+      if (fd_st_out) {
+        *fd_st_out = fd_st;
+      }
+      return true;
+    }
+    close_file_locked();
   }
-  if (fstat(g_fd, &fd_st) == 0 && stat(g_log_path, &path_st) == 0 &&
-      fd_st.st_dev == path_st.st_dev && fd_st.st_ino == path_st.st_ino) {
-    return;
-  }
-  close_file_locked();
   open_file_locked();
+  if (g_fd < 0 || fstat(g_fd, &fd_st) != 0) {
+    return false;
+  }
+  if (fd_st_out) {
+    *fd_st_out = fd_st;
+  }
+  return true;
 }
 
 /* Keep .1 as the newest backup and .3 as the oldest retained generation. */
@@ -266,8 +288,7 @@ static void rotate_if_needed_locked(size_t incoming) {
   if (g_max_bytes == 0) {
     return;
   }
-  refresh_file_locked();
-  if (g_fd < 0 || fstat(g_fd, &st) != 0 || st.st_size < 0) {
+  if (!refresh_file_locked(&st) || st.st_size < 0) {
     return;
   }
   if ((uint64_t)st.st_size + (uint64_t)incoming < (uint64_t)g_max_bytes) {
@@ -281,16 +302,24 @@ static void rotate_if_needed_locked(size_t incoming) {
    */
   const rotate_lock_state lock = rotate_lock_try_locked();
   if (lock == ROT_LOCK_BUSY) {
-    if (++g_rotate_lock_busy_streak < ROT_LOCK_BUSY_LIMIT) {
+    const uint64_t now_ms = monotonic_ms();
+    if (g_rotate_lock_busy_since_ms == 0) {
+      g_rotate_lock_busy_since_ms = now_ms;
+    }
+    ++g_rotate_lock_busy_streak;
+    const bool timed_out =
+        now_ms != 0 && g_rotate_lock_busy_since_ms != 0 &&
+        (now_ms - g_rotate_lock_busy_since_ms) >= ROT_LOCK_WEDGE_MS;
+    if (g_rotate_lock_busy_streak < ROT_LOCK_BUSY_LIMIT || !timed_out) {
       return; /* the peer is already shrinking the file; retry next record */
     }
     /* Not slow — wedged. Rotate unlocked rather than grow without limit, and
      * give the lock another chance on the next rotation. */
     g_rotate_lock_busy_streak = 0;
+    g_rotate_lock_busy_since_ms = 0;
   }
 
-  refresh_file_locked();
-  if (g_fd >= 0 && fstat(g_fd, &st) == 0 && st.st_size >= 0 &&
+  if (refresh_file_locked(&st) && st.st_size >= 0 &&
       (uint64_t)st.st_size + (uint64_t)incoming >= (uint64_t)g_max_bytes) {
     rotate_locked();
   }

@@ -25,7 +25,11 @@
 #include <unistd.h>
 
 #ifndef MSG_NOSIGNAL
+#if defined(__APPLE__)
 #define MSG_NOSIGNAL 0
+#else
+#define MSG_NOSIGNAL 0x20000
+#endif
 #endif
 
 std::atomic_bool is_handler_enabled{true};
@@ -191,6 +195,10 @@ void on_control_tcp_readable(int fd, int64_t, uint16_t flags, void *opaque) {
     }
 
     set_nonblocking_cloexec(client);
+#ifdef SO_NOSIGPIPE
+    const int one = 1;
+    (void)setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
     uint32_t frame[2] = {0, 0};
     if (read_exact_bounded(client, frame, sizeof(frame),
                            kControlTcpRecvTimeoutMs) &&

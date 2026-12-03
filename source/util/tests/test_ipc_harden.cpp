@@ -614,6 +614,55 @@ static int test_ui_thread_rpc_scope_enforces_hard_timeout_ceiling(void) {
   return 0;
 }
 
+namespace {
+onion::IpcServer *g_worker_self_stop_server = nullptr;
+
+void worker_self_stop_handler(onion::IpcClientArgs *client, std::string &,
+                              DaemonCommands cmd) {
+  if (cmd == BREW_KILL_DAEMON) {
+    onion::ipc_reply(client->socket, BREW_RETURN_VALUE, false, "stopping");
+    if (g_worker_self_stop_server) {
+      g_worker_self_stop_server->stop();
+    }
+    return;
+  }
+  onion::ipc_reply(client->socket, BREW_RETURN_VALUE, false, "pong");
+}
+} // namespace
+
+static int test_ipc_server_stop_from_worker_handler_does_not_deadlock(void) {
+  char sock_path[96] = {};
+  std::snprintf(sock_path, sizeof(sock_path), "/tmp/oh_wstop_%d.sock",
+                static_cast<int>(getpid()));
+  (void)unlink(sock_path);
+
+  onion::IpcServer server(sock_path, worker_self_stop_handler,
+                          BREW_RETURN_VALUE, "test-wstop-kq",
+                          /*worker_threads=*/4);
+  g_worker_self_stop_server = &server;
+  TEST_ASSERT_TRUE(server.start());
+  for (int i = 0; i < 100 && !server.is_listening(); ++i)
+    usleep(5 * 1000);
+  TEST_ASSERT_TRUE(server.is_listening());
+
+  IPC_Client client(sock_path, /*util_daemon=*/false, /*recv_timeout_ms=*/2000);
+  const auto t0 = std::chrono::steady_clock::now();
+  client.kill_daemon();
+  for (int i = 0; i < 100 && server.is_running(); ++i)
+    usleep(5 * 1000);
+  TEST_ASSERT_TRUE(!server.is_running());
+
+  /* External stop() reaps thread_ cleanly without hanging. */
+  server.stop();
+  g_worker_self_stop_server = nullptr;
+
+  const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::steady_clock::now() - t0)
+                              .count();
+  TEST_ASSERT_TRUE(elapsed_ms < 1000);
+  return 0;
+}
+
 extern "C" int test_ipc_harden_suite(void) {
   int failures = 0;
   failures += onion_test_run("ipc_json_escape", test_json_escape_quotes_and_slash);
@@ -633,5 +682,8 @@ extern "C" int test_ipc_harden_suite(void) {
   failures += onion_test_run(
       "ipc_ui_thread_rpc_scope_timeout_ceiling",
       test_ui_thread_rpc_scope_enforces_hard_timeout_ceiling);
+  failures += onion_test_run(
+      "ipc_server_stop_from_worker_no_deadlock",
+      test_ipc_server_stop_from_worker_handler_does_not_deadlock);
   return failures;
 }

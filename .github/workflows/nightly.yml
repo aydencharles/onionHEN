@@ -90,7 +90,7 @@ jobs:
       - name: Install host packages
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq "clang-$LLVM_VERSION" "lld-$LLVM_VERSION" "llvm-$LLVM_VERSION" ninja-build cmake pkg-config xz-utils unzip librsvg2-bin
+          sudo apt-get install -y -qq build-essential "clang-$LLVM_VERSION" "lld-$LLVM_VERSION" "llvm-$LLVM_VERSION" ninja-build cmake pkg-config xz-utils unzip librsvg2-bin nasm yasm
           {
             echo "LLVM_CONFIG=/usr/bin/llvm-config-$LLVM_VERSION"
             echo "TOOLCHAIN_DIR=$HOME/toolchain" # outside the checkout, cached below
@@ -158,8 +158,12 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: OnionHEN-nightly
-          path: build/bin/OnionHEN.elf
+          name: OnionHEN-beta3-build
+          path: |
+            build/bin/OnionHEN.elf
+            build/bin/elfldr-ps5.elf
+            build/bin/kstuff.elf
+            build/bin/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 7
 

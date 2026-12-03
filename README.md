@@ -63,7 +63,7 @@ OnionHEN is a practical homebrew stack for jailbroken PS5 consoles.
 
 - **ShellUI Toolbox** — a settings page injected into the PS5 ShellUI
 - **System preparation** — raise privileges, remount filesystems, and block the update partition
-- **fSELF / fPKG** — uses the kstuff you load yourself; OnionHEN does not bundle or start it
+- **fSELF / fPKG** — integrates kstuff-ng v1.02; the bootstrapper loads its embedded payload when needed
 - **Plugin runtime** — discovers, validates, starts, stops, and removes descriptor-bearing plugin ELFs
 - **PS5 FTP server** — available as the optional external `onionHEN-ftpsrv-plugin`
 - **ShadowMount+** — available as the optional external `onionHEN-shadowmountplus-plugin`
@@ -81,8 +81,14 @@ OnionHEN is a practical homebrew stack for jailbroken PS5 consoles.
 - **Shared configuration** — the Toolbox and daemons use one versioned `config.ini`
 
 OnionHEN does not include a kernel exploit. The first hop still needs an
-external `elfldr` on **9021**. After that, OnionHEN starts its own private
-loader on **9020** for later ELF and user-payload launches.
+external `elfldr` on **9021**. The release includes the matching
+`elfldr-ps5.elf`, and embeds kstuff-ng v1.02 for automatic loading. After the
+first hop, OnionHEN starts its own private loader on **9020** for later launches.
+
+
+## 1.0.0-beta3 integration
+
+This release carries forward the upstream 1.0.0-beta2 changes: updated XML game patches and cheats, 120Hz/HFR/VRR controls, the unified file browser and payload manager, experimental SPRX modules, the 4.03 OTA option, and startup, Rest Mode, plugin, and game-overlay stability fixes. It keeps beta2 plugin compatibility (`v0.0.3`) and integrates kstuff-ng v1.02. The previously bundled experimental 11.6 Control Center patch and embedded WebUI remain removed.
 
 <br>
 
@@ -91,13 +97,13 @@ loader on **9020** for later ELF and user-payload launches.
 ### Requirements
 
 1. A jailbroken PS5
-2. An external [PS5 `elfldr`](https://github.com/ps5-payload-dev/elfldr) listening on port **9021** for the first hop
+2. The bundled `elfldr-ps5.elf` listening on port **9021** for the first hop
 
 ### Load OnionHEN
 
-1. Run the kernel exploit and start the external `elfldr` service.
-2. Send `OnionHEN.elf` through the loader your exploit host provides.
-3. Load your own kstuff, then send OnionHEN. If kstuff is not already loaded, OnionHEN stops and shows a notice.
+1. Run the kernel exploit and start the bundled `elfldr-ps5.elf` service.
+2. Send `OnionHEN.elf` through the loader on port 9021.
+3. The bootstrapper loads embedded kstuff-ng v1.02 if it is not already active, then starts OnionHEN.
 4. Open PS5 Settings and enter the OnionHEN Toolbox.
 
 Startup is sequential. After the first hop, OnionHEN uses its own
@@ -107,9 +113,8 @@ Startup is sequential. After the first hop, OnionHEN uses its own
 OnionHEN.elf → bootstrapper → onion_elfldr.elf (:9020) → util.elf → daemon.elf → Toolbox
 ```
 
-External plugins are discovered and started by the daemon. The user loads
-kstuff before OnionHEN. Startup checks with `mprotect` and does not continue
-when that check fails.
+External plugins are discovered and started by the daemon. Startup checks
+kstuff through `mprotect` and continues only when the capability is active.
 
 ### FTP server
 
@@ -126,7 +131,7 @@ ShadowMount+ is provided by the optional external
 [`onionHEN-shadowmountplus-plugin`](https://github.com/OnionBuddies/onionHEN-shadowmountplus-plugin).
 Install its descriptor-bearing ELF under `/data/OnionHEN/plugins/`; the daemon
 then owns discovery, start, stop, replacement, and removal. Its dynamic
-page provides an immediate scan action. The plugin requires your own `kstuff` and keeps
+page provides an immediate scan action. The plugin requires active kstuff and keeps
 its own options under `/data/shadowmount/config.ini`.
 
 ### DPI (network package installer)
@@ -242,7 +247,7 @@ export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
 ```
 
 The script configures the project and builds the embed chain in the required
-order. kstuff is not downloaded or embedded.
+order. kstuff-ng v1.02 is built from the pinned source, embedded, and also staged as `kstuff.elf`.
 
 For the reproducible Docker build:
 
@@ -360,7 +365,7 @@ Firmware-specific package support still needs console validation.
 | Tool | Purpose |
 | --- | --- |
 | [`scripts/daemon_log.py`](scripts/daemon_log.py) | Stream daemon logs; use [`scripts/capture_klog.py`](scripts/capture_klog.py) to capture kernel logs |
-| [`scripts/shutdown_onion.py`](scripts/shutdown_onion.py) | Shut down the OnionHEN userland stack without killing `kstuff` |
+| [`scripts/shutdown_onion.py`](scripts/shutdown_onion.py) | Shut down the OnionHEN userland stack without unloading `kstuff` |
 | [`scripts/sync_dependencies.sh`](scripts/sync_dependencies.sh) | Fetch or build external payload inputs |
 
 <br>
@@ -394,9 +399,9 @@ See [the architecture document](docs/arch.md) for the complete module and IPC ma
 
 # Troubleshooting
 
-1. Before loading OnionHEN, make sure the external `elfldr` is reachable on port **9021**.
+1. Before loading OnionHEN, make sure the bundled `elfldr-ps5.elf` is running on port **9021**.
 2. Make sure the payload was built for this firmware with a complete PS5 Payload SDK.
-3. If the Toolbox does not appear, wait for `util → daemon` to finish and check the logs. Load your own kstuff before OnionHEN.
+3. If the Toolbox does not appear, wait for `util → daemon` to finish and check the logs. Confirm the kstuff capability is active.
 4. When you report a problem, include firmware, exploit host, SDK version, build type, logs, and steps to reproduce.
 
 <br>
@@ -448,7 +453,7 @@ OnionHEN exists because of the PS5 homebrew and reverse-engineering community.
 
 ### Referenced
 
-- [kstuff-lite](https://github.com/EchoStretch/kstuff-lite) — EchoStretch, sleirsgoevy, and contributors; Rest Mode Toolbox recovery follows its SceSysCore `NOTE_EXEC` watch for `NPXS40087` and wait for `libSceNpTrophy.sprx` / `libSceNpTrophy2.sprx`
+- [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) — EchoStretch, sleirsgoevy, and contributors; Rest Mode Toolbox recovery follows its SceSysCore `NOTE_EXEC` watch for `NPXS40087` and wait for `libSceNpTrophy.sprx` / `libSceNpTrophy2.sprx`
 - [ps5-payload-manager](https://github.com/itsplk/ps5-payload-manager) — itsplk; listen-socket rebind after Rest Mode (Unix IPC and TCP accept-fail self-heal) follows this project
 - [HEN-Cheats-Collection](https://github.com/TeeKay87/HEN-Cheats-Collection) — TeeKay87; the community cheat collection downloaded by the built-in cheat sync
 - [PHU Games Tools](https://github.com/ArkSama) — ArkSama; the in-game FPS counter follows PHU Games Tools skip-hook sampling (`/dev/dce` scanout and DMAP reads of `libSceAgcDriver`)
@@ -458,8 +463,8 @@ OnionHEN exists because of the PS5 homebrew and reverse-engineering community.
 ### Used or embedded
 
 - [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) — Prospero toolchain and headers
-- [elfldr](https://github.com/ps5-payload-dev/elfldr) — first-hop loader on port 9021; not shipped in the payload
-- [kstuff-lite](https://github.com/EchoStretch/kstuff-lite) — EchoStretch, sleirsgoevy, and contributors; not bundled, load your own build
+- [elfldr](https://github.com/ps5-payload-dev/elfldr) — first-hop loader on port 9021; built and shipped as `elfldr-ps5.elf`
+- [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) — EchoStretch, sleirsgoevy, and contributors; integrated at v1.02 and auto-loaded when needed
 - [onionHEN-ftpsrv-plugin](https://github.com/OnionBuddies/onionHEN-ftpsrv-plugin) — optional external FTP server plugin based on drakmor/ftpsrv
 - [onionHEN-shadowmountplus-plugin](https://github.com/OnionBuddies/onionHEN-shadowmountplus-plugin) — optional external ShadowMount+ scanner/mounter plugin based on Drakmor's project
 - [libhijacker](https://github.com/astrelsky/libhijacker) — astrelsky; process hijack and kernel R/W

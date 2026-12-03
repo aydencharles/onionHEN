@@ -25,6 +25,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       "lld-${LLVM_VERSION}" \
       "llvm-${LLVM_VERSION}" \
       make \
+      nasm \
+      yasm \
+      nodejs \
+      npm \
+      meson \
       ninja-build \
       passwd \
       pkg-config \

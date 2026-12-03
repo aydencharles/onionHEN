@@ -1040,6 +1040,20 @@ int test_plugin_ui_bridge_client_stoppable_lifecycle() {
   TEST_ASSERT_TRUE(entry && entry->document);
 
   TEST_ASSERT_TRUE(onion::daemon::plugin_ui_bridge::start(broker, registry));
+
+  /* start() launches the listener thread asynchronously. Wait until the
+   * Unix socket is actually registered before starting the reconnecting
+   * client, otherwise its first connect can race the bind and incur the full
+   * one-second retry backoff (the sync assertion below has a one-second cap). */
+  bool daemon_listening = false;
+  for (int i = 0; i < 100; ++i) {
+    if (onion::daemon::plugin_ui_bridge::is_listening()) {
+      daemon_listening = true;
+      break;
+    }
+    usleep(10 * 1000);
+  }
+  TEST_ASSERT_TRUE(daemon_listening);
   TEST_ASSERT_TRUE(onion::shellui::plugin_ui_bridge::start());
 
   bool synced = false;

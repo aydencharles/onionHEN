@@ -4,7 +4,7 @@
 # Phases:
 #   1) configure (prospero-cmake / PS5 payload SDK)
 #   2) build libs + shellui
-#   3) stage external dependencies (kstuff is not bundled)
+#   3) build and stage the pinned first-hop elfldr and kstuff-ng payloads
 #   4) build daemon + util
 #   5) build bootstrapper  (-> bin/bootstrapper.elf + .lzma)
 #   6) build unpacker / OnionHEN.elf   (embeds bootstrapper.elf.lzma)
@@ -78,8 +78,8 @@ Environment:
 Third-party (pinned source under third_party/ + release fallbacks):
   See third_party/README.md and scripts/sync_dependencies.sh
 
-  kstuff is not bundled. Load the user's kstuff before OnionHEN.
-  External elfldr @ 9021 is required for initial bootstrap but is not vendored.
+  kstuff-ng is embedded and auto-loaded when needed. External elfldr @ 9021
+  is built from its pinned submodule for initial bootstrap.
   OnionHEN embeds its private runtime loader as onion_elfldr.elf @ 9020.
 
   Removed: external elfldr.elf (9021), ps5debug, app-dumper, Byepervisor/hen, Discord RPC
@@ -170,6 +170,10 @@ need_cmd() { command -v "$1" >/dev/null 2>&1 || die "missing command: $1"; }
 need_cmd cmake
 need_cmd ninja
 need_cmd python3
+need_cmd git
+need_cmd make
+need_cmd yasm
+need_cmd nasm
 # Python lzma module or lzma/xz CLI required later for bootstrapper packing
 if ! python3 -c 'import lzma' >/dev/null 2>&1 \
    && ! command -v lzma >/dev/null 2>&1 \
@@ -303,6 +307,24 @@ build_targets() {
   cmake --build "${BUILD}" -j"${JOBS}" --target "${targets[@]}"
 }
 
+build_companion_payloads() {
+  local kstuff_source="${ROOT}/third_party/kstuff-ng"
+  local elfldr_source="${ROOT}/third_party/elfldr"
+  [[ -f "${kstuff_source}/Makefile" ]] || die "missing kstuff-ng source; run scripts/sync_dependencies.sh"
+  [[ -f "${elfldr_source}/Makefile" ]] || die "missing elfldr source; run scripts/sync_dependencies.sh"
+  mkdir -p "${BIN}"
+  make -C "${elfldr_source}" clean
+  make -C "${elfldr_source}" -j"${JOBS}" all PS5_PAYLOAD_SDK="${PS5_PAYLOAD_SDK}"
+  [[ -s "${elfldr_source}/elfldr-ps5.elf" ]] || die "elfldr build did not produce elfldr-ps5.elf"
+  cp -f "${elfldr_source}/elfldr-ps5.elf" "${BIN}/elfldr-ps5.elf"
+  make -C "${kstuff_source}" clean
+  make -C "${kstuff_source}" -j"${JOBS}" all PS5_PAYLOAD_SDK="${PS5_PAYLOAD_SDK}"
+  [[ -s "${kstuff_source}/kstuff.elf" ]] || die "kstuff-ng build did not produce kstuff.elf"
+  cp -f "${kstuff_source}/kstuff.elf" "${BIN}/kstuff.elf"
+  chmod 0755 "${BIN}/elfldr-ps5.elf" "${BIN}/kstuff.elf"
+  ok "staged elfldr-ps5.elf and kstuff.elf"
+}
+
 # ---------------------------------------------------------------------------
 # Main pipeline
 # ---------------------------------------------------------------------------
@@ -325,6 +347,8 @@ main() {
     exit 0
   fi
 
+  build_companion_payloads
+
   if [[ "${SKIP_UNPACKER}" -eq 1 ]]; then
     log "Building bootstrapper + packed payload (--skip-unpacker)"
     build_targets bootstrapper_packed
@@ -334,7 +358,7 @@ main() {
   fi
 
   for f in shellui.elf onion_elfldr.elf daemon.elf util.elf \
-           bootstrapper.elf bootstrapper.elf.lzma \
+           kstuff.elf elfldr-ps5.elf bootstrapper.elf bootstrapper.elf.lzma \
            bootstrapper.elf.lzma.size bootstrapper.elf.sha1; do
     [[ -f "${BIN}/${f}" ]] || die "missing expected artifact: ${BIN}/${f}"
   done
@@ -349,6 +373,11 @@ main() {
   echo "Artifacts in ${BIN}:"
   ls -lah "${BIN}" 2>/dev/null || true
   echo
+  if [[ "${SKIP_UNPACKER}" -eq 0 ]]; then
+    (cd "${BIN}" && sha256sum OnionHEN.elf elfldr-ps5.elf kstuff.elf > SHA256SUMS.txt)
+  else
+    (cd "${BIN}" && sha256sum elfldr-ps5.elf kstuff.elf > SHA256SUMS.txt)
+  fi
   ok "done"
 }
 

@@ -43,6 +43,13 @@
   `6db944372cfe8b7d50328ed4bd47c8cae6917821fb30f20004e7f85c673fe00a`）。
   `4.00`、`4.02` 也与它们一致。这些版本使用旧 RNPS JavaScript bundle，
   不是 Hermes HBC，共用一个 legacy HomeUI profile。
+- `4.03` 的 **OTA** `NPXS40002`（`NPXS40002.mnt_OTA.bin`）是另一份 legacy
+  bundle，不要和上面这条共用：payload size `0x152750`、整文件 SHA-256
+  `ca2deb5158e1fc0ae95b86622b777c402a3df862d53ffea91ae494a7b45ab1b6`
+  （file size `0x153270`）。它与 4.00-4.51 `/system_ex` 版本同为
+  4x minified 形态，因此复用 `kLegacy4xSourceStrategy`，只是 offsets
+  整体前移几十到三百多字节，单独一条 `4.03 OTA NPXS40002 legacy HomeUI`
+  profile 即可。这与 `5.50` OTA、`13.600.007` OTA 需要单独 profile 的情况同源。
 - `5.00`、`5.02` 的 `NPXS40002.bin` 完全一致，payload size 为
   `0x17a690`，SHA-256 为
   `a0be894ce20f2769f43715b0ac75c135d9d0811d6d26d061d311671505b3d66f`；

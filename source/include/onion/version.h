@@ -2,7 +2,7 @@
 
 /* Fallback for non-CMake tooling; PS5 builds shadow this with a generated file. */
 #ifndef ONIONHEN_VERSION
-#define ONIONHEN_VERSION "dirty-unknown"
+#define ONIONHEN_VERSION "unversioned"
 #endif
 
 #ifndef ONIONHEN_AUTHOR

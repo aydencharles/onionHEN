@@ -6,6 +6,8 @@ find_program(GIT_EXECUTABLE git)
 
 set(_git_clean FALSE)
 set(_git_tag "")
+set(_git_base_tag "")
+set(_git_branch "")
 set(_git_sha "unknown")
 
 function(_onion_pick_first_git_tag _out_var)
@@ -56,6 +58,33 @@ if(GIT_EXECUTABLE)
   endif()
 
   execute_process(
+    COMMAND "${GIT_EXECUTABLE}" -C "${REPO_ROOT}" describe --tags
+            --abbrev=0 --match "v[0-9]*" --match "V[0-9]*" --match "[0-9]*"
+    RESULT_VARIABLE _base_tag_result
+    OUTPUT_VARIABLE _git_base_tag
+    ERROR_QUIET
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+  )
+  if(NOT _base_tag_result EQUAL 0)
+    set(_git_base_tag "")
+  endif()
+
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" -C "${REPO_ROOT}" branch --show-current
+    RESULT_VARIABLE _branch_result
+    OUTPUT_VARIABLE _git_branch
+    ERROR_QUIET
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+  )
+  if(NOT _branch_result EQUAL 0 OR _git_branch STREQUAL "")
+    if(DEFINED ENV{GITHUB_REF_NAME} AND NOT "$ENV{GITHUB_REF_NAME}" STREQUAL "")
+      set(_git_branch "$ENV{GITHUB_REF_NAME}")
+    else()
+      set(_git_branch "detached")
+    endif()
+  endif()
+
+  execute_process(
     COMMAND "${GIT_EXECUTABLE}" -C "${REPO_ROOT}" rev-parse --short=4 HEAD
     RESULT_VARIABLE _sha_result
     OUTPUT_VARIABLE _git_sha
@@ -74,7 +103,11 @@ if(_git_clean AND NOT _git_tag STREQUAL "")
     set(_version "v${_git_tag}")
   endif()
 else()
-  set(_version "dirty-${_git_sha}")
+  if(NOT _git_base_tag STREQUAL "")
+    set(_version "${_git_base_tag}-${_git_branch}+${_git_sha}")
+  else()
+    set(_version "${_git_branch}+${_git_sha}")
+  endif()
 endif()
 
 # Keep the generated value safe inside both a C string and notification JSON.

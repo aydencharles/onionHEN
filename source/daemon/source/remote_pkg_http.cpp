@@ -26,6 +26,7 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
 #include <string>
@@ -40,15 +41,30 @@ namespace onion::daemon::remote_pkg_http {
 namespace {
 
 constexpr const char *kPkgStageDir = "/data/OnionHEN/pkgs";
-constexpr size_t kIoBufBytes = 256 * 1024;
+constexpr size_t kIoBufBytes = 1024 * 1024;
 constexpr size_t kMaxHeaderBytes = 16 * 1024;
 constexpr size_t kMaxApiBodyBytes = 1024 * 1024;
 constexpr size_t kMaxTextEditBytes = 512 * 1024;
+constexpr int kMaxActiveConns = 16;
 
 std::atomic<bool> g_running{false};
 std::atomic<int> g_listen_fd{-1};
+std::atomic<int> g_active_conns{0};
 pthread_t g_thread{};
 bool g_thread_started = false;
+
+void tune_socket(int s) {
+  int yes = 1;
+  (void)setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
+  int buf_sz = static_cast<int>(kIoBufBytes);
+  (void)setsockopt(s, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof(buf_sz));
+  (void)setsockopt(s, SOL_SOCKET, SO_SNDBUF, &buf_sz, sizeof(buf_sz));
+  struct timeval tv {};
+  tv.tv_sec = 30;
+  tv.tv_usec = 0;
+  (void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  (void)setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+}
 
 const char kIndexHtml[] = R"HTML(<!DOCTYPE html>
 <html lang="en">
@@ -851,6 +867,14 @@ bool download_http_pkg(const std::string &url, const std::string &dest_path,
     err_out = "Invalid HTTP response";
     return false;
   }
+  const size_t sp = hdr.find(' ');
+  const int http_status =
+      sp != std::string::npos ? std::atoi(hdr.c_str() + sp + 1) : 0;
+  if (http_status != 200 && http_status != 206) {
+    close(s);
+    err_out = "HTTP status " + std::to_string(http_status);
+    return false;
+  }
   const size_t body_off = body_start + 4;
   (void)mkdir(kPkgStageDir, 0777);
   const int fd =
@@ -1219,6 +1243,16 @@ void handle_client(int fd) {
   if (method == "POST" && path == "/api/upload") {
     const std::string name = sanitize_pkg_name(query_param(query, "name"));
     const bool do_install = query_param(query, "install") != "0";
+    if (content_len > 0) {
+      struct statvfs sv {};
+      if (statvfs("/data", &sv) == 0) {
+        const uint64_t avail = static_cast<uint64_t>(sv.f_bavail) * sv.f_frsize;
+        if (content_len > avail) {
+          send_json(fd, 507, "{\"ok\":false,\"message\":\"Not enough free space on /data\"}");
+          return;
+        }
+      }
+    }
     const std::string dest = std::string(kPkgStageDir) + "/" + name;
     (void)mkdir(kPkgStageDir, 0777);
     if (!stream_upload_to_file(fd, req, body_off, content_len, dest)) {
@@ -1386,6 +1420,15 @@ void handle_client(int fd) {
   send_json(fd, 404, "{\"ok\":false,\"message\":\"Not found\"}");
 }
 
+void *client_worker(void *arg) {
+  const int cfd = static_cast<int>(reinterpret_cast<intptr_t>(arg));
+  tune_socket(cfd);
+  handle_client(cfd);
+  close(cfd);
+  g_active_conns.fetch_sub(1, std::memory_order_acq_rel);
+  return nullptr;
+}
+
 void *server_loop(void *) {
   while (g_running.load(std::memory_order_acquire)) {
     const int lfd = g_listen_fd.load(std::memory_order_acquire);
@@ -1398,8 +1441,24 @@ void *server_loop(void *) {
     const int cfd = accept(lfd, nullptr, nullptr);
     if (cfd < 0)
       continue;
-    handle_client(cfd);
-    close(cfd);
+    if (g_active_conns.load(std::memory_order_acquire) >= kMaxActiveConns) {
+      send_json(cfd, 503, "{\"ok\":false,\"message\":\"Server busy\"}");
+      close(cfd);
+      continue;
+    }
+    g_active_conns.fetch_add(1, std::memory_order_acq_rel);
+    pthread_t ct{};
+    pthread_attr_t attr{};
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&ct, &attr, client_worker,
+                       reinterpret_cast<void *>(static_cast<intptr_t>(cfd))) != 0) {
+      g_active_conns.fetch_sub(1, std::memory_order_acq_rel);
+      tune_socket(cfd);
+      handle_client(cfd);
+      close(cfd);
+    }
+    pthread_attr_destroy(&attr);
   }
   return nullptr;
 }

@@ -256,6 +256,8 @@ SyncStatus Ps5HttpTransport::perform(
   curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
   curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 3L);
   curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+  curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 128L * 1024L);
+  curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
   const size_t ca_bundle_size = static_cast<size_t>(
       reinterpret_cast<uintptr_t>(onion_curl_ca_bundle_end) -
       reinterpret_cast<uintptr_t>(onion_curl_ca_bundle_start));

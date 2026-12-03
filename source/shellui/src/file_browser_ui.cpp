@@ -84,10 +84,28 @@ std::vector<RootLocation> discover_storage_roots() {
     }
   }
 
-  if (pkg_search_path_exists("/mnt/ext0")) {
-    roots.push_back({toolbox_i18n::tr("file_browser.root.external"),
-                     "/mnt/ext0", pkg_search_path_shellui_view("/mnt/ext0"),
-                     false, 0});
+  for (int usb_idx = 0; usb_idx <= 7; ++usb_idx) {
+    if (g_usb_devices.contains(usb_idx))
+      continue;
+    const std::string sys_usb = "/mnt/usb" + std::to_string(usb_idx);
+    if (pkg_search_path_exists(sys_usb)) {
+      roots.push_back({toolbox_i18n::format("file_browser.usb_root_fmt",
+                                            usb_idx),
+                       sys_usb, pkg_search_path_shellui_view(sys_usb), false,
+                       0});
+    }
+  }
+
+  for (int ext_idx = 0; ext_idx <= 3; ++ext_idx) {
+    const std::string sys_ext = "/mnt/ext" + std::to_string(ext_idx);
+    if (pkg_search_path_exists(sys_ext)) {
+      std::string label = toolbox_i18n::tr("file_browser.root.external");
+      if (ext_idx > 0) {
+        label += " (" + std::to_string(ext_idx) + ")";
+      }
+      roots.push_back({std::move(label), sys_ext,
+                       pkg_search_path_shellui_view(sys_ext), false, 0});
+    }
   }
 
   return roots;

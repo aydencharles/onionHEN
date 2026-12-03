@@ -482,6 +482,22 @@ bool is_listening() {
   return g_listener.load(std::memory_order_acquire) >= 0;
 }
 
+bool install_pkg(const std::string &system_pkg_path) {
+  if (system_pkg_path.empty())
+    return false;
+  std::lock_guard<std::mutex> send_lock(g_send_mutex);
+  const int client = g_client.load(std::memory_order_acquire);
+  if (client < 0)
+    return false;
+  std::vector<uint8_t> payload(system_pkg_path.begin(), system_pkg_path.end());
+  if (!send_message_locked(client, plugin_bridge::MessageType::InstallPkg,
+                           payload)) {
+    (void)shutdown(client, SHUT_RDWR);
+    return false;
+  }
+  return true;
+}
+
 plugin_session::EventSource &event_source() { return g_events; }
 
 } // namespace onion::daemon::plugin_ui_bridge

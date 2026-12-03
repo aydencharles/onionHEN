@@ -21,6 +21,7 @@ inline constexpr uint32_t kUiEventAbiVersion = 1;
 enum class MessageType : uint16_t {
   Snapshot = 1,
   Action = 2,
+  InstallPkg = 3,
 };
 
 struct FrameHeader {

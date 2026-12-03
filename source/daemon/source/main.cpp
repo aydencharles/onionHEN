@@ -21,6 +21,7 @@ along with this program; see the file COPYING. If not, see
 #include <onion/proc_query.h>
 #include <onion/platform.h>
 #include "daemon_ops.hpp"
+#include "remote_pkg_http.hpp"
 #include <stdio.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -182,6 +183,9 @@ bool start_daemon_services() {
 
   if (!fps_sampler_start())
     LOG_WARN("[daemon] FPS sampler service failed to start");
+
+  if (!onion::daemon::remote_pkg_http::start())
+    LOG_WARN("[daemon] Remote PKG Web UI failed to start");
 
   return true;
 }

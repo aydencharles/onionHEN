@@ -2,6 +2,7 @@
 
 #include <onion/plugin_session.hpp>
 #include <onion/plugin_ui.hpp>
+#include <string>
 
 namespace onion::daemon::plugin_ui_bridge {
 
@@ -9,6 +10,7 @@ bool start(plugin_ui::ProtocolBroker &broker, plugin_ui::Registry &registry);
 void stop();
 void restart();
 bool is_listening();
+bool install_pkg(const std::string &system_pkg_path);
 plugin_session::EventSource &event_source();
 
 /**

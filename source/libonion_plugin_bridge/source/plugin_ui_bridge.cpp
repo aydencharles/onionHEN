@@ -76,7 +76,8 @@ bool encode_frame_header(const FrameHeader &header,
                          std::span<uint8_t, kFrameHeaderSize> out) {
   if (header.payload_size > kMaxPayloadSize ||
       (header.type != MessageType::Snapshot &&
-       header.type != MessageType::Action))
+       header.type != MessageType::Action &&
+       header.type != MessageType::InstallPkg))
     return false;
   onion::wire::FrameHeader wire_hdr{};
   wire_hdr.channel = onion::wire::Channel::PluginBridge;
@@ -98,7 +99,9 @@ bool decode_frame_header(std::span<const uint8_t, kFrameHeaderSize> encoded,
     return false;
   out.type = static_cast<MessageType>(wire_hdr.command);
   out.payload_size = wire_hdr.payload_size;
-  return out.type == MessageType::Snapshot || out.type == MessageType::Action;
+  return out.type == MessageType::Snapshot ||
+         out.type == MessageType::Action ||
+         out.type == MessageType::InstallPkg;
 }
 
 bool encode_snapshot(const plugin_ui::RegistrySnapshot &snapshot,

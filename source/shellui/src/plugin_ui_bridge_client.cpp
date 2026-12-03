@@ -1,6 +1,9 @@
 #include "plugin_ui_bridge_client.hpp"
 
 #include "dynamic_ui_runtime.hpp"
+#include "hooked_funcs.hpp"
+#include "ipc.hpp"
+#include "pkg_installer.hpp"
 
 #include <onion/ipc_server.hpp>
 #include <onion/log.h>
@@ -108,7 +111,8 @@ bool receive_snapshots(int socket) {
 
     onion::plugin_bridge::FrameHeader header;
     if (!onion::plugin_bridge::decode_frame_header(header_bytes, header) ||
-        header.type != onion::plugin_bridge::MessageType::Snapshot)
+        (header.type != onion::plugin_bridge::MessageType::Snapshot &&
+         header.type != onion::plugin_bridge::MessageType::InstallPkg))
       return false;
 
     std::vector<uint8_t> payload(header.payload_size);
@@ -120,6 +124,23 @@ bool receive_snapshots(int socket) {
 
     if (!g_running.load(std::memory_order_acquire))
       return false;
+
+    if (header.type == onion::plugin_bridge::MessageType::InstallPkg) {
+      std::string sys_path(payload.begin(), payload.end());
+      const std::string sh_path = pkg_search_path_shellui_view(sys_path);
+      const std::size_t slash = sys_path.find_last_of('/');
+      const std::string name =
+          slash == std::string::npos ? sys_path : sys_path.substr(slash + 1);
+      const PkgInstallerResult res = install_pkg_file(sys_path, sh_path, name);
+      if (res.started) {
+        notify("notify.file_browser.pkg_install_started_fmt", name.c_str());
+      } else {
+        LOG_WARN("[plugin-bridge] remote PKG install failed path=%s rc=%d",
+                 sys_path.c_str(), res.error_code);
+        notify("notify.file_browser.import_failed_fmt", name.c_str());
+      }
+      continue;
+    }
 
     plugin_ui::RegistrySnapshot snapshot;
     std::string error;

@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <dirent.h>
+#include <mutex>
 #include <string_view>
 #include <sys/stat.h>
 
@@ -190,6 +191,9 @@ PkgInstallerResult install_pkg_file(const std::string &system_path,
   struct stat st {};
   if (::stat(shellui_path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
     return {false, errno ? -errno : -ENOENT, name};
+
+  static std::mutex g_install_mutex;
+  std::lock_guard<std::mutex> lock(g_install_mutex);
 
   const int init_rc = resolve_appinst_api();
   if (init_rc != 0)

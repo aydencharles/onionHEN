@@ -133,7 +133,7 @@ bool receive_snapshots(int socket) {
           slash == std::string::npos ? sys_path : sys_path.substr(slash + 1);
       const PkgInstallerResult res = install_pkg_file(sys_path, sh_path, name);
       if (res.started) {
-        notify("notify.file_browser.pkg_install_started_fmt", name.c_str());
+        notify("notify.pkg.install_started_fmt", name.c_str());
       } else {
         LOG_WARN("[plugin-bridge] remote PKG install failed path=%s rc=%d",
                  sys_path.c_str(), res.error_code);

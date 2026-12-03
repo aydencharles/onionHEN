@@ -482,6 +482,10 @@ bool is_listening() {
   return g_listener.load(std::memory_order_acquire) >= 0;
 }
 
+bool is_client_connected() {
+  return g_client.load(std::memory_order_acquire) >= 0;
+}
+
 bool install_pkg(const std::string &system_pkg_path) {
   if (system_pkg_path.empty())
     return false;

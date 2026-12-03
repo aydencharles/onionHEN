@@ -352,11 +352,14 @@ async function refresh(){
     if(!d.pkgs.length){list.innerHTML='<div class="sub">No staged .pkg files in /data/OnionHEN/pkgs</div>';return;}
     for(const p of d.pkgs){
       const el=document.createElement("div");el.className="item";
-      el.innerHTML=`<div><div class="name">${p.name}</div><div class="meta">${fmtBytes(p.size)} • ${p.path}</div></div>
-      <div class="row"><button class="btn" style="padding:7px 11px;font-size:12px">Install</button>
-      <button class="btn danger" style="padding:7px 11px;font-size:12px">Del</button></div>`;
-      el.querySelector(".btn").onclick=()=>installPkg(p.path);
-      el.querySelector(".btn.danger").onclick=()=>deletePkg(p.path);
+      const info=document.createElement("div");
+      const nm=document.createElement("div");nm.className="name";nm.textContent=p.name;
+      const mt=document.createElement("div");mt.className="meta";mt.textContent=fmtBytes(p.size)+" • "+p.path;
+      info.append(nm,mt);
+      const act=document.createElement("div");act.className="row";
+      const ib=document.createElement("button");ib.className="btn";ib.style.cssText="padding:7px 11px;font-size:12px";ib.textContent="Install";ib.onclick=()=>installPkg(p.path);
+      const db=document.createElement("button");db.className="btn danger";db.style.cssText="padding:7px 11px;font-size:12px";db.textContent="Del";db.onclick=()=>deletePkg(p.path);
+      act.append(ib,db);el.append(info,act);
       list.appendChild(el);
     }
   }catch(e){$("bridgeState").textContent="Err";}
@@ -655,7 +658,7 @@ void handle_info(int fd) {
   json += "\"diskFree\":" + std::to_string(disk_free) + ",";
   json += "\"diskTotal\":" + std::to_string(disk_total) + ",";
   json += std::string("\"shelluiConnected\":") +
-          (plugin_ui_bridge::is_listening() ? "true" : "false") + ",";
+          (plugin_ui_bridge::is_client_connected() ? "true" : "false") + ",";
   json += "\"cfg\":{";
   json += "\"enable_fan_speed\":" +
           std::string(cfg.enable_fan_speed ? "true" : "false") + ",";
@@ -677,7 +680,13 @@ void handle_info(int fd) {
     struct dirent *de = nullptr;
     while ((de = readdir(dir)) != nullptr) {
       const std::string name = de->d_name;
-      if (name.size() < 5 || name.front() == '.')
+      if (name.size() < 5 || name == "." || name == "..")
+        continue;
+      const size_t ext_off = name.size() - 4;
+      if (std::tolower(static_cast<unsigned char>(name[ext_off])) != '.' ||
+          std::tolower(static_cast<unsigned char>(name[ext_off + 1])) != 'p' ||
+          std::tolower(static_cast<unsigned char>(name[ext_off + 2])) != 'k' ||
+          std::tolower(static_cast<unsigned char>(name[ext_off + 3])) != 'g')
         continue;
       const std::string full = std::string(kPkgStageDir) + "/" + name;
       struct stat st {};
@@ -862,9 +871,10 @@ void handle_client(int fd) {
   if (method == "POST" && path == "/api/config") {
     bool fan_en = false;
     int fan_t = 65;
+    bool fan_ok = true;
     if (extract_json_bool(body, "enable_fan_speed", fan_en) &&
         extract_json_int(body, "fan_threshold", fan_t)) {
-      (void)commit_fan_settings(fan_en, fan_t);
+      fan_ok = commit_fan_settings(fan_en, fan_t);
     }
     std::vector<onion::SettingsKeyValue> kvs;
     bool b = false;
@@ -876,7 +886,7 @@ void handle_client(int fd) {
       kvs.push_back({"overlay_enabled", b ? "1" : "0"});
     if (extract_json_bool(body, "app_jailbreak_enabled", b))
       kvs.push_back({"app_jailbreak_enabled", b ? "1" : "0"});
-    const bool ok = kvs.empty() || update_settings_kv(kvs);
+    const bool ok = fan_ok && (kvs.empty() || update_settings_kv(kvs));
     send_json(fd, ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
     return;
   }

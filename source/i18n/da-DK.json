@@ -420,8 +420,10 @@
         "file_browser.action.import_cheat": "Importér til snydekoder",
         "file_browser.confirm.import_cheat_fmt": "Importér %s til snydekodebiblioteket?",
         "file_browser.confirm.replace_cheat_fmt": "%s findes allerede i snydekodebiblioteket. Erstat?",
-        "display.force_120hz": "Force 120Hz output",
-        "display.force_120hz.sub": "Unlock HFR/VRR attributes and force 120Hz VideoOut on game launch · Credit: illusionyy (ps-patch-system)",
+        "display.unlock_hfr_vrr": "Lås HFR/VRR-attributter op",
+        "display.unlock_hfr_vrr.sub": "Låser HFR- og VRR-appattributter op · Kredit: illusionyy (ps-patch-system)",
+        "display.force_120hz": "Tving 120Hz-udgang",
+        "display.force_120hz.sub": "Tvinger 120Hz-videoudgang ved spilstart (de fleste spil kræver også \"Lås HFR/VRR-attributter op\") · Kredit: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

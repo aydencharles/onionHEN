@@ -65,7 +65,7 @@ void apply_daemon_settings_locked(const onion::Settings &previous,
           onion::app_jailbreak::SettingsSyncAction::None) {
     app_jailbreak_set_enabled(s.app_jailbreak_enabled);
   }
-  onion::daemon::force_120hz::sync_settings(s.force_120hz);
+  onion::daemon::force_120hz::sync_settings(s.unlock_hfr_vrr);
 
   if (sync_fan_hardware) {
     if (s.enable_fan_speed) {

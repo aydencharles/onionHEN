@@ -420,8 +420,10 @@
         "file_browser.action.import_cheat": "Nhập vào thư viện Cheat",
         "file_browser.confirm.import_cheat_fmt": "Nhập %s vào thư viện Cheat?",
         "file_browser.confirm.replace_cheat_fmt": "%s đã có trong thư viện Cheat. Thay thế?",
-        "display.force_120hz": "Force 120Hz output",
-        "display.force_120hz.sub": "Unlock HFR/VRR attributes and force 120Hz VideoOut on game launch · Credit: illusionyy (ps-patch-system)",
+        "display.unlock_hfr_vrr": "Mở khóa thuộc tính HFR/VRR",
+        "display.unlock_hfr_vrr.sub": "Mở khóa thuộc tính ứng dụng cho HFR và VRR · Tác giả: illusionyy (ps-patch-system)",
+        "display.force_120hz": "Ép xuất 120Hz",
+        "display.force_120hz.sub": "Ép xuất hình 120Hz khi khởi chạy game (hầu hết game cũng cần bật \"Mở khóa thuộc tính HFR/VRR\") · Tác giả: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

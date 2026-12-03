@@ -420,8 +420,10 @@
         "file_browser.action.import_cheat": "Importera till fusk",
         "file_browser.confirm.import_cheat_fmt": "Importera %s till fuskbiblioteket?",
         "file_browser.confirm.replace_cheat_fmt": "%s finns redan i fuskbiblioteket. Ersätt?",
-        "display.force_120hz": "Force 120Hz output",
-        "display.force_120hz.sub": "Unlock HFR/VRR attributes and force 120Hz VideoOut on game launch · Credit: illusionyy (ps-patch-system)",
+        "display.unlock_hfr_vrr": "Lås upp HFR/VRR-attribut",
+        "display.unlock_hfr_vrr.sub": "Låser upp appattribut för HFR och VRR · Tack till: illusionyy (ps-patch-system)",
+        "display.force_120hz": "Tvinga 120 Hz-utdata",
+        "display.force_120hz.sub": "Tvingar 120 Hz videoutgång vid spelstart (de flesta spel kräver även \"Lås upp HFR/VRR-attribut\") · Tack till: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

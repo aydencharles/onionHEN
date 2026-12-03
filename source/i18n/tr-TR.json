@@ -420,8 +420,10 @@
         "file_browser.action.import_cheat": "Hilelere aktar",
         "file_browser.confirm.import_cheat_fmt": "%s hile kitaplığına aktarılsın mı?",
         "file_browser.confirm.replace_cheat_fmt": "%s hile kitaplığında zaten var. Değiştirilsin mi?",
-        "display.force_120hz": "Force 120Hz output",
-        "display.force_120hz.sub": "Unlock HFR/VRR attributes and force 120Hz VideoOut on game launch · Credit: illusionyy (ps-patch-system)",
+        "display.unlock_hfr_vrr": "HFR/VRR özniteliklerini aç",
+        "display.unlock_hfr_vrr.sub": "Uygulamalar için HFR ve VRR özniteliklerini açar · Katkı: illusionyy (ps-patch-system)",
+        "display.force_120hz": "120Hz çıkışı zorla",
+        "display.force_120hz.sub": "Oyun başlatıldığında 120Hz video çıkışını zorlar (çoğunlukla \"HFR/VRR özniteliklerini aç\" da gerekir) · Katkı: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

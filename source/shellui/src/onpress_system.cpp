@@ -110,6 +110,16 @@ static OnPressResult id_custom_game_opts(OnPressContext &ctx) {
   return OnPressResult::Handled;
 }
 
+static OnPressResult id_unlock_hfr_vrr(OnPressContext &ctx) {
+  const bool enabled = value_as_int(ctx);
+  if (enabled == ctx.pending.unlock_hfr_vrr) {
+    return OnPressResult::EarlyReturn;
+  }
+  ctx.pending.unlock_hfr_vrr = enabled;
+  LOG_INFO("Unlock HFR/VRR attributes: %s", enabled ? "enabled" : "disabled");
+  return OnPressResult::Handled;
+}
+
 static OnPressResult id_force_120hz(OnPressContext &ctx) {
   const bool enabled = value_as_int(ctx);
   if (enabled == ctx.pending.force_120hz) {
@@ -248,6 +258,7 @@ static const OnPressExactEntry kExact[] = {
     {"id_app_jailbreak_enabled", id_app_jailbreak_enabled},
     {"id_debug_jb", id_debug_jb},
     {"id_custom_game_opts", id_custom_game_opts},
+    {"id_unlock_hfr_vrr", id_unlock_hfr_vrr},
     {"id_force_120hz", id_force_120hz},
     {"id_ui_lang", id_ui_lang},
     {"id_rest_1", id_rest_1},

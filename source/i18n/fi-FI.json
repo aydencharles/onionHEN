@@ -420,8 +420,10 @@
         "file_browser.action.import_cheat": "Tuo huijauksiin",
         "file_browser.confirm.import_cheat_fmt": "Tuodaanko %s huijauskirjastoon?",
         "file_browser.confirm.replace_cheat_fmt": "%s on jo huijauskirjastossa. Korvataanko?",
-        "display.force_120hz": "Force 120Hz output",
-        "display.force_120hz.sub": "Unlock HFR/VRR attributes and force 120Hz VideoOut on game launch · Credit: illusionyy (ps-patch-system)",
+        "display.unlock_hfr_vrr": "Avaa HFR/VRR-ominaisuudet",
+        "display.unlock_hfr_vrr.sub": "Avaa sovellusten HFR- ja VRR-attribuutit · Tekijä: illusionyy (ps-patch-system)",
+        "display.force_120hz": "Pakota 120 Hz -lähtö",
+        "display.force_120hz.sub": "Pakottaa 120 Hz -videolähdön pelin käynnistyessä (useimmat pelit vaativat myös \"Avaa HFR/VRR-ominaisuudet\") · Tekijä: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

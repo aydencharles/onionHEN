@@ -420,8 +420,10 @@
         "file_browser.action.import_cheat": "Εισαγωγή στα cheats",
         "file_browser.confirm.import_cheat_fmt": "Εισαγωγή του %s στη βιβλιοθήκη cheats;",
         "file_browser.confirm.replace_cheat_fmt": "Το %s υπάρχει ήδη στη βιβλιοθήκη cheats. Αντικατάσταση;",
-        "display.force_120hz": "Force 120Hz output",
-        "display.force_120hz.sub": "Unlock HFR/VRR attributes and force 120Hz VideoOut on game launch · Credit: illusionyy (ps-patch-system)",
+        "display.unlock_hfr_vrr": "Ξεκλείδωμα ιδιοτήτων HFR/VRR",
+        "display.unlock_hfr_vrr.sub": "Ξεκλειδώνει τις ιδιότητες εφαρμογής HFR και VRR · Δημιουργός: illusionyy (ps-patch-system)",
+        "display.force_120hz": "Επιβολή εξόδου 120 Hz",
+        "display.force_120hz.sub": "Επιβάλλει έξοδο 120 Hz κατά την εκκίνηση παιχνιδιού (συνήθως απαιτεί και «Ξεκλείδωμα ιδιοτήτων HFR/VRR») · Δημιουργός: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

@@ -420,8 +420,10 @@
         "file_browser.action.import_cheat": "Importovat do cheatů",
         "file_browser.confirm.import_cheat_fmt": "Importovat %s do knihovny cheatů?",
         "file_browser.confirm.replace_cheat_fmt": "%s již v knihovně cheatů existuje. Nahradit?",
-        "display.force_120hz": "Force 120Hz output",
-        "display.force_120hz.sub": "Unlock HFR/VRR attributes and force 120Hz VideoOut on game launch · Credit: illusionyy (ps-patch-system)",
+        "display.unlock_hfr_vrr": "Odemknout atributy HFR/VRR",
+        "display.unlock_hfr_vrr.sub": "Odemkne atributy aplikací pro vysokou obnovovací frekvenci (HFR) a VRR · Autor: illusionyy (ps-patch-system)",
+        "display.force_120hz": "Vynutit výstup 120 Hz",
+        "display.force_120hz.sub": "Vynutí 120Hz výstup videa při spuštění hry (většinou vyžaduje i «Odemknout atributy HFR/VRR») · Autor: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

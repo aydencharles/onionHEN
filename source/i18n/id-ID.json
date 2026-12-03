@@ -420,8 +420,10 @@
         "file_browser.action.import_cheat": "Impor ke Cheat",
         "file_browser.confirm.import_cheat_fmt": "Impor %s ke pustaka Cheat?",
         "file_browser.confirm.replace_cheat_fmt": "%s sudah ada di pustaka Cheat. Ganti?",
-        "display.force_120hz": "Force 120Hz output",
-        "display.force_120hz.sub": "Unlock HFR/VRR attributes and force 120Hz VideoOut on game launch · Credit: illusionyy (ps-patch-system)",
+        "display.unlock_hfr_vrr": "Buka atribut HFR/VRR",
+        "display.unlock_hfr_vrr.sub": "Membuka atribut aplikasi HFR dan VRR · Kredit: illusionyy (ps-patch-system)",
+        "display.force_120hz": "Paksa output 120Hz",
+        "display.force_120hz.sub": "Memaksa output VideoOut 120Hz saat game diluncurkan (umumnya juga memerlukan \"Buka atribut HFR/VRR\") · Kredit: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

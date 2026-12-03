@@ -90,6 +90,7 @@ static int test_defaults_and_serialize_keys(void) {
   TEST_ASSERT_TRUE(text.find("[kstuff]\n") == std::string::npos);
   TEST_ASSERT_TRUE(text.find("autoload=") == std::string::npos);
   TEST_ASSERT_TRUE(text.find("[display]\n") != std::string::npos);
+  TEST_ASSERT_TRUE(text.find("unlock_hfr_vrr=false") != std::string::npos);
   TEST_ASSERT_TRUE(text.find("force_120hz=false") != std::string::npos);
   return 0;
 }
@@ -147,6 +148,7 @@ static int test_full_schema_roundtrip(void) {
   in.debug_app_jb_msg = true;
   in.display_tids = true;
   in.onionhen_game_opts = false;
+  in.unlock_hfr_vrr = true;
   in.force_120hz = true;
   in.rest_mode_delay_seconds = 15;
   in.enable_fan_speed = true;
@@ -187,6 +189,7 @@ static int test_full_schema_roundtrip(void) {
   TEST_ASSERT_TRUE(out.debug_app_jb_msg == in.debug_app_jb_msg);
   TEST_ASSERT_TRUE(out.display_tids == in.display_tids);
   TEST_ASSERT_TRUE(out.onionhen_game_opts == in.onionhen_game_opts);
+  TEST_ASSERT_TRUE(out.unlock_hfr_vrr == in.unlock_hfr_vrr);
   TEST_ASSERT_TRUE(out.force_120hz == in.force_120hz);
   TEST_ASSERT_EQ_U64(in.rest_mode_delay_seconds, out.rest_mode_delay_seconds);
   TEST_ASSERT_TRUE(out.enable_fan_speed == in.enable_fan_speed);
@@ -246,6 +249,7 @@ static int test_partial_ini_keeps_defaults(void) {
   TEST_ASSERT_TRUE(out.overlay_enabled);
   TEST_ASSERT_TRUE(out.overlay_background);
   TEST_ASSERT_TRUE(out.app_jailbreak_enabled);
+  TEST_ASSERT_TRUE(!out.unlock_hfr_vrr);
   TEST_ASSERT_TRUE(!out.force_120hz);
   TEST_ASSERT_EQ_U64(10, out.rest_mode_delay_seconds);
   TEST_ASSERT_EQ_INT(onion::kCheatsMirrorAuto, out.cheats_mirror);
@@ -483,11 +487,12 @@ static int test_diff_and_patch_preserves_external_edits(void) {
   /* ShellUI holds an older baseline without the user's FTP allowlist edit. */
   onion::Settings ui_before{};
   onion::Settings ui_after = ui_before;
+  ui_after.unlock_hfr_vrr = true;
   ui_after.force_120hz = true;
   onion::overlay_move_metric(ui_after.overlay_order, onion::kOverlayMetricFan, 1);
 
   const auto diff = onion::settings_diff_kv(ui_before, ui_after);
-  TEST_ASSERT_EQ_U64(2, diff.size());
+  TEST_ASSERT_EQ_U64(3, diff.size());
 
   /* Meanwhile on disk, the user edited exact_title_ids via FTP. */
   onion::Settings disk_state{};
@@ -496,6 +501,7 @@ static int test_diff_and_patch_preserves_external_edits(void) {
   disk_state.fan_threshold = 63;
 
   TEST_ASSERT_TRUE(onion::settings_apply_kv_pairs(&disk_state, diff));
+  TEST_ASSERT_TRUE(disk_state.unlock_hfr_vrr);
   TEST_ASSERT_TRUE(disk_state.force_120hz);
   TEST_ASSERT_EQ_INT(onion::kOverlayMetricFan, disk_state.overlay_order[0]);
   TEST_ASSERT_EQ_U64(1, disk_state.app_jailbreak_allowlist.exact_title_id_count);

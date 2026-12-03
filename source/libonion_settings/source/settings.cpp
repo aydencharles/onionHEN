@@ -822,6 +822,8 @@ void apply_doc_fields(const IniDoc *parser, Settings *out) {
   out->onionhen_game_opts =
       parse_bool(ini_get(parser, "game_menu.show_onionhen_options"),
                  out->onionhen_game_opts);
+  out->unlock_hfr_vrr = parse_bool(ini_get(parser, "display.unlock_hfr_vrr"),
+                                   out->unlock_hfr_vrr);
   out->force_120hz =
       parse_bool(ini_get(parser, "display.force_120hz"), out->force_120hz);
   out->rest_mode_delay_seconds = static_cast<uint64_t>(parse_int_range(
@@ -911,6 +913,7 @@ bool is_known_settings_key(std::string_view k) {
       "logging.max_bytes",
       "home_screen.show_title_ids",
       "game_menu.show_onionhen_options",
+      "display.unlock_hfr_vrr",
       "display.force_120hz",
       "rest_mode.resume_reinject_delay_seconds",
       "cheats.mirror",
@@ -1076,7 +1079,10 @@ std::string settings_serialize(const Settings &in) {
   b += "show_onionhen_options=" + bool_text(in.onionhen_game_opts) + "\n";
   b += "\n";
   b += "[display]\n";
-  b += "# force_120hz unlocks 120Hz/VRR app attributes and forces 120Hz VideoOut.\n";
+  b += "# unlock_hfr_vrr unlocks HFR/VRR app attributes in SceShellCore.\n";
+  b += "# Available values: true, false\n";
+  b += "unlock_hfr_vrr=" + bool_text(in.unlock_hfr_vrr) + "\n";
+  b += "# force_120hz hooks game VideoOut calls to force 120Hz output.\n";
   b += "# Based on ps-patch-system by illusionyy.\n";
   b += "# Available values: true, false\n";
   b += "force_120hz=" + bool_text(in.force_120hz) + "\n";
@@ -1306,6 +1312,8 @@ std::vector<SettingsKeyValue> settings_diff_kv(const Settings &before,
     push("home_screen.show_title_ids", bool_text(after.display_tids));
   if (before.onionhen_game_opts != after.onionhen_game_opts)
     push("game_menu.show_onionhen_options", bool_text(after.onionhen_game_opts));
+  if (before.unlock_hfr_vrr != after.unlock_hfr_vrr)
+    push("display.unlock_hfr_vrr", bool_text(after.unlock_hfr_vrr));
   if (before.force_120hz != after.force_120hz)
     push("display.force_120hz", bool_text(after.force_120hz));
   if (before.rest_mode_delay_seconds != after.rest_mode_delay_seconds)

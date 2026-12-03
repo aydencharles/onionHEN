@@ -420,8 +420,10 @@
         "file_browser.action.import_cheat": "Імпортувати в чіти",
         "file_browser.confirm.import_cheat_fmt": "Імпортувати %s до бібліотеки чітів?",
         "file_browser.confirm.replace_cheat_fmt": "%s вже є у бібліотеці чітів. Замінити?",
-        "display.force_120hz": "Force 120Hz output",
-        "display.force_120hz.sub": "Unlock HFR/VRR attributes and force 120Hz VideoOut on game launch · Credit: illusionyy (ps-patch-system)",
+        "display.unlock_hfr_vrr": "Розблокувати атрибути HFR/VRR",
+        "display.unlock_hfr_vrr.sub": "Розблоковує атрибути застосунків для високої частоти кадрів (HFR) і VRR · Автор: illusionyy (ps-patch-system)",
+        "display.force_120hz": "Примусово 120 Гц",
+        "display.force_120hz.sub": "Примусово вмикає вивід 120 Гц під час запуску гри (зазвичай також потрібно «Розблокувати атрибути HFR/VRR») · Автор: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

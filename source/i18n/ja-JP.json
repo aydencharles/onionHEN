@@ -420,8 +420,10 @@
         "file_browser.action.import_cheat": "チートへインポート",
         "file_browser.confirm.import_cheat_fmt": "%s をチートライブラリへインポートしますか？",
         "file_browser.confirm.replace_cheat_fmt": "チートライブラリに %s が既にあります。上書きしますか？",
+        "display.unlock_hfr_vrr": "HFR/VRR 属性をロック解除",
+        "display.unlock_hfr_vrr.sub": "高リフレッシュレート（HFR）と VRR のアプリ属性をロック解除します · 作者: illusionyy (ps-patch-system)",
         "display.force_120hz": "120Hz 出力を強制",
-        "display.force_120hz.sub": "HFR/VRR 属性を解放し、ゲーム起動時に 120Hz VideoOut を強制します · 作者: illusionyy (ps-patch-system)",
+        "display.force_120hz.sub": "ゲーム起動時に 120Hz 出力を強制します（通常「HFR/VRR 属性をロック解除」も必要）· 作者: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "120Hz 強制出力 (ps-patch-system) — 原作者: illusionyy（OnionHEN 独自機能ではありません）— https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

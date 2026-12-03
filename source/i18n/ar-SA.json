@@ -420,8 +420,10 @@
         "file_browser.action.import_cheat": "استيراد إلى الغش",
         "file_browser.confirm.import_cheat_fmt": "استيراد %s إلى مكتبة الغش؟",
         "file_browser.confirm.replace_cheat_fmt": "%s موجود بالفعل في مكتبة الغش. هل تريد استبداله؟",
-        "display.force_120hz": "Force 120Hz output",
-        "display.force_120hz.sub": "Unlock HFR/VRR attributes and force 120Hz VideoOut on game launch · Credit: illusionyy (ps-patch-system)",
+        "display.unlock_hfr_vrr": "فتح سمات HFR/VRR",
+        "display.unlock_hfr_vrr.sub": "فتح سمات معدل الإطارات العالي (HFR) وVRR للتطبيقات · الشكر للمطور: illusionyy (ps-patch-system)",
+        "display.force_120hz": "فرض إخراج 120 هرتز",
+        "display.force_120hz.sub": "فرض إخراج الفيديو بتردد 120 هرتز عند تشغيل الألعاب (يتطلب غالبًا تفعيل «فتح سمات HFR/VRR») · الشكر للمطور: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

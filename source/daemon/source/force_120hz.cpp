@@ -1101,23 +1101,23 @@ GamePatchAttemptResult try_hook_game_process(pid_t pid,
 
 } // namespace
 
-void init(uint32_t fw_major, bool enabled) {
+void init(uint32_t fw_major, bool unlock_hfr_vrr) {
   std::lock_guard<std::mutex> lock(g_state_mutex);
   g_fw_major = fw_major;
   g_initialized = true;
   g_shellcore_fail_notified = false;
-  if (enabled)
+  if (unlock_hfr_vrr)
     (void)ensure_shellcore_patch_locked(true);
 }
 
-void sync_settings(bool enabled) {
+void sync_settings(bool unlock_hfr_vrr) {
   std::lock_guard<std::mutex> lock(g_state_mutex);
   if (!g_initialized)
     return;
   g_shellcore_fail_notified = false;
-  if (!enabled && g_shellcore_stub_va == 0)
+  if (!unlock_hfr_vrr && g_shellcore_stub_va == 0)
     return;
-  (void)ensure_shellcore_patch_locked(enabled);
+  (void)ensure_shellcore_patch_locked(unlock_hfr_vrr);
 }
 
 bool want_game_hooks(std::string_view title_id) {
@@ -1163,7 +1163,7 @@ apply_game_hooks_locked(pid_t pid, const std::string &title_id,
       }
     }
     state.generation = live_gen;
-    if (g_initialized)
+    if (g_initialized && g_settings.snapshot().unlock_hfr_vrr)
       (void)ensure_shellcore_patch_locked(true);
   }
 

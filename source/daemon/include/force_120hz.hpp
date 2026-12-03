@@ -15,8 +15,8 @@
 
 namespace onion::daemon::force_120hz {
 
-void init(uint32_t fw_major, bool enabled);
-void sync_settings(bool enabled);
+void init(uint32_t fw_major, bool unlock_hfr_vrr);
+void sync_settings(bool unlock_hfr_vrr);
 bool want_game_hooks(std::string_view title_id);
 bool is_videoout_mapped(pid_t pid);
 onion::target::Force120HzStageResult

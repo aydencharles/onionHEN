@@ -420,8 +420,10 @@
         "file_browser.action.import_cheat": "นำเข้าไปยังสูตรโกง",
         "file_browser.confirm.import_cheat_fmt": "นำเข้า %s ไปยังคลังสูตรโกงหรือไม่?",
         "file_browser.confirm.replace_cheat_fmt": "มี %s อยู่ในคลังสูตรโกงแล้ว ต้องการแทนที่หรือไม่?",
-        "display.force_120hz": "Force 120Hz output",
-        "display.force_120hz.sub": "Unlock HFR/VRR attributes and force 120Hz VideoOut on game launch · Credit: illusionyy (ps-patch-system)",
+        "display.unlock_hfr_vrr": "ปลดล็อกคุณสมบัติ HFR/VRR",
+        "display.unlock_hfr_vrr.sub": "ปลดล็อกคุณสมบัติแอปสำหรับ HFR และ VRR · เครดิต: illusionyy (ps-patch-system)",
+        "display.force_120hz": "บังคับเอาต์พุต 120Hz",
+        "display.force_120hz.sub": "บังคับส่งออกภาพ 120Hz เมื่อเปิดเกม (เกมส่วนใหญ่ต้องเปิด \"ปลดล็อกคุณสมบัติ HFR/VRR\" ด้วย) · เครดิต: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

@@ -420,8 +420,10 @@
         "file_browser.action.import_cheat": "Importa nei trucchi",
         "file_browser.confirm.import_cheat_fmt": "Importare %s nella libreria dei trucchi?",
         "file_browser.confirm.replace_cheat_fmt": "%s è già presente nella libreria dei trucchi. Sostituirlo?",
+        "display.unlock_hfr_vrr": "Sblocca attributi HFR/VRR",
+        "display.unlock_hfr_vrr.sub": "Sblocca gli attributi delle app per HFR e VRR · Crediti: illusionyy (ps-patch-system)",
         "display.force_120hz": "Forza uscita 120 Hz",
-        "display.force_120hz.sub": "Sblocca gli attributi HFR/VRR e forza VideoOut a 120 Hz all'avvio del gioco · Crediti: illusionyy (ps-patch-system)",
+        "display.force_120hz.sub": "Forza l’uscita VideoOut a 120 Hz all’avvio del gioco (di solito richiede anche «Sblocca attributi HFR/VRR») · Crediti: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Uscita 120 Hz forzata (ps-patch-system) — di illusionyy (non originale di OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

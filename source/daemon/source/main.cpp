@@ -287,7 +287,7 @@ int main() {
   const bool toolbox_only = (fw_ver >= 0x10000);
   is_800 = (fw_ver >= 0x800);
   onion::daemon::force_120hz::init(static_cast<uint32_t>(fw_ver),
-                                   g_settings.snapshot().force_120hz);
+                                   g_settings.snapshot().unlock_hfr_vrr);
 
   /* Drop any stale FPS-overlay ready flag from older builds/configs. */
   onion_ready_clear(ONION_FLAG_FPS_OVERLAY);

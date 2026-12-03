@@ -33,7 +33,8 @@ onion::target::BigAppPipelineCallbacks make_pipeline_callbacks() {
   };
   cb.is_videoout_mapped = force_120hz::is_videoout_mapped;
   cb.apply_force_120hz_locked = [](const onion::target::TargetIdentity &id) {
-    return force_120hz::apply_game_hooks_locked(id.pid, id.title_id);
+    return force_120hz::apply_game_hooks_locked(id.pid, id.title_id,
+                                                id.generation);
   };
   cb.step_launch_patches = target_runtime::step_launch_patches;
   cb.finalize_launch_patches = target_runtime::finalize_launch_patches;

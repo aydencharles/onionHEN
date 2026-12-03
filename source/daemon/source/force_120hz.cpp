@@ -3,9 +3,10 @@
  * Forced 120Hz output runtime:
  *   1. SceShellCore getAppInfoFromDB hook enabling ATTRIBUTE3.kHFR and
  *      ATTRIBUTE3.kVRR so non-HFR games pass sceVideoOutIsOutputSupported(15).
- *   2. Per-game inline prologue hooks on libSceVideoOut.sprx
- *      (sceVideoOutOpen / sceVideoOutRegisterBuffers) and Uncharted Nathan Drake
- *      Collection cutscene frame-rate fix on libSceVideodec2.sprx.
+ *   2. Per-game GOT/import-pointer hooks on modules calling
+ *      libSceVideoOut.sprx (sceVideoOutOpen / sceVideoOutRegisterBuffers) and
+ *      Uncharted Nathan Drake Collection cutscene frame-rate fix on
+ *      libSceVideodec2.sprx, leaving shared system .sprx .text untouched.
  *
  * Mechanism and signatures based on ps-patch-system by illusionyy
  * (https://github.com/illusionyy/ps-patch-system).
@@ -14,11 +15,10 @@
 #include "force_120hz.hpp"
 #include "globalconf.hpp"
 
-#include <onion/hde64.h>
 #include <onion/log.h>
+#include <onion/notify.h>
 #include <onion/proc_dmap.h>
 #include <onion/proc_query.h>
-#include <onion/x64_relocator.h>
 
 #include <onion/rtld_inspector.hpp>
 
@@ -32,6 +32,7 @@ extern "C" {
 #include <atomic>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
 #include <climits>
 #include <cstdint>
 #include <cstring>
@@ -43,7 +44,7 @@ extern "C" {
 #include <string_view>
 #include <sys/mman.h>
 #include <unistd.h>
-#include <unordered_set>
+#include <unordered_map>
 #include <vector>
 
 namespace onion::daemon::force_120hz {
@@ -53,9 +54,7 @@ constexpr int kProtRx = PROT_READ | PROT_EXEC;
 constexpr int kProtRwx = PROT_READ | PROT_WRITE | PROT_EXEC;
 constexpr uintptr_t kPageMask = 0xFFFull;
 constexpr size_t kPageSize = 0x1000u;
-constexpr size_t kMinInlineHookBytes = 14;
-constexpr size_t kPrologueReadBytes = 32;
-constexpr size_t kScanChunkBytes = 8192;
+constexpr size_t kScanChunkBytes = 65536;
 
 constexpr uint32_t kShellCoreMagic = 0x3032314Fu; // "O120"
 constexpr size_t kShellCoreOrigFnOffset = 0x50;
@@ -64,7 +63,6 @@ constexpr size_t kShellCoreAttr3Offset = 0x5C;
 constexpr size_t kShellCoreIs4ArgOffset = 0x60;
 constexpr size_t kShellCoreMagicOffset = 0x64;
 
-constexpr uint32_t kVideoOutMagic = 0x30323156u; // "V120"
 constexpr size_t kVoHookOpenOffset = 0x00;
 constexpr size_t kVoHookRegBufOffset = 0x6A;
 constexpr size_t kVoHookVdecCreateOffset = 0xB7;
@@ -76,7 +74,8 @@ constexpr size_t kVoConfigureOutputOffset = 0x188;
 constexpr size_t kVoSetFlipRateOffset = 0x190;
 constexpr size_t kVoOrigVdecCreateOffset = 0x198;
 constexpr size_t kVoOrigVdecDeleteOffset = 0x1A0;
-constexpr size_t kVoMagicOffset = 0x1B0;
+constexpr size_t kVoHookRegBuf2Offset = 0x1B4;
+constexpr size_t kVoOrigRegBuf2Offset = 0x208;
 
 // clang-format off
 constexpr uint8_t kShellCoreStubTemplate[104] = {
@@ -89,7 +88,7 @@ constexpr uint8_t kShellCoreStubTemplate[104] = {
   0x00, 0x00, 0x00, 0x00, 0x4f, 0x31, 0x32, 0x30,
 };
 
-constexpr uint8_t kVideoOutStubTemplate[436] = {
+constexpr uint8_t kVideoOutStubTemplate[528] = {
   0x53, 0xff, 0x15, 0x69, 0x01, 0x00, 0x00, 0x89, 0xc3, 0x85, 0xdb, 0x78, 0x07, 0x89, 0xdf, 0xe8,
   0x04, 0x00, 0x00, 0x00, 0x89, 0xd8, 0x5b, 0xc3, 0x53, 0x89, 0xfb, 0x83, 0x3d, 0x8a, 0x01, 0x00,
   0x00, 0x00, 0x74, 0x08, 0x39, 0x1d, 0x7e, 0x01, 0x00, 0x00, 0x74, 0x3c, 0x89, 0x1d, 0x76, 0x01,
@@ -118,6 +117,13 @@ constexpr uint8_t kVideoOutStubTemplate[436] = {
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
   0x56, 0x31, 0x32, 0x30,
+  // 0x1b4: hook_regbuf2 (calls set120hz(rdi) then jumps to [0x208])
+  0x48, 0x83, 0xec, 0x38, 0x48, 0x89, 0x3c, 0x24, 0x48, 0x89, 0x74, 0x24, 0x08, 0x48, 0x89, 0x54,
+  0x24, 0x10, 0x48, 0x89, 0x4c, 0x24, 0x18, 0x4c, 0x89, 0x44, 0x24, 0x20, 0x4c, 0x89, 0x4c, 0x24,
+  0x28, 0xe8, 0x3e, 0xfe, 0xff, 0xff, 0x48, 0x8b, 0x3c, 0x24, 0x48, 0x8b, 0x74, 0x24, 0x08, 0x48,
+  0x8b, 0x54, 0x24, 0x10, 0x48, 0x8b, 0x4c, 0x24, 0x18, 0x4c, 0x8b, 0x44, 0x24, 0x20, 0x4c, 0x8b,
+  0x4c, 0x24, 0x28, 0x48, 0x83, 0xc4, 0x38, 0xff, 0x25, 0x07, 0x00, 0x00, 0x00, 0x90, 0x90, 0x90,
+  0x90, 0x90, 0x90, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 // clang-format on
 
@@ -206,14 +212,22 @@ bool ranges_overlap(uintptr_t a_start, size_t a_len, uintptr_t b_start,
   return a_start < b_end && b_start < a_end;
 }
 
-bool va_mapped(pid_t pid, uintptr_t va) {
-  if (va == 0)
+bool va_mapped_range(pid_t pid, uintptr_t va, size_t len) {
+  if (va == 0 || len == 0)
     return false;
   struct onion_proc_dmap_ctx ctx {};
   if (onion_proc_dmap_init(pid, &ctx) != 0)
     return false;
-  uint64_t phys = 0;
-  return onion_proc_translate(&ctx, va, &phys, nullptr) == 0;
+  const uintptr_t first_page = page_align_down(va);
+  const uintptr_t last_page = page_align_down(va + len - 1);
+  for (uintptr_t page = first_page;; page += kPageSize) {
+    uint64_t phys = 0;
+    if (onion_proc_translate(&ctx, page, &phys, nullptr) != 0)
+      return false;
+    if (page >= last_page)
+      break;
+  }
+  return true;
 }
 
 bool read_proc_mem(pid_t pid, uintptr_t va, void *dst, size_t len) {
@@ -240,35 +254,135 @@ int mprotect_range(pid_t pid, uintptr_t va, size_t len, int prot) {
   return kernel_mprotect(pid, base, span, prot);
 }
 
-uintptr_t scan_proc_pattern(pid_t pid, uintptr_t start, size_t size,
-                            const char *pattern_str, size_t hit_offset) {
-  std::vector<PatternByte> pattern;
-  if (!parse_pattern(pattern_str, pattern) || size < pattern.size())
-    return 0;
+class CachedDmapReader {
+public:
+  explicit CachedDmapReader(pid_t pid) : pid_(pid) {
+    dmap_ok_ = (onion_proc_dmap_init(pid, &ctx_) == 0);
+  }
 
-  const size_t pat_len = pattern.size();
-  const size_t step = kScanChunkBytes;
-  std::vector<uint8_t> buf(step + pat_len - 1);
+  bool read_contiguous(uintptr_t va, void *dst, size_t max_len,
+                       size_t &read_out, size_t &skip_out) const {
+    read_out = 0;
+    const size_t to_page_end = kPageSize - static_cast<size_t>(va & kPageMask);
+    skip_out = std::min(to_page_end, max_len);
+    if (max_len == 0)
+      return true;
+    if (dmap_ok_) {
+      uint64_t phys = 0;
+      uint64_t phys_limit = 0;
+      if (onion_proc_translate(&ctx_, va, &phys, &phys_limit) != 0)
+        return false;
+      const uint64_t avail = phys_limit > phys ? (phys_limit - phys) : 0;
+      const size_t chunk = std::min(max_len, static_cast<size_t>(avail));
+      if (chunk == 0 ||
+          onion_proc_copyout_phys(&ctx_, phys, dst, chunk) != 0) {
+        return false;
+      }
+      read_out = chunk;
+      return true;
+    }
+    const size_t chunk = std::min(to_page_end, max_len);
+    if (mdbg_copyout(pid_, static_cast<intptr_t>(va), dst, chunk) != 0)
+      return false;
+    read_out = chunk;
+    return true;
+  }
 
-  for (size_t off = 0; off + pat_len <= size; off += step) {
-    const size_t chunk = std::min(buf.size(), size - off);
-    if (chunk < pat_len)
-      break;
-    if (!read_proc_mem(pid, start + off, buf.data(), chunk))
+private:
+  pid_t pid_ = -1;
+  onion_proc_dmap_ctx ctx_{};
+  bool dmap_ok_ = false;
+};
+
+struct CompiledPattern {
+  std::vector<PatternByte> bytes;
+  size_t hit_offset = 0;
+  bool is_4arg = false;
+};
+
+bool scan_shellcore_patterns(pid_t pid, uintptr_t start, size_t size,
+                             uint32_t fw_major, uintptr_t &call_site_out,
+                             bool &is_4arg_out) {
+  call_site_out = 0;
+  is_4arg_out = false;
+
+  // Check the current firmware's expected pattern first, but scan memory once.
+  std::array<size_t, 5> order = {0, 1, 2, 3, 4};
+  if (fw_major >= 0x1200u)
+    order = {4, 3, 2, 0, 1};
+  else if (fw_major >= 0x1100u)
+    order = {3, 4, 2, 0, 1};
+  else if (fw_major >= 0x900u)
+    order = {2, 3, 4, 0, 1};
+  else if (fw_major == 0x700u)
+    order = {1, 0, 2, 3, 4};
+
+  std::vector<CompiledPattern> compiled;
+  compiled.reserve(order.size());
+  size_t max_pat_len = 0;
+  for (size_t idx : order) {
+    CompiledPattern cp;
+    if (!parse_pattern(kPs5ShellCorePatterns[idx].pattern, cp.bytes))
       continue;
-    for (size_t i = 0; i + pat_len <= chunk; ++i) {
-      bool matched = true;
-      for (size_t j = 0; j < pat_len; ++j) {
-        if (!pattern[j].wildcard && buf[i + j] != pattern[j].value) {
-          matched = false;
-          break;
+    cp.hit_offset = kPs5ShellCorePatterns[idx].offset;
+    cp.is_4arg = kPs5ShellCorePatterns[idx].is_4arg;
+    max_pat_len = std::max(max_pat_len, cp.bytes.size());
+    compiled.push_back(std::move(cp));
+  }
+  if (compiled.empty() || size < max_pat_len)
+    return false;
+
+  const size_t overlap = max_pat_len > 1 ? max_pat_len - 1 : 0;
+  std::vector<uint8_t> buf(kScanChunkBytes + overlap);
+  CachedDmapReader reader(pid);
+
+  size_t off = 0;
+  size_t carry = 0;
+  while (off < size) {
+    const size_t to_read = std::min(kScanChunkBytes, size - off);
+    size_t got = 0;
+    size_t skip = 0;
+    if (!reader.read_contiguous(start + off, buf.data() + carry, to_read, got,
+                                skip)) {
+      carry = 0;
+      off += skip > 0 ? skip : kPageSize;
+      continue;
+    }
+
+    const size_t total = carry + got;
+    const uintptr_t window_base = start + off - carry;
+    for (const auto &cp : compiled) {
+      const size_t pat_len = cp.bytes.size();
+      if (total < pat_len)
+        continue;
+      const size_t limit = total - pat_len;
+      for (size_t i = 0; i <= limit; ++i) {
+        if (!cp.bytes[0].wildcard && buf[i] != cp.bytes[0].value)
+          continue;
+        bool matched = true;
+        for (size_t j = 1; j < pat_len; ++j) {
+          if (!cp.bytes[j].wildcard && buf[i + j] != cp.bytes[j].value) {
+            matched = false;
+            break;
+          }
+        }
+        if (matched) {
+          call_site_out = window_base + i + cp.hit_offset;
+          is_4arg_out = cp.is_4arg;
+          return true;
         }
       }
-      if (matched)
-        return start + off + i + hit_offset;
     }
+
+    if (overlap > 0 && total >= overlap) {
+      std::memmove(buf.data(), buf.data() + total - overlap, overlap);
+      carry = overlap;
+    } else {
+      carry = 0;
+    }
+    off += got;
   }
-  return 0;
+  return false;
 }
 
 uintptr_t resolve_module_export(pid_t pid, uint32_t handle,
@@ -321,184 +435,137 @@ pid_t find_shellcore_pid() {
   return pid;
 }
 
-size_t measure_usable_prologue(const uint8_t *code, size_t max_bytes) {
-  size_t off = 0;
-  while (off < max_bytes) {
-    if (code[off] == 0xC3u || code[off] == 0xC2u || code[off] == 0xCCu)
-      break;
-    hde64s hs{};
-    const uint32_t n = hde64_disasm(code + off, &hs);
-    if (n == 0 || (hs.flags & F_ERROR))
-      break;
-    off += n;
-  }
-  return off;
-}
-
-std::string format_hex_bytes(const uint8_t *buf, size_t n) {
-  static constexpr char kHex[] = "0123456789abcdef";
-  std::string out;
-  out.reserve(n * 3);
-  for (size_t i = 0; i < n; ++i) {
-    if (i > 0)
-      out.push_back(' ');
-    out.push_back(kHex[(buf[i] >> 4) & 0xFu]);
-    out.push_back(kHex[buf[i] & 0xFu]);
-  }
-  return out;
-}
-
-enum class HookMode {
-  None,
-  Jmp5,
-  Jmp14,
-  GotPtr,
-};
-
-const char *hook_mode_name(HookMode mode) {
-  switch (mode) {
-  case HookMode::Jmp5:
-    return "jmp5";
-  case HookMode::Jmp14:
-    return "jmp14";
-  case HookMode::GotPtr:
-    return "got";
-  case HookMode::None:
-  default:
-    return "none";
-  }
-}
-
-struct InlineHookSpec {
-  const char *name = "";
-  uintptr_t fn_va = 0;
+struct GotSlotTarget {
+  uintptr_t symbol_va = 0;
   uintptr_t hook_va = 0;
-  uintptr_t tramp_va = 0;
-  size_t orig_slot_offset = 0;
-  HookMode mode = HookMode::None;
-  std::array<uint8_t, ONION_X64_TRAMPOLINE_CAPACITY> tramp_bytes{};
-  size_t tramp_size = 0;
+  size_t *hits_out = nullptr;
 };
 
-size_t patch_got_pointers_for_symbol(
+struct GotSlotPatch {
+  uintptr_t slot_va = 0;
+  uintptr_t hook_va = 0;
+};
+
+constexpr size_t kDataHeadScanLimit = 512u * 1024u;
+
+size_t scan_section_range_for_targets(
+    const CachedDmapReader &reader, uintptr_t range_start, size_t range_len,
+    const std::vector<GotSlotTarget> &targets, std::vector<uint8_t> &buf,
+    bool stop_on_bss_hole, std::vector<GotSlotPatch> &slots_out) {
+  constexpr size_t kPtrSize = sizeof(uint64_t);
+  if (range_start == 0 || range_len < kPtrSize)
+    return 0;
+
+  size_t found = 0;
+  size_t off = 0;
+  size_t unmapped_pages = 0;
+  while (off + kPtrSize <= range_len) {
+    const uintptr_t addr = range_start + off;
+    const size_t to_read = std::min(kScanChunkBytes, range_len - off);
+    size_t got = 0;
+    size_t skip = 0;
+    if (!reader.read_contiguous(addr, buf.data(), to_read, got, skip)) {
+      off += skip > 0 ? skip : kPageSize;
+      ++unmapped_pages;
+      if (stop_on_bss_hole && off >= 64u * 1024u && unmapped_pages >= 8u)
+        break;
+      continue;
+    }
+    unmapped_pages = 0;
+    const size_t aligned_got =
+        ((addr & (kPtrSize - 1)) == 0) ? (got & ~(kPtrSize - 1)) : got;
+    const size_t step = ((addr & (kPtrSize - 1)) == 0) ? kPtrSize : 1;
+    for (size_t i = 0; i + kPtrSize <= aligned_got; i += step) {
+      uint64_t cur = 0;
+      std::memcpy(&cur, buf.data() + i, sizeof(cur));
+      for (const auto &t : targets) {
+        if (cur == t.symbol_va) {
+          slots_out.push_back({addr + i, t.hook_va});
+          if (t.hits_out != nullptr)
+            ++(*t.hits_out);
+          ++found;
+        }
+      }
+    }
+    off += (aligned_got > 0) ? aligned_got : got;
+  }
+  return found;
+}
+
+size_t collect_got_slots_batch(
     pid_t pid, std::vector<onion::rtld::LoadedModule> &all_modules,
-    bool &modules_loaded, uint32_t exclude_handle, uintptr_t symbol_va,
-    uintptr_t hook_va) {
-  if (symbol_va == 0 || hook_va == 0)
+    bool &modules_loaded, uint32_t exclude_handle,
+    const std::vector<GotSlotTarget> &targets,
+    std::vector<GotSlotPatch> &slots_out, int64_t *enum_ms_out = nullptr) {
+  std::vector<GotSlotTarget> active;
+  active.reserve(targets.size());
+  for (const auto &t : targets) {
+    if (t.symbol_va != 0 && t.hook_va != 0)
+      active.push_back(t);
+  }
+  if (active.empty())
     return 0;
   if (!modules_loaded) {
+    const auto enum_t0 = std::chrono::steady_clock::now();
     (void)onion::rtld::enumerate_modules(pid, all_modules);
+    if (enum_ms_out != nullptr) {
+      *enum_ms_out = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now() - enum_t0)
+                         .count();
+    }
     modules_loaded = true;
   }
-  size_t patched = 0;
-  std::vector<uint8_t> buf(kScanChunkBytes);
-  const uint64_t needle = symbol_va;
-  const uint64_t replacement = hook_va;
 
+  const CachedDmapReader reader(pid);
+  std::vector<uint8_t> buf(kScanChunkBytes);
+  size_t hits = 0;
+
+  // Tier 1: RelRo sections (no .bss) + first 512KB of Data sections (.got.plt).
   for (const auto &mod : all_modules) {
     if (mod.handle == exclude_handle)
       continue;
     for (const auto &sec : mod.sections) {
-      if (!sec.is_writable_got_candidate())
-        continue;
-      const uintptr_t sec_start = sec.start;
-      const size_t sec_len = sec.length;
-      if (sec_start == 0 || sec_len < sizeof(needle))
-        continue;
-
-      for (size_t off = 0; off + sizeof(needle) <= sec_len;
-           off += kScanChunkBytes) {
-        const size_t chunk = std::min(kScanChunkBytes, sec_len - off);
-        if (chunk < sizeof(needle))
-          break;
-        if (!read_proc_mem(pid, sec_start + off, buf.data(), chunk))
-          continue;
-        for (size_t i = 0; i + sizeof(needle) <= chunk; i += sizeof(needle)) {
-          uint64_t cur = 0;
-          std::memcpy(&cur, buf.data() + i, sizeof(cur));
-          if (cur != needle)
-            continue;
-          const uintptr_t slot_va = sec_start + off + i;
-          (void)mprotect_range(pid, slot_va, sizeof(replacement), kProtRwx);
-          if (write_proc_mem(pid, slot_va, &replacement, sizeof(replacement)))
-            ++patched;
-        }
+      if (sec.kind == onion::rtld::SectionKind::RelRo) {
+        hits += scan_section_range_for_targets(reader, sec.start, sec.length,
+                                               active, buf, false, slots_out);
+      } else if (sec.kind == onion::rtld::SectionKind::Data) {
+        const size_t head_len = std::min(sec.length, kDataHeadScanLimit);
+        hits += scan_section_range_for_targets(reader, sec.start, head_len,
+                                               active, buf, true, slots_out);
       }
     }
   }
-  return patched;
-}
+  if (hits > 0)
+    return hits;
 
-bool prepare_hook_spec(pid_t pid,
-                       std::vector<onion::rtld::LoadedModule> &all_modules,
-                       bool &modules_loaded, uint32_t sym_handle,
-                       InlineHookSpec &spec) {
-  if (spec.fn_va == 0 || spec.hook_va == 0)
-    return false;
-
-  if (mprotect_range(pid, spec.fn_va, kPrologueReadBytes, kProtRwx) != 0) {
-    LOG_WARN("[120hz] mprotect(RWX) failed for %s @0x%llx errno=%d",
-             spec.name, static_cast<unsigned long long>(spec.fn_va), errno);
-    return false;
-  }
-
-  uint8_t prologue[kPrologueReadBytes]{};
-  if (!read_proc_mem(pid, spec.fn_va, prologue, sizeof(prologue))) {
-    LOG_WARN("[120hz] failed reading prologue for %s @0x%llx", spec.name,
-             static_cast<unsigned long long>(spec.fn_va));
-    return false;
-  }
-
-  // Already hooked with ff 25 00000000.
-  static constexpr uint8_t kAbsJmpPrefix[6] = {0xFF, 0x25, 0, 0, 0, 0};
-  if (std::memcmp(prologue, kAbsJmpPrefix, sizeof(kAbsJmpPrefix)) == 0) {
-    LOG_WARN("[120hz] %s already appears hooked @0x%llx", spec.name,
-             static_cast<unsigned long long>(spec.fn_va));
-    return false;
-  }
-
-  const size_t usable = measure_usable_prologue(prologue, sizeof(prologue));
-  const int64_t rel5 =
-      static_cast<int64_t>(spec.hook_va) - static_cast<int64_t>(spec.fn_va + 5);
-  const bool rel5_fits = (rel5 >= INT32_MIN && rel5 <= INT32_MAX);
-
-  size_t min_patch = 0;
-  if (spec.tramp_va != 0 && usable >= 5 && rel5_fits) {
-    min_patch = 5;
-    spec.mode = HookMode::Jmp5;
-  } else if (spec.tramp_va != 0 && usable >= kMinInlineHookBytes) {
-    min_patch = kMinInlineHookBytes;
-    spec.mode = HookMode::Jmp14;
-  }
-
-  if (min_patch != 0) {
-    onion_x64_relocate_result res{};
-    if (onion_x64_relocate(prologue, spec.fn_va, spec.tramp_bytes.data(),
-                           spec.tramp_va, min_patch, spec.tramp_bytes.size(),
-                           &res)) {
-      spec.tramp_size = res.trampoline_size;
-      return true;
+  // Tier 2: Remainder of Data sections beyond 512KB.
+  for (const auto &mod : all_modules) {
+    if (mod.handle == exclude_handle)
+      continue;
+    for (const auto &sec : mod.sections) {
+      if (sec.kind == onion::rtld::SectionKind::Data &&
+          sec.length > kDataHeadScanLimit) {
+        hits += scan_section_range_for_targets(
+            reader, sec.start + kDataHeadScanLimit,
+            sec.length - kDataHeadScanLimit, active, buf, false, slots_out);
+      }
     }
-    LOG_WARN("[120hz] relocate failed for %s (%s) err=%s off=%zu bytes=[%s]",
-             spec.name, hook_mode_name(spec.mode),
-             onion_x64_relocate_error_string(res.error), res.error_offset,
-             format_hex_bytes(prologue, 16).c_str());
-    spec.mode = HookMode::None;
-  } else {
-    LOG_WARN("[120hz] %s prologue usable=%zu (<%zu) bytes=[%s]; trying GOT",
-             spec.name, usable, rel5_fits ? size_t{5} : kMinInlineHookBytes,
-             format_hex_bytes(prologue, 16).c_str());
   }
+  if (hits > 0)
+    return hits;
 
-  const size_t got_hits = patch_got_pointers_for_symbol(
-      pid, all_modules, modules_loaded, sym_handle, spec.fn_va, spec.hook_va);
-  if (got_hits > 0) {
-    spec.mode = HookMode::GotPtr;
-    spec.tramp_va = spec.fn_va;
-    LOG_INFO("[120hz] patched %zu GOT slot(s) for %s", got_hits, spec.name);
-    return true;
+  // Tier 3: Other non-text sections.
+  for (const auto &mod : all_modules) {
+    if (mod.handle == exclude_handle)
+      continue;
+    for (const auto &sec : mod.sections) {
+      if (sec.is_text() || sec.is_writable_got_candidate())
+        continue;
+      hits += scan_section_range_for_targets(reader, sec.start, sec.length,
+                                             active, buf, false, slots_out);
+    }
   }
-  return false;
+  return hits;
 }
 
 class ModuleSpace {
@@ -521,7 +588,7 @@ public:
     const size_t aligned = (bytes + 15u) & ~15u;
     if (eh_avail_ >= aligned) {
       const uintptr_t addr = eh_cursor_;
-      if (va_mapped(pid_, addr)) {
+      if (va_mapped_range(pid_, addr, aligned)) {
         eh_cursor_ += aligned;
         eh_avail_ -= aligned;
         mark_allocated_range(addr, aligned);
@@ -531,7 +598,7 @@ public:
     }
     if (text_alloc_.valid()) {
       if (const auto addr = text_alloc_.allocate(aligned);
-          addr && va_mapped(pid_, *addr)) {
+          addr && va_mapped_range(pid_, *addr, aligned)) {
         mark_allocated_range(*addr, aligned);
         return *addr;
       }
@@ -572,24 +639,48 @@ private:
   std::vector<std::pair<uintptr_t, size_t>> ranges_;
 };
 
+struct GameHookState {
+  uint64_t generation = 0;
+  uintptr_t stub_va = 0;
+  bool vo_hooked = false;
+  bool vdec2_hooked = false;
+  bool notified_searching = false;
+  bool done = false;
+};
+
 std::mutex g_state_mutex;
 uint32_t g_fw_major = 0;
 bool g_initialized = false;
 pid_t g_shellcore_pid = -1;
 uintptr_t g_shellcore_stub_va = 0;
-std::unordered_set<pid_t> g_hooked_pids;
+bool g_shellcore_has_state = false;
+bool g_shellcore_enabled = false;
+bool g_shellcore_fail_notified = false;
+std::unordered_map<pid_t, GameHookState> g_game_hooks;
+
+void notify_shellcore_failure_once(const char *reason) {
+  if (g_shellcore_fail_notified)
+    return;
+  g_shellcore_fail_notified = true;
+  onion_notify_debug(/*show_watermark=*/1,
+                     "[120hz] SceShellCore patch failed (%s)", reason);
+}
 
 bool ensure_shellcore_patch_locked(bool enabled) {
   const uint32_t attr3_off = shellcore_attr3_offset_for_fw(g_fw_major);
   if (attr3_off == 0) {
     LOG_WARN("[120hz] unknown fw_major=0x%X; skipping SceShellCore patch",
              g_fw_major);
+    if (enabled)
+      notify_shellcore_failure_once("unsupported firmware");
     return false;
   }
 
   const pid_t pid = find_shellcore_pid();
   if (pid <= 1) {
     LOG_WARN("[120hz] SceShellCore PID not found");
+    if (enabled)
+      notify_shellcore_failure_once("SceShellCore PID not found");
     return false;
   }
 
@@ -604,6 +695,14 @@ bool ensure_shellcore_patch_locked(bool enabled) {
                          &flag, sizeof(flag))) {
         LOG_INFO("[120hz] SceShellCore HFR/VRR %s",
                  enabled ? "enabled" : "disabled");
+        if (!g_shellcore_has_state || g_shellcore_enabled != enabled) {
+          onion_notify_debug(/*show_watermark=*/1,
+                             "[120hz] SceShellCore HFR/VRR %s",
+                             enabled ? "enabled" : "disabled");
+        }
+        g_shellcore_has_state = true;
+        g_shellcore_enabled = enabled;
+        g_shellcore_fail_notified = false;
         return true;
       }
     }
@@ -614,6 +713,8 @@ bool ensure_shellcore_patch_locked(bool enabled) {
   if (!eboot) {
     LOG_WARN("[120hz] SceShellCore eboot missing for pid=%d",
              static_cast<int>(pid));
+    if (enabled)
+      notify_shellcore_failure_once("eboot missing");
     return false;
   }
 
@@ -632,8 +733,18 @@ bool ensure_shellcore_patch_locked(bool enabled) {
                          sizeof(flag))) {
         LOG_INFO("[120hz] reused SceShellCore HFR/VRR hook (%s)",
                  enabled ? "enabled" : "disabled");
+        if (!g_shellcore_has_state || g_shellcore_enabled != enabled) {
+          onion_notify_debug(/*show_watermark=*/1,
+                             "[120hz] SceShellCore HFR/VRR %s (reused)",
+                             enabled ? "enabled" : "disabled");
+        }
+        g_shellcore_has_state = true;
+        g_shellcore_enabled = enabled;
+        g_shellcore_fail_notified = false;
         return true;
       }
+      if (enabled)
+        notify_shellcore_failure_once("reused stub write failed");
       return false;
     }
   }
@@ -645,39 +756,34 @@ bool ensure_shellcore_patch_locked(bool enabled) {
   const onion::rtld::ModuleSection *text = eboot->find_text_section();
   if (text == nullptr || text->start == 0 || text->length == 0) {
     LOG_WARN("[120hz] SceShellCore text section unavailable");
+    notify_shellcore_failure_once("text unavailable");
     return false;
   }
 
   const uintptr_t text_start = text->start;
   const size_t text_len = text->length;
-  if (mprotect_range(pid, text_start, text_len, kProtRwx) != 0) {
-    LOG_WARN("[120hz] SceShellCore mprotect(RWX) failed errno=%d", errno);
-    return false;
-  }
-
+  const auto scan_t0 = std::chrono::steady_clock::now();
   uintptr_t call_site = 0;
   bool is_4arg = false;
-  for (const auto &entry : kPs5ShellCorePatterns) {
-    call_site = scan_proc_pattern(pid, text_start, text_len, entry.pattern,
-                                  entry.offset);
-    if (call_site != 0) {
-      is_4arg = entry.is_4arg;
-      break;
-    }
-  }
-  if (call_site == 0) {
-    (void)mprotect_range(pid, text_start, text_len, kProtRx);
-    LOG_WARN("[120hz] SceShellCore getAppInfoFromDB pattern not found (fw=0x%X)",
-             g_fw_major);
+  const bool found = scan_shellcore_patterns(pid, text_start, text_len,
+                                             g_fw_major, call_site, is_4arg);
+  const auto scan_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now() - scan_t0)
+                           .count();
+  if (!found || call_site == 0) {
+    LOG_WARN("[120hz] SceShellCore getAppInfoFromDB pattern not found "
+             "(fw=0x%X scan=%lldms)",
+             g_fw_major, static_cast<long long>(scan_ms));
+    notify_shellcore_failure_once("getAppInfoFromDB not found");
     return false;
   }
 
   uint8_t call_insn[5]{};
   if (!read_proc_mem(pid, call_site, call_insn, sizeof(call_insn)) ||
       call_insn[0] != 0xE8u) {
-    (void)mprotect_range(pid, text_start, text_len, kProtRx);
     LOG_WARN("[120hz] unexpected opcode at SceShellCore call site 0x%llx",
              static_cast<unsigned long long>(call_site));
+    notify_shellcore_failure_once("unexpected call opcode");
     return false;
   }
   int32_t orig_rel32 = 0;
@@ -688,21 +794,22 @@ bool ensure_shellcore_patch_locked(bool enabled) {
   ModuleSpace space(pid, *eboot);
   const uintptr_t stub_va = space.allocate(sizeof(kShellCoreStubTemplate));
   if (stub_va == 0) {
-    (void)mprotect_range(pid, text_start, text_len, kProtRx);
     LOG_WARN("[120hz] no executable cave available in SceShellCore");
+    notify_shellcore_failure_once("no executable cave");
     return false;
   }
 
   const int64_t hook_rel64 =
       static_cast<int64_t>(stub_va) - static_cast<int64_t>(call_site + 5);
   if (hook_rel64 < INT32_MIN || hook_rel64 > INT32_MAX) {
-    (void)mprotect_range(pid, text_start, text_len, kProtRx);
     LOG_WARN("[120hz] SceShellCore stub VA out of rel32 range");
+    notify_shellcore_failure_once("stub out of rel32 range");
     return false;
   }
-  if (!space.ensure_rwx_all()) {
-    (void)mprotect_range(pid, text_start, text_len, kProtRx);
+  if (!space.ensure_rwx_all() ||
+      mprotect_range(pid, call_site, sizeof(call_insn), kProtRwx) != 0) {
     LOG_WARN("[120hz] SceShellCore cave mprotect failed");
+    notify_shellcore_failure_once("cave mprotect failed");
     return false;
   }
 
@@ -727,23 +834,31 @@ bool ensure_shellcore_patch_locked(bool enabled) {
   const bool wrote_stub = write_proc_mem(pid, stub_va, stub.data(), stub.size());
   const bool wrote_call =
       wrote_stub && write_proc_mem(pid, call_site, new_call, sizeof(new_call));
-  if (!space.overlaps_allocated_pages(text_start, text_len))
-    (void)mprotect_range(pid, text_start, text_len, kProtRx);
+  if (!space.overlaps_allocated_pages(call_site, sizeof(new_call)))
+    (void)mprotect_range(pid, call_site, sizeof(new_call), kProtRx);
   (void)mprotect_range(pid, stub_va, stub.size(), kProtRx);
   (void)kill(pid, SIGCONT);
 
   if (!wrote_call) {
     LOG_WARN("[120hz] failed writing SceShellCore patch");
+    notify_shellcore_failure_once("memory write failed");
     return false;
   }
 
   g_shellcore_pid = pid;
   g_shellcore_stub_va = stub_va;
+  g_shellcore_has_state = true;
+  g_shellcore_enabled = true;
+  g_shellcore_fail_notified = false;
   LOG_INFO("[120hz] patched SceShellCore HFR/VRR pid=%d call=0x%llx stub=0x%llx "
-           "attr3=0x%x 4arg=%d",
+           "attr3=0x%x 4arg=%d scan=%lldms",
            static_cast<int>(pid), static_cast<unsigned long long>(call_site),
            static_cast<unsigned long long>(stub_va), attr3_off,
-           is_4arg ? 1 : 0);
+           is_4arg ? 1 : 0, static_cast<long long>(scan_ms));
+  onion_notify_debug(/*show_watermark=*/1,
+                     "[120hz] SceShellCore patched attr3=0x%x 4arg=%d (%lldms)",
+                     attr3_off, is_4arg ? 1 : 0,
+                     static_cast<long long>(scan_ms));
   return true;
 }
 
@@ -754,7 +869,8 @@ enum class GamePatchAttemptResult {
 };
 
 GamePatchAttemptResult try_hook_game_process(pid_t pid,
-                                             const std::string &title_id) {
+                                             const std::string &title_id,
+                                             GameHookState &state) {
   if (pid <= 1 || !onion_proc_is_alive(pid))
     return GamePatchAttemptResult::Failed;
 
@@ -769,35 +885,25 @@ GamePatchAttemptResult try_hook_game_process(pid_t pid,
   if (ucc)
     (void)kernel_dynlib_handle(pid, "libSceVideodec2.sprx", &vdec2_handle);
 
+  const bool was_vo_hooked = state.vo_hooked;
+  if (state.vo_hooked && (!ucc || vdec2_handle == 0))
+    return ucc ? GamePatchAttemptResult::WaitingForModules
+               : GamePatchAttemptResult::Done;
+
   auto vo_mod = onion::rtld::find_module_by_handle(pid, vo_handle);
   if (!vo_mod)
     vo_mod = onion::rtld::find_module_by_name(pid, "libSceVideoOut.sprx");
   if (!vo_mod)
     return GamePatchAttemptResult::WaitingForModules;
 
-  // Guard against double-patching VideoOut; if UCC Videodec2 appears later,
-  // still attach Videodec2 hooks to the already-placed stub.
-  uintptr_t existing_stub_va = 0;
-  const onion::rtld::EhFrameRange &vo_eh = vo_mod->eh_frame;
-  const uintptr_t aligned_vo_eh =
-      vo_eh.frame != 0 ? ((vo_eh.frame + 15u) & ~15ull) : 0;
-  if (aligned_vo_eh != 0 && vo_eh.frame_size >= sizeof(kVideoOutStubTemplate)) {
-    uint32_t magic = 0;
-    if (read_proc_mem(pid, aligned_vo_eh + kVoMagicOffset, &magic,
-                      sizeof(magic)) &&
-        magic == kVideoOutMagic) {
-      existing_stub_va = aligned_vo_eh;
-    }
-  }
-  if (existing_stub_va != 0 && (!ucc || vdec2_handle == 0))
-    return ucc ? GamePatchAttemptResult::WaitingForModules
-               : GamePatchAttemptResult::Done;
-
   const uintptr_t open_va = resolve_module_export(
       pid, vo_handle, &(*vo_mod), "sceVideoOutOpen", "Up36PTk687E");
   const uintptr_t regbuf_va =
       resolve_module_export(pid, vo_handle, &(*vo_mod),
                             "sceVideoOutRegisterBuffers", "w3BY+tAEiQY");
+  const uintptr_t regbuf2_va =
+      resolve_module_export(pid, vo_handle, &(*vo_mod),
+                            "sceVideoOutRegisterBuffers2", "rKBUtgRrtbk");
   const uintptr_t supported_va =
       resolve_module_export(pid, vo_handle, &(*vo_mod),
                             "sceVideoOutIsOutputSupported", "Nv8c-Kb+DUM");
@@ -808,108 +914,103 @@ GamePatchAttemptResult try_hook_game_process(pid_t pid,
       resolve_module_export(pid, vo_handle, &(*vo_mod),
                             "sceVideoOutSetFlipRate", "CBiu4mCE1DA");
 
-  if (open_va == 0 || regbuf_va == 0 || supported_va == 0 ||
-      configure_va == 0) {
+  if (open_va == 0 || (regbuf_va == 0 && regbuf2_va == 0) ||
+      supported_va == 0 || configure_va == 0) {
     LOG_WARN("[120hz] missing libSceVideoOut exports in pid=%d tid=%s",
              static_cast<int>(pid), title_id.c_str());
+    onion_notify_debug(/*show_watermark=*/1,
+                       "[120hz] %s: missing libSceVideoOut exports (pid=%d)",
+                       title_id.c_str(), static_cast<int>(pid));
     return GamePatchAttemptResult::Failed;
   }
 
   ModuleSpace vo_space(pid, *vo_mod);
   const uintptr_t stub_va =
-      existing_stub_va != 0 ? existing_stub_va
-                            : vo_space.allocate(sizeof(kVideoOutStubTemplate));
+      state.vo_hooked ? state.stub_va
+                      : vo_space.allocate(sizeof(kVideoOutStubTemplate));
   if (stub_va == 0) {
     LOG_WARN("[120hz] failed allocating VideoOut stub space in pid=%d",
              static_cast<int>(pid));
+    onion_notify_debug(/*show_watermark=*/1,
+                       "[120hz] %s: VideoOut stub alloc failed (pid=%d)",
+                       title_id.c_str(), static_cast<int>(pid));
     return GamePatchAttemptResult::Failed;
   }
 
+  if (!state.vo_hooked && !state.notified_searching) {
+    state.notified_searching = true;
+    onion_notify_debug(/*show_watermark=*/1,
+                       "[120hz] %s: searching VideoOut GOT (pid=%d)...",
+                       title_id.c_str(), static_cast<int>(pid));
+  }
+
+  const auto got_t0 = std::chrono::steady_clock::now();
   std::vector<onion::rtld::LoadedModule> all_modules;
   bool modules_loaded = false;
-  std::vector<InlineHookSpec> vo_hooks;
-  HookMode open_mode = HookMode::None;
-  HookMode regbuf_mode = HookMode::None;
-  if (existing_stub_va == 0) {
-    InlineHookSpec open_hook{};
-    open_hook.name = "sceVideoOutOpen";
-    open_hook.fn_va = open_va;
-    open_hook.hook_va = stub_va + kVoHookOpenOffset;
-    open_hook.tramp_va = vo_space.allocate(ONION_X64_TRAMPOLINE_CAPACITY);
-    open_hook.orig_slot_offset = kVoOrigOpenOffset;
-    if (prepare_hook_spec(pid, all_modules, modules_loaded, vo_handle,
-                          open_hook)) {
-      open_mode = open_hook.mode;
-      vo_hooks.push_back(open_hook);
+  int64_t enum_ms = 0;
+  std::vector<GotSlotPatch> vo_got_patches;
+  size_t open_hits = 0;
+  size_t regbuf_hits = 0;
+  size_t regbuf2_hits = 0;
+  if (!state.vo_hooked) {
+    const std::vector<GotSlotTarget> vo_targets = {
+        {open_va, stub_va + kVoHookOpenOffset, &open_hits},
+        {regbuf_va, stub_va + kVoHookRegBufOffset, &regbuf_hits},
+        {regbuf2_va, stub_va + kVoHookRegBuf2Offset, &regbuf2_hits},
+    };
+    (void)collect_got_slots_batch(pid, all_modules, modules_loaded, vo_handle,
+                                  vo_targets, vo_got_patches, &enum_ms);
+    if (vo_got_patches.empty()) {
+      LOG_DEBUG("[120hz] no VideoOut GOT slots ready yet in pid=%d tid=%s",
+                static_cast<int>(pid), title_id.c_str());
+      return GamePatchAttemptResult::WaitingForModules;
     }
-
-    InlineHookSpec regbuf_hook{};
-    regbuf_hook.name = "sceVideoOutRegisterBuffers";
-    regbuf_hook.fn_va = regbuf_va;
-    regbuf_hook.hook_va = stub_va + kVoHookRegBufOffset;
-    regbuf_hook.tramp_va = vo_space.allocate(ONION_X64_TRAMPOLINE_CAPACITY);
-    regbuf_hook.orig_slot_offset = kVoOrigRegBufOffset;
-    if (prepare_hook_spec(pid, all_modules, modules_loaded, vo_handle,
-                          regbuf_hook)) {
-      regbuf_mode = regbuf_hook.mode;
-      vo_hooks.push_back(regbuf_hook);
-    }
-
-    if (vo_hooks.empty()) {
-      LOG_WARN("[120hz] no VideoOut hooks could be prepared in pid=%d tid=%s",
-               static_cast<int>(pid), title_id.c_str());
-      return GamePatchAttemptResult::Failed;
-    }
-
     if (!vo_space.ensure_rwx_all()) {
       LOG_WARN("[120hz] VideoOut cave mprotect failed in pid=%d",
                static_cast<int>(pid));
+      onion_notify_debug(/*show_watermark=*/1,
+                         "[120hz] %s: VideoOut cave mprotect failed (pid=%d)",
+                         title_id.c_str(), static_cast<int>(pid));
       return GamePatchAttemptResult::Failed;
     }
+  } else if (mprotect_range(pid, stub_va, sizeof(kVideoOutStubTemplate),
+                            kProtRwx) != 0) {
+    LOG_WARN("[120hz] VideoOut existing stub mprotect failed in pid=%d",
+             static_cast<int>(pid));
+    onion_notify_debug(/*show_watermark=*/1,
+                       "[120hz] %s: VideoOut stub mprotect failed (pid=%d)",
+                       title_id.c_str(), static_cast<int>(pid));
+    return GamePatchAttemptResult::Failed;
   }
 
-  std::unique_ptr<ModuleSpace> vdec2_space;
-  std::vector<InlineHookSpec> vdec2_hooks;
-  if (ucc && vdec2_handle != 0 && fliprate_va != 0) {
+  std::vector<GotSlotPatch> vdec2_got_patches;
+  uintptr_t create_va = 0;
+  uintptr_t delete_va = 0;
+  if (ucc && vdec2_handle != 0 && fliprate_va != 0 && !state.vdec2_hooked) {
     auto vdec2_mod = onion::rtld::find_module_by_handle(pid, vdec2_handle);
     if (!vdec2_mod)
       vdec2_mod = onion::rtld::find_module_by_name(pid, "libSceVideodec2.sprx");
     if (vdec2_mod) {
-      const uintptr_t create_va = resolve_module_export(
+      create_va = resolve_module_export(
           pid, vdec2_handle, &(*vdec2_mod), "sceVideodec2CreateDecoder",
           "CNNRoRYd8XI");
-      const uintptr_t delete_va = resolve_module_export(
+      delete_va = resolve_module_export(
           pid, vdec2_handle, &(*vdec2_mod), "sceVideodec2DeleteDecoder",
           "jwImxXRGSKA");
       if (create_va != 0 && delete_va != 0) {
-        vdec2_space = std::make_unique<ModuleSpace>(pid, *vdec2_mod);
-        InlineHookSpec create_hook{};
-        create_hook.name = "sceVideodec2CreateDecoder";
-        create_hook.fn_va = create_va;
-        create_hook.hook_va = stub_va + kVoHookVdecCreateOffset;
-        create_hook.tramp_va =
-            vdec2_space->allocate(ONION_X64_TRAMPOLINE_CAPACITY);
-        create_hook.orig_slot_offset = kVoOrigVdecCreateOffset;
-
-        InlineHookSpec delete_hook{};
-        delete_hook.name = "sceVideodec2DeleteDecoder";
-        delete_hook.fn_va = delete_va;
-        delete_hook.hook_va = stub_va + kVoHookVdecDeleteOffset;
-        delete_hook.tramp_va =
-            vdec2_space->allocate(ONION_X64_TRAMPOLINE_CAPACITY);
-        delete_hook.orig_slot_offset = kVoOrigVdecDeleteOffset;
-
-        if (prepare_hook_spec(pid, all_modules, modules_loaded, vdec2_handle,
-                              create_hook) &&
-            prepare_hook_spec(pid, all_modules, modules_loaded, vdec2_handle,
-                              delete_hook) &&
-            vdec2_space->ensure_rwx_all()) {
-          vdec2_hooks.push_back(create_hook);
-          vdec2_hooks.push_back(delete_hook);
-        }
+        const std::vector<GotSlotTarget> vdec2_targets = {
+            {create_va, stub_va + kVoHookVdecCreateOffset, nullptr},
+            {delete_va, stub_va + kVoHookVdecDeleteOffset, nullptr},
+        };
+        (void)collect_got_slots_batch(pid, all_modules, modules_loaded,
+                                      vdec2_handle, vdec2_targets,
+                                      vdec2_got_patches);
       }
     }
   }
+  const auto got_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now() - got_t0)
+                          .count();
 
   std::array<uint8_t, sizeof(kVideoOutStubTemplate)> stub{};
   std::memcpy(stub.data(), kVideoOutStubTemplate,
@@ -920,71 +1021,80 @@ GamePatchAttemptResult try_hook_game_process(pid_t pid,
   write_slot64(kVoIsOutputSupportedOffset, supported_va);
   write_slot64(kVoConfigureOutputOffset, configure_va);
   write_slot64(kVoSetFlipRateOffset, fliprate_va);
-  for (const auto &h : vo_hooks)
-    write_slot64(h.orig_slot_offset, h.tramp_va);
-  for (const auto &h : vdec2_hooks)
-    write_slot64(h.orig_slot_offset, h.tramp_va);
+  write_slot64(kVoOrigOpenOffset, open_va);
+  write_slot64(kVoOrigRegBufOffset, regbuf_va);
+  write_slot64(kVoOrigRegBuf2Offset, regbuf2_va);
+  if (create_va != 0)
+    write_slot64(kVoOrigVdecCreateOffset, create_va);
+  if (delete_va != 0)
+    write_slot64(kVoOrigVdecDeleteOffset, delete_va);
 
-  auto emit_trampolines_and_detours =
-      [pid](const std::vector<InlineHookSpec> &hooks,
-            const ModuleSpace &space) -> bool {
-    for (const auto &h : hooks) {
-      if (h.mode != HookMode::GotPtr &&
-          !write_proc_mem(pid, h.tramp_va, h.tramp_bytes.data(), h.tramp_size))
+  auto apply_got_patches =
+      [pid](const std::vector<GotSlotPatch> &patches) -> bool {
+    for (const auto &p : patches) {
+      const uint64_t val = p.hook_va;
+      (void)mprotect_range(pid, p.slot_va, sizeof(val), kProtRwx);
+      if (!write_proc_mem(pid, p.slot_va, &val, sizeof(val)))
         return false;
-    }
-    for (const auto &h : hooks) {
-      if (h.mode == HookMode::Jmp5) {
-        const int32_t rel32 = static_cast<int32_t>(
-            static_cast<int64_t>(h.hook_va) -
-            static_cast<int64_t>(h.fn_va + 5));
-        uint8_t patch[5] = {0xE9u, 0, 0, 0, 0};
-        std::memcpy(patch + 1, &rel32, sizeof(rel32));
-        if (!write_proc_mem(pid, h.fn_va, patch, sizeof(patch)))
-          return false;
-        if (!space.overlaps_allocated_pages(h.fn_va, sizeof(patch)))
-          (void)mprotect_range(pid, h.fn_va, sizeof(patch), kProtRx);
-      } else if (h.mode == HookMode::Jmp14) {
-        uint8_t patch[kMinInlineHookBytes] = {0xFF, 0x25, 0, 0, 0, 0};
-        const uint64_t target = h.hook_va;
-        std::memcpy(patch + 6, &target, sizeof(target));
-        if (!write_proc_mem(pid, h.fn_va, patch, sizeof(patch)))
-          return false;
-        if (!space.overlaps_allocated_pages(h.fn_va, sizeof(patch)))
-          (void)mprotect_range(pid, h.fn_va, sizeof(patch), kProtRx);
-      }
     }
     return true;
   };
 
   (void)kill(pid, SIGSTOP);
   bool ok = true;
-  if (existing_stub_va == 0) {
+  if (!state.vo_hooked) {
     ok = write_proc_mem(pid, stub_va, stub.data(), stub.size()) &&
-         emit_trampolines_and_detours(vo_hooks, vo_space);
-  } else {
-    for (const auto &h : vdec2_hooks) {
-      const uint64_t val = h.tramp_va;
-      ok = ok && write_proc_mem(pid, stub_va + h.orig_slot_offset, &val,
-                                sizeof(val));
+         apply_got_patches(vo_got_patches);
+    if (ok) {
+      state.stub_va = stub_va;
+      state.vo_hooked = true;
     }
+  } else if (!vdec2_got_patches.empty()) {
+    const uint64_t create64 = create_va;
+    const uint64_t delete64 = delete_va;
+    ok = write_proc_mem(pid, stub_va + kVoOrigVdecCreateOffset, &create64,
+                        sizeof(create64)) &&
+         write_proc_mem(pid, stub_va + kVoOrigVdecDeleteOffset, &delete64,
+                        sizeof(delete64));
   }
-  if (ok && vdec2_space != nullptr && !vdec2_hooks.empty())
-    ok = emit_trampolines_and_detours(vdec2_hooks, *vdec2_space);
+  if (ok && !vdec2_got_patches.empty()) {
+    ok = apply_got_patches(vdec2_got_patches);
+    if (ok)
+      state.vdec2_hooked = true;
+  }
   (void)kill(pid, SIGCONT);
 
   if (!ok) {
-    LOG_WARN("[120hz] failed installing VideoOut hooks in pid=%d tid=%s",
+    LOG_WARN("[120hz] failed installing VideoOut GOT hooks in pid=%d tid=%s",
              static_cast<int>(pid), title_id.c_str());
+    onion_notify_debug(/*show_watermark=*/1,
+                       "[120hz] %s: failed writing GOT hooks (pid=%d)",
+                       title_id.c_str(), static_cast<int>(pid));
     return GamePatchAttemptResult::Failed;
   }
 
-  LOG_INFO("[120hz] installed 120Hz VideoOut hooks pid=%d tid=%s stub=0x%llx "
-           "open=%s regbuf=%s vdec2=%zu",
+  LOG_INFO("[120hz] installed 120Hz VideoOut GOT hooks pid=%d tid=%s "
+           "stub=0x%llx open_got=%zu regbuf_got=%zu regbuf2_got=%zu "
+           "vdec2_got=%zu enum=%lldms scan=%lldms",
            static_cast<int>(pid), title_id.c_str(),
-           static_cast<unsigned long long>(stub_va), hook_mode_name(open_mode),
-           hook_mode_name(regbuf_mode), vdec2_hooks.size());
-  if (ucc && vdec2_hooks.empty())
+           static_cast<unsigned long long>(stub_va), open_hits, regbuf_hits,
+           regbuf2_hits, vdec2_got_patches.size(),
+           static_cast<long long>(enum_ms), static_cast<long long>(got_ms));
+  if (!was_vo_hooked) {
+    onion_notify_debug(/*show_watermark=*/1,
+                       "[120hz] %s: installed open=%zu regbuf=%zu regbuf2=%zu "
+                       "vdec2=%zu (enum=%lldms scan=%lldms)",
+                       title_id.c_str(), open_hits, regbuf_hits, regbuf2_hits,
+                       vdec2_got_patches.size(),
+                       static_cast<long long>(enum_ms),
+                       static_cast<long long>(got_ms));
+  } else if (!vdec2_got_patches.empty()) {
+    onion_notify_debug(/*show_watermark=*/1,
+                       "[120hz] %s: installed videodec2=%zu (%lldms)",
+                       title_id.c_str(), vdec2_got_patches.size(),
+                       static_cast<long long>(got_ms));
+  }
+  if (ucc && !state.vdec2_hooked)
     return GamePatchAttemptResult::WaitingForModules;
   return GamePatchAttemptResult::Done;
 }
@@ -995,6 +1105,7 @@ void init(uint32_t fw_major, bool enabled) {
   std::lock_guard<std::mutex> lock(g_state_mutex);
   g_fw_major = fw_major;
   g_initialized = true;
+  g_shellcore_fail_notified = false;
   if (enabled)
     (void)ensure_shellcore_patch_locked(true);
 }
@@ -1003,6 +1114,7 @@ void sync_settings(bool enabled) {
   std::lock_guard<std::mutex> lock(g_state_mutex);
   if (!g_initialized)
     return;
+  g_shellcore_fail_notified = false;
   if (!enabled && g_shellcore_stub_va == 0)
     return;
   (void)ensure_shellcore_patch_locked(enabled);
@@ -1023,37 +1135,62 @@ bool is_videoout_mapped(pid_t pid) {
 }
 
 onion::target::Force120HzStageResult
-apply_game_hooks_locked(pid_t pid, const std::string &title_id) {
+apply_game_hooks_locked(pid_t pid, const std::string &title_id,
+                        uint64_t generation) {
   if (pid <= 1 || !want_game_hooks(title_id))
     return onion::target::Force120HzStageResult::Done;
 
+  const uint64_t live_gen =
+      generation != 0 ? generation : onion_proc_generation(pid);
+  GameHookState state{};
   {
     std::lock_guard<std::mutex> lock(g_state_mutex);
-    if (g_hooked_pids.find(pid) != g_hooked_pids.end())
-      return onion::target::Force120HzStageResult::Done;
+    for (auto it = g_game_hooks.begin(); it != g_game_hooks.end();) {
+      if (it->first != pid && !onion_proc_is_alive(it->first)) {
+        it = g_game_hooks.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (const auto it = g_game_hooks.find(pid); it != g_game_hooks.end()) {
+      if (live_gen != 0 && it->second.generation != 0 &&
+          it->second.generation != live_gen) {
+        g_game_hooks.erase(it);
+      } else if (it->second.done) {
+        return onion::target::Force120HzStageResult::Done;
+      } else {
+        state = it->second;
+      }
+    }
+    state.generation = live_gen;
     if (g_initialized)
       (void)ensure_shellcore_patch_locked(true);
   }
 
-  const GamePatchAttemptResult res = try_hook_game_process(pid, title_id);
-  if (res == GamePatchAttemptResult::Done) {
+  const GamePatchAttemptResult res =
+      try_hook_game_process(pid, title_id, state);
+  {
     std::lock_guard<std::mutex> lock(g_state_mutex);
-    g_hooked_pids.insert(pid);
+    if (res == GamePatchAttemptResult::Done ||
+        res == GamePatchAttemptResult::Failed) {
+      state.done = true;
+    }
+    if (state.vo_hooked || state.done || state.notified_searching) {
+      g_game_hooks[pid] = state;
+    }
+  }
+  if (res == GamePatchAttemptResult::Done)
     return onion::target::Force120HzStageResult::Done;
-  }
-  if (res == GamePatchAttemptResult::Failed) {
-    std::lock_guard<std::mutex> lock(g_state_mutex);
-    g_hooked_pids.insert(pid);
+  if (res == GamePatchAttemptResult::Failed)
     return onion::target::Force120HzStageResult::Failed;
-  }
-  if (is_nathan_drake_collection(title_id) && is_videoout_mapped(pid))
+  if (state.vo_hooked && is_nathan_drake_collection(title_id))
     return onion::target::Force120HzStageResult::WaitingForLateModule;
   return onion::target::Force120HzStageResult::WaitingForVideoOut;
 }
 
 void on_big_app_exited(pid_t pid) {
   std::lock_guard<std::mutex> lock(g_state_mutex);
-  g_hooked_pids.erase(pid);
+  g_game_hooks.erase(pid);
 }
 
 } // namespace onion::daemon::force_120hz

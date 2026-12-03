@@ -42,7 +42,8 @@ namespace {
 constexpr const char *kPkgStageDir = "/data/OnionHEN/pkgs";
 constexpr size_t kIoBufBytes = 256 * 1024;
 constexpr size_t kMaxHeaderBytes = 16 * 1024;
-constexpr size_t kMaxApiBodyBytes = 64 * 1024;
+constexpr size_t kMaxApiBodyBytes = 1024 * 1024;
+constexpr size_t kMaxTextEditBytes = 512 * 1024;
 
 std::atomic<bool> g_running{false};
 std::atomic<int> g_listen_fd{-1};
@@ -166,6 +167,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
 
   <div class="tabs">
     <button class="tab active" data-tab="pkg">Remote PKG</button>
+    <button class="tab" data-tab="fm">File Manager</button>
     <button class="tab" data-tab="cfg">Console Settings</button>
     <button class="tab" data-tab="ui">Customize UI</button>
   </div>
@@ -199,6 +201,34 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
       <div class="bar" style="height:7px"><i id="diskBar"></i></div>
       <div class="sub" id="diskLabel" style="margin-bottom:10px">/data storage</div>
       <div class="list" id="pkgList"></div>
+    </div>
+  </div>
+
+  <div id="tab-fm" class="grid hidden">
+    <div class="card">
+      <h2>PS5 File Manager <span class="sub" id="fmClipStat">Clipboard empty</span></h2>
+      <div class="row" id="fmRoots" style="margin-bottom:10px"></div>
+      <div class="row" style="margin-bottom:10px">
+        <button class="btn sec" id="fmUpBtn">.. Up</button>
+        <input id="fmPath" type="text" value="/data" style="flex:1;min-width:180px">
+        <button class="btn" id="fmGoBtn">Go</button>
+        <button class="btn sec" id="fmMkdirBtn">+ Folder</button>
+        <button class="btn sec" id="fmPasteBtn" disabled>Paste</button>
+        <button class="btn sec" id="fmUpFileBtn">Upload</button>
+        <input id="fmFileInput" type="file" multiple class="hidden">
+      </div>
+      <div class="row" style="margin-bottom:10px">
+        <input id="fmSearch" type="text" placeholder="Filter files in current folder...">
+      </div>
+      <div class="list" id="fmList" style="max-height:460px"></div>
+    </div>
+    <div class="card hidden" id="fmEditorCard">
+      <h2>Text Editor <span class="sub" id="fmEditPath"></span></h2>
+      <textarea id="fmEditArea" style="width:100%;min-height:240px;background:#070b12;color:#eef2ff;border:1px solid var(--border);border-radius:10px;padding:10px;font-family:monospace;font-size:12px"></textarea>
+      <div class="row" style="margin-top:10px;justify-content:flex-end">
+        <button class="btn sec" id="fmEditClose">Close</button>
+        <button class="btn" id="fmEditSave">Save File</button>
+      </div>
     </div>
   </div>
 
@@ -261,7 +291,8 @@ function applyPrefs(){
 }
 document.querySelectorAll(".tab").forEach(btn=>btn.onclick=()=>{
   document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b===btn));
-  ["pkg","cfg","ui"].forEach(k=>$("tab-"+k).classList.toggle("hidden",btn.dataset.tab!==k));
+  ["pkg","fm","cfg","ui"].forEach(k=>$("tab-"+k).classList.toggle("hidden",btn.dataset.tab!==k));
+  if(btn.dataset.tab==="fm")fmLoad($("fmPath").value||"/data");
 });
 document.querySelectorAll(".swatch").forEach(s=>s.onclick=()=>{localStorage.setItem("oh_theme",s.dataset.t);applyPrefs();});
 $("densitySel").onchange=()=>{localStorage.setItem("oh_density",$("densitySel").value);applyPrefs();};
@@ -365,6 +396,90 @@ async function refresh(){
   }catch(e){$("bridgeState").textContent="Err";}
 }
 $("refreshBtn").onclick=refresh;
+
+let fmCur="/data",fmEntries=[],fmClip=null,fmEditTarget="";
+function fmJoin(d,n){return d==="/"?"/"+n:d+"/"+n;}
+function fmRender(){
+  const q=($("fmSearch").value||"").toLowerCase();
+  const list=$("fmList");list.innerHTML="";
+  const filtered=fmEntries.filter(e=>!q||e.name.toLowerCase().includes(q));
+  if(!filtered.length){list.innerHTML='<div class="sub">Empty folder</div>';return;}
+  for(const e of filtered){
+    const full=fmJoin(fmCur,e.name);
+    const el=document.createElement("div");el.className="item";
+    const left=document.createElement("div");left.style.cursor=e.dir?"pointer":"default";
+    const nm=document.createElement("div");nm.className="name";nm.textContent=(e.dir?"📁 ":"📄 ")+e.name;
+    const mt=document.createElement("div");mt.className="meta";mt.textContent=e.dir?"Folder":fmtBytes(e.size);
+    left.append(nm,mt);
+    if(e.dir)left.onclick=()=>fmLoad(full);
+    const act=document.createElement("div");act.className="row";
+    const mkBtn=(txt,cls,fn)=>{const b=document.createElement("button");b.className=cls;b.style.cssText="padding:5px 9px;font-size:11px";b.textContent=txt;b.onclick=fn;return b;};
+    if(!e.dir && e.name.toLowerCase().endsWith(".pkg"))act.appendChild(mkBtn("Install","btn",()=>installPkg(full)));
+    if(!e.dir){
+      act.appendChild(mkBtn("DL","btn sec",()=>location.href="/api/fs/download?path="+encodeURIComponent(full)));
+      if(e.size<=524288)act.appendChild(mkBtn("Edit","btn sec",()=>fmOpenEdit(full)));
+    }
+    act.appendChild(mkBtn("Copy","btn sec",()=>{fmClip={mode:"copy",path:full,name:e.name};$("fmClipStat").textContent="Copied: "+e.name;$("fmPasteBtn").disabled=false;}));
+    act.appendChild(mkBtn("Cut","btn sec",()=>{fmClip={mode:"cut",path:full,name:e.name};$("fmClipStat").textContent="Cut: "+e.name;$("fmPasteBtn").disabled=false;}));
+    act.appendChild(mkBtn("Ren","btn sec",async()=>{
+      const nn=prompt("Rename to:",e.name);if(!nn||nn===e.name)return;
+      const r=await fetch("/api/fs/rename",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({from:full,to:fmJoin(fmCur,nn)})});
+      const d=await r.json();toast(d.ok?"Renamed":"Rename failed");fmLoad(fmCur);
+    }));
+    act.appendChild(mkBtn("Del","btn danger",async()=>{
+      if(!confirm("Delete "+e.name+"?"))return;
+      const r=await fetch("/api/fs/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:full})});
+      const d=await r.json();toast(d.ok?"Deleted":"Delete failed");fmLoad(fmCur);
+    }));
+    el.append(left,act);list.appendChild(el);
+  }
+}
+async function fmLoad(p){
+  const res=await fetch("/api/fs/list?path="+encodeURIComponent(p));
+  const d=await res.json();
+  if(!d.ok){toast(d.message||"Failed");return;}
+  fmCur=d.path;$("fmPath").value=fmCur;fmEntries=d.entries||[];
+  const rb=$("fmRoots");rb.innerHTML="";
+  for(const rt of (d.roots||[])){
+    const b=document.createElement("button");b.className="btn sec";b.style.cssText="padding:5px 10px;font-size:11px";b.textContent=rt;b.onclick=()=>fmLoad(rt);rb.appendChild(b);
+  }
+  fmRender();
+}
+async function fmOpenEdit(p){
+  const res=await fetch("/api/fs/read?path="+encodeURIComponent(p));const d=await res.json();
+  if(!d.ok){toast(d.message||"Cannot open");return;}
+  fmEditTarget=p;$("fmEditPath").textContent=p;$("fmEditArea").value=d.content;$("fmEditorCard").classList.remove("hidden");
+}
+$("fmEditClose").onclick=()=>$("fmEditorCard").classList.add("hidden");
+$("fmEditSave").onclick=async()=>{
+  const res=await fetch("/api/fs/write",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:fmEditTarget,content:$("fmEditArea").value})});
+  const d=await res.json();toast(d.ok?"Saved!":"Save failed");if(d.ok)fmLoad(fmCur);
+};
+$("fmGoBtn").onclick=()=>fmLoad($("fmPath").value||"/data");
+$("fmUpBtn").onclick=()=>{if(fmCur==="/")return;const i=fmCur.lastIndexOf("/");fmLoad(i<=0?"/":fmCur.slice(0,i));};
+$("fmSearch").oninput=fmRender;
+$("fmMkdirBtn").onclick=async()=>{
+  const n=prompt("New folder name:");if(!n)return;
+  const r=await fetch("/api/fs/mkdir",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:fmJoin(fmCur,n)})});
+  const d=await r.json();toast(d.ok?"Created":"Failed");fmLoad(fmCur);
+};
+$("fmPasteBtn").onclick=async()=>{
+  if(!fmClip)return;
+  const ep=fmClip.mode==="cut"?"/api/fs/rename":"/api/fs/copy";
+  const r=await fetch(ep,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({from:fmClip.path,to:fmJoin(fmCur,fmClip.name)})});
+  const d=await r.json();toast(d.ok?"Pasted!":"Paste failed");
+  if(d.ok&&fmClip.mode==="cut"){fmClip=null;$("fmClipStat").textContent="Clipboard empty";$("fmPasteBtn").disabled=true;}
+  fmLoad(fmCur);
+};
+$("fmUpFileBtn").onclick=()=>$("fmFileInput").click();
+$("fmFileInput").onchange=async e=>{
+  for(const f of e.target.files){
+    toast("Uploading "+f.name+"...");
+    await fetch("/api/fs/upload?dir="+encodeURIComponent(fmCur)+"&name="+encodeURIComponent(f.name),{method:"POST",body:f});
+  }
+  toast("Upload complete");fmLoad(fmCur);
+};
+
 applyPrefs();refresh();
 </script>
 </body>
@@ -449,7 +564,7 @@ std::string query_param(std::string_view query, std::string_view key) {
   return {};
 }
 
-std::string sanitize_pkg_name(std::string raw) {
+std::string sanitize_file_name(std::string raw) {
   const size_t slash = raw.find_last_of("/\\");
   if (slash != std::string::npos)
     raw = raw.substr(slash + 1);
@@ -462,10 +577,123 @@ std::string sanitize_pkg_name(std::string raw) {
       out.push_back('_');
     }
   }
+  if (out.empty() || out == "." || out == "..")
+    out = "upload.bin";
+  return out;
+}
+
+std::string sanitize_pkg_name(std::string raw) {
+  std::string out = sanitize_file_name(std::move(raw));
   if (out.size() < 5 || out.substr(out.size() - 4) != ".pkg") {
     out += ".pkg";
   }
   return out;
+}
+
+bool is_safe_abs_path(const std::string &p) {
+  if (p.empty() || p.front() != '/' || p.size() >= 1024)
+    return false;
+  if (p.find("..") != std::string::npos) {
+    size_t i = 0;
+    while (i < p.size()) {
+      const size_t sl = p.find('/', i);
+      const std::string_view seg(
+          p.data() + i, (sl == std::string::npos ? p.size() : sl) - i);
+      if (seg == "." || seg == "..")
+        return false;
+      if (sl == std::string::npos)
+        break;
+      i = sl + 1;
+    }
+  }
+  return true;
+}
+
+bool is_protected_root(const std::string &p) {
+  return p == "/" || p == "/data" || p == "/user" || p == "/mnt" ||
+         p == "/system" || p == "/system_ex" || p == "/dev";
+}
+
+bool write_all_fd(int fd, const void *buf, size_t len);
+
+bool copy_file_buf(const std::string &src, const std::string &dst) {
+  const int in_fd = ::open(src.c_str(), O_RDONLY);
+  if (in_fd < 0)
+    return false;
+  const int out_fd = ::open(dst.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  if (out_fd < 0) {
+    ::close(in_fd);
+    return false;
+  }
+  std::vector<char> buf(kIoBufBytes);
+  bool ok = true;
+  for (;;) {
+    const ssize_t n = ::read(in_fd, buf.data(), buf.size());
+    if (n == 0)
+      break;
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      ok = false;
+      break;
+    }
+    if (!write_all_fd(out_fd, buf.data(), static_cast<size_t>(n))) {
+      ok = false;
+      break;
+    }
+  }
+  ::close(out_fd);
+  ::close(in_fd);
+  return ok;
+}
+
+bool copy_recursive(const std::string &src, const std::string &dst) {
+  struct stat st {};
+  if (::lstat(src.c_str(), &st) != 0)
+    return false;
+  if (S_ISDIR(st.st_mode)) {
+    (void)::mkdir(dst.c_str(), 0777);
+    DIR *d = ::opendir(src.c_str());
+    if (!d)
+      return false;
+    bool ok = true;
+    struct dirent *de = nullptr;
+    while ((de = ::readdir(d)) != nullptr) {
+      if (std::strcmp(de->d_name, ".") == 0 || std::strcmp(de->d_name, "..") == 0)
+        continue;
+      if (!copy_recursive(src + "/" + de->d_name, dst + "/" + de->d_name)) {
+        ok = false;
+        break;
+      }
+    }
+    ::closedir(d);
+    return ok;
+  }
+  return copy_file_buf(src, dst);
+}
+
+bool remove_recursive(const std::string &path) {
+  struct stat st {};
+  if (::lstat(path.c_str(), &st) != 0)
+    return false;
+  if (S_ISDIR(st.st_mode)) {
+    DIR *d = ::opendir(path.c_str());
+    if (!d)
+      return false;
+    bool ok = true;
+    struct dirent *de = nullptr;
+    while ((de = ::readdir(d)) != nullptr) {
+      if (std::strcmp(de->d_name, ".") == 0 || std::strcmp(de->d_name, "..") == 0)
+        continue;
+      if (!remove_recursive(path + "/" + de->d_name)) {
+        ok = false;
+        break;
+      }
+    }
+    ::closedir(d);
+    return ok && (::rmdir(path.c_str()) == 0);
+  }
+  return ::unlink(path.c_str()) == 0;
 }
 
 bool write_all_fd(int fd, const void *buf, size_t len) {
@@ -497,11 +725,26 @@ bool extract_json_string(std::string_view json, std::string_view key,
   const size_t q1 = json.find('"', colon + 1);
   if (q1 == std::string_view::npos)
     return false;
-  const size_t q2 = json.find('"', q1 + 1);
-  if (q2 == std::string_view::npos)
-    return false;
-  out = std::string(json.substr(q1 + 1, q2 - q1 - 1));
-  return true;
+  out.clear();
+  for (size_t i = q1 + 1; i < json.size(); ++i) {
+    const char c = json[i];
+    if (c == '"')
+      return true;
+    if (c == '\\' && i + 1 < json.size()) {
+      const char esc = json[++i];
+      if (esc == 'n')
+        out.push_back('\n');
+      else if (esc == 'r')
+        out.push_back('\r');
+      else if (esc == 't')
+        out.push_back('\t');
+      else
+        out.push_back(esc);
+    } else {
+      out.push_back(c);
+    }
+  }
+  return false;
 }
 
 bool extract_json_bool(std::string_view json, std::string_view key, bool &out) {
@@ -705,6 +948,193 @@ void handle_info(int fd) {
   send_json(fd, 200, json);
 }
 
+void handle_fs_list(int fd, std::string dir_path) {
+  if (dir_path.empty())
+    dir_path = "/data";
+  while (dir_path.size() > 1 && dir_path.back() == '/')
+    dir_path.pop_back();
+  if (!is_safe_abs_path(dir_path)) {
+    send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
+    return;
+  }
+
+  DIR *d = ::opendir(dir_path.c_str());
+  if (!d) {
+    send_json(fd, 404, "{\"ok\":false,\"message\":\"Cannot open directory\"}");
+    return;
+  }
+
+  struct FsItem {
+    std::string name;
+    bool is_dir;
+    uint64_t size;
+  };
+  std::vector<FsItem> items;
+  struct dirent *de = nullptr;
+  while ((de = ::readdir(d)) != nullptr) {
+    if (std::strcmp(de->d_name, ".") == 0 || std::strcmp(de->d_name, "..") == 0)
+      continue;
+    const std::string full =
+        (dir_path == "/" ? "/" : dir_path + "/") + de->d_name;
+    struct stat st {};
+    bool is_dir = (de->d_type == DT_DIR);
+    uint64_t sz = 0;
+    if (::stat(full.c_str(), &st) == 0) {
+      is_dir = S_ISDIR(st.st_mode);
+      sz = is_dir ? 0 : static_cast<uint64_t>(st.st_size);
+    }
+    items.push_back({de->d_name, is_dir, sz});
+  }
+  ::closedir(d);
+
+  std::sort(items.begin(), items.end(), [](const FsItem &a, const FsItem &b) {
+    if (a.is_dir != b.is_dir)
+      return a.is_dir > b.is_dir;
+    return a.name < b.name;
+  });
+
+  std::string json = "{\"ok\":true,\"path\":\"" + json_escape(dir_path) +
+                     "\",\"roots\":[\"/\",\"/data\",\"/data/OnionHEN\",\"/user\"";
+  for (int i = 0; i <= 7; ++i) {
+    const std::string u = "/mnt/usb" + std::to_string(i);
+    struct stat st {};
+    if (::stat(u.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+      json += ",\"" + u + "\"";
+  }
+  for (int i = 0; i <= 3; ++i) {
+    const std::string e = "/mnt/ext" + std::to_string(i);
+    struct stat st {};
+    if (::stat(e.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+      json += ",\"" + e + "\"";
+  }
+  json += "],\"entries\":[";
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (i > 0)
+      json += ",";
+    json += "{\"name\":\"" + json_escape(items[i].name) + "\",\"dir\":" +
+            (items[i].is_dir ? "true" : "false") +
+            ",\"size\":" + std::to_string(items[i].size) + "}";
+  }
+  json += "]}";
+  send_json(fd, 200, json);
+}
+
+void handle_fs_download(int fd, const std::string &file_path) {
+  if (!is_safe_abs_path(file_path)) {
+    send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
+    return;
+  }
+  struct stat st {};
+  if (::stat(file_path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+    send_json(fd, 404, "{\"ok\":false,\"message\":\"File not found\"}");
+    return;
+  }
+  const int in_fd = ::open(file_path.c_str(), O_RDONLY);
+  if (in_fd < 0) {
+    send_json(fd, 500, "{\"ok\":false,\"message\":\"Failed to open file\"}");
+    return;
+  }
+  const size_t sl = file_path.find_last_of('/');
+  const std::string fname =
+      sl == std::string::npos ? file_path : file_path.substr(sl + 1);
+  char hdr[512];
+  const int hn = std::snprintf(
+      hdr, sizeof(hdr),
+      "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+      "Content-Length: %llu\r\nContent-Disposition: attachment; filename=\"%s\"\r\n"
+      "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
+      static_cast<unsigned long long>(st.st_size), fname.c_str());
+  if (hn > 0)
+    (void)send(fd, hdr, static_cast<size_t>(hn), 0);
+
+  std::vector<char> buf(kIoBufBytes);
+  for (;;) {
+    const ssize_t n = ::read(in_fd, buf.data(), buf.size());
+    if (n <= 0)
+      break;
+    size_t off = 0;
+    while (off < static_cast<size_t>(n)) {
+      const ssize_t w = send(fd, buf.data() + off, static_cast<size_t>(n) - off, 0);
+      if (w <= 0) {
+        ::close(in_fd);
+        return;
+      }
+      off += static_cast<size_t>(w);
+    }
+  }
+  ::close(in_fd);
+}
+
+void handle_fs_read(int fd, const std::string &file_path) {
+  if (!is_safe_abs_path(file_path)) {
+    send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
+    return;
+  }
+  struct stat st {};
+  if (::stat(file_path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+    send_json(fd, 404, "{\"ok\":false,\"message\":\"File not found\"}");
+    return;
+  }
+  if (static_cast<size_t>(st.st_size) > kMaxTextEditBytes) {
+    send_json(fd, 400, "{\"ok\":false,\"message\":\"File too large for text editor (max 512 KB)\"}");
+    return;
+  }
+  const int in_fd = ::open(file_path.c_str(), O_RDONLY);
+  if (in_fd < 0) {
+    send_json(fd, 500, "{\"ok\":false,\"message\":\"Cannot open file\"}");
+    return;
+  }
+  std::string content(static_cast<size_t>(st.st_size), '\0');
+  size_t off = 0;
+  while (off < content.size()) {
+    const ssize_t n = ::read(in_fd, content.data() + off, content.size() - off);
+    if (n <= 0)
+      break;
+    off += static_cast<size_t>(n);
+  }
+  content.resize(off);
+  ::close(in_fd);
+  send_json(fd, 200, "{\"ok\":true,\"content\":\"" + json_escape(content) + "\"}");
+}
+
+bool stream_upload_to_file(int fd, const std::string &req, size_t body_off,
+                           uint64_t content_len, const std::string &dest) {
+  const int out_fd = ::open(dest.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  if (out_fd < 0)
+    return false;
+  uint64_t written = 0;
+  bool ok = true;
+  if (req.size() > body_off) {
+    const size_t avail = req.size() - body_off;
+    const size_t take = content_len > 0 ? std::min<uint64_t>(avail, content_len) : avail;
+    ok = write_all_fd(out_fd, req.data() + body_off, take);
+    written += take;
+  }
+  std::vector<char> io_buf(kIoBufBytes);
+  while (ok && (content_len == 0 || written < content_len)) {
+    const size_t want = content_len > 0
+                            ? static_cast<size_t>(std::min<uint64_t>(io_buf.size(), content_len - written))
+                            : io_buf.size();
+    const ssize_t n = recv(fd, io_buf.data(), want, 0);
+    if (n == 0)
+      break;
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      ok = false;
+      break;
+    }
+    ok = write_all_fd(out_fd, io_buf.data(), static_cast<size_t>(n));
+    written += static_cast<size_t>(n);
+  }
+  ::close(out_fd);
+  if (!ok || (content_len > 0 && written < content_len)) {
+    (void)::unlink(dest.c_str());
+    return false;
+  }
+  return true;
+}
+
 void handle_client(int fd) {
   std::string req;
   req.reserve(2048);
@@ -757,44 +1187,41 @@ void handle_client(int fd) {
     handle_info(fd);
     return;
   }
+  if (method == "GET" && path == "/api/fs/list") {
+    handle_fs_list(fd, query_param(query, "path"));
+    return;
+  }
+  if (method == "GET" && path == "/api/fs/download") {
+    handle_fs_download(fd, query_param(query, "path"));
+    return;
+  }
+  if (method == "GET" && path == "/api/fs/read") {
+    handle_fs_read(fd, query_param(query, "path"));
+    return;
+  }
+  if (method == "POST" && path == "/api/fs/upload") {
+    std::string dir = query_param(query, "dir");
+    while (dir.size() > 1 && dir.back() == '/')
+      dir.pop_back();
+    const std::string name = sanitize_file_name(query_param(query, "name"));
+    if (!is_safe_abs_path(dir)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid directory\"}");
+      return;
+    }
+    const std::string dest = (dir == "/" ? "/" : dir + "/") + name;
+    if (!stream_upload_to_file(fd, req, body_off, content_len, dest)) {
+      send_json(fd, 500, "{\"ok\":false,\"message\":\"Upload failed\"}");
+      return;
+    }
+    send_json(fd, 200, "{\"ok\":true,\"message\":\"Uploaded " + json_escape(name) + "\"}");
+    return;
+  }
   if (method == "POST" && path == "/api/upload") {
     const std::string name = sanitize_pkg_name(query_param(query, "name"));
     const bool do_install = query_param(query, "install") != "0";
     const std::string dest = std::string(kPkgStageDir) + "/" + name;
     (void)mkdir(kPkgStageDir, 0777);
-    const int out_fd = ::open(dest.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (out_fd < 0) {
-      send_json(fd, 500, "{\"ok\":false,\"message\":\"Failed to create PKG file\"}");
-      return;
-    }
-    uint64_t written = 0;
-    bool ok = true;
-    if (req.size() > body_off) {
-      const size_t avail = req.size() - body_off;
-      const size_t take = content_len > 0 ? std::min<uint64_t>(avail, content_len) : avail;
-      ok = write_all_fd(out_fd, req.data() + body_off, take);
-      written += take;
-    }
-    std::vector<char> io_buf(kIoBufBytes);
-    while (ok && (content_len == 0 || written < content_len)) {
-      const size_t want = content_len > 0
-                              ? static_cast<size_t>(std::min<uint64_t>(io_buf.size(), content_len - written))
-                              : io_buf.size();
-      const ssize_t n = recv(fd, io_buf.data(), want, 0);
-      if (n == 0)
-        break;
-      if (n < 0) {
-        if (errno == EINTR)
-          continue;
-        ok = false;
-        break;
-      }
-      ok = write_all_fd(out_fd, io_buf.data(), static_cast<size_t>(n));
-      written += static_cast<size_t>(n);
-    }
-    close(out_fd);
-    if (!ok || (content_len > 0 && written < content_len)) {
-      (void)::unlink(dest.c_str());
+    if (!stream_upload_to_file(fd, req, body_off, content_len, dest)) {
       send_json(fd, 500, "{\"ok\":false,\"message\":\"Upload incomplete\"}");
       return;
     }
@@ -887,6 +1314,71 @@ void handle_client(int fd) {
     if (extract_json_bool(body, "app_jailbreak_enabled", b))
       kvs.push_back({"app_jailbreak_enabled", b ? "1" : "0"});
     const bool ok = fan_ok && (kvs.empty() || update_settings_kv(kvs));
+    send_json(fd, ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
+    return;
+  }
+  if (method == "POST" && path == "/api/fs/write") {
+    std::string fpath, content;
+    if (!extract_json_string(body, "path", fpath) ||
+        !extract_json_string(body, "content", content) ||
+        !is_safe_abs_path(fpath) || is_protected_root(fpath)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path or payload\"}");
+      return;
+    }
+    const int out_fd = ::open(fpath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    const bool ok =
+        out_fd >= 0 && write_all_fd(out_fd, content.data(), content.size()) &&
+        (::close(out_fd) == 0);
+    if (out_fd >= 0 && !ok)
+      ::close(out_fd);
+    send_json(fd, ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
+    return;
+  }
+  if (method == "POST" && path == "/api/fs/mkdir") {
+    std::string dpath;
+    if (!extract_json_string(body, "path", dpath) || !is_safe_abs_path(dpath)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
+      return;
+    }
+    const bool ok = (::mkdir(dpath.c_str(), 0777) == 0);
+    send_json(fd, ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
+    return;
+  }
+  if (method == "POST" && path == "/api/fs/rename") {
+    std::string from, to;
+    if (!extract_json_string(body, "from", from) ||
+        !extract_json_string(body, "to", to) || !is_safe_abs_path(from) ||
+        !is_safe_abs_path(to) || is_protected_root(from)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
+      return;
+    }
+    bool ok = (::rename(from.c_str(), to.c_str()) == 0);
+    if (!ok && errno == EXDEV) {
+      ok = copy_recursive(from, to) && remove_recursive(from);
+    }
+    send_json(fd, ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
+    return;
+  }
+  if (method == "POST" && path == "/api/fs/copy") {
+    std::string from, to;
+    if (!extract_json_string(body, "from", from) ||
+        !extract_json_string(body, "to", to) || !is_safe_abs_path(from) ||
+        !is_safe_abs_path(to)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
+      return;
+    }
+    const bool ok = copy_recursive(from, to);
+    send_json(fd, ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
+    return;
+  }
+  if (method == "POST" && path == "/api/fs/delete") {
+    std::string fpath;
+    if (!extract_json_string(body, "path", fpath) ||
+        !is_safe_abs_path(fpath) || is_protected_root(fpath)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Refused protected path\"}");
+      return;
+    }
+    const bool ok = remove_recursive(fpath);
     send_json(fd, ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
     return;
   }

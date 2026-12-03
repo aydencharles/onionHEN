@@ -42,7 +42,7 @@ The build script synchronizes kstuff-ng and elfldr, applies the local kstuff com
 
 ## Donations
 
-If this work is useful to you, donations are welcome: [PayPal.me/imsobrokeitsnoteven](https://paypal.me/imsobrokeitsnoteven).
+If this work is useful to you, donations are welcome: [PayPal.me/imsobrokeitsnotevenf](https://paypal.me/imsobrokeitsnotevenf).
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # Original fork README (preserved verbatim)

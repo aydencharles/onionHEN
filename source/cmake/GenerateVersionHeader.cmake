@@ -4,7 +4,6 @@ endif()
 
 find_program(GIT_EXECUTABLE git)
 
-set(_git_clean FALSE)
 set(_git_tag "")
 set(_git_base_tag "")
 set(_git_branch "")
@@ -30,31 +29,19 @@ function(_onion_pick_first_git_tag _out_var)
 endfunction()
 
 if(GIT_EXECUTABLE)
-  execute_process(
-    COMMAND "${GIT_EXECUTABLE}" -C "${REPO_ROOT}" status --porcelain
-            --untracked-files=normal
-    RESULT_VARIABLE _status_result
-    OUTPUT_VARIABLE _status_output
-    ERROR_QUIET
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-  )
-  if(_status_result EQUAL 0 AND _status_output STREQUAL "")
-    set(_git_clean TRUE)
+  # Prefer semantic version tags over nightly/other tags when multiple tags
+  # point at HEAD (e.g. v1.0.0-beta1 and nightly-2026-12-02 on the same commit).
+  # Do not use working-tree status here: uninitialized submodules make a clean
+  # tag checkout appear modified in GitHub Actions.
+  _onion_pick_first_git_tag(_git_tag "v[0-9]*" "V[0-9]*" "[0-9]*")
+  if(_git_tag STREQUAL "")
+    _onion_pick_first_git_tag(_git_tag "nightly-*")
   endif()
-
-  if(_git_clean)
-    # Prefer semantic version tags over nightly/other tags when multiple tags
-    # point at HEAD (e.g. v1.0.0-beta1 and nightly-2026-12-02 on the same commit).
-    _onion_pick_first_git_tag(_git_tag "v[0-9]*" "V[0-9]*" "[0-9]*")
-    if(_git_tag STREQUAL "")
-      _onion_pick_first_git_tag(_git_tag "nightly-*")
-    endif()
-    if(_git_tag STREQUAL "")
-      _onion_pick_first_git_tag(_git_tag "nightly")
-    endif()
-    if(_git_tag STREQUAL "")
-      _onion_pick_first_git_tag(_git_tag)
-    endif()
+  if(_git_tag STREQUAL "")
+    _onion_pick_first_git_tag(_git_tag "nightly")
+  endif()
+  if(_git_tag STREQUAL "")
+    _onion_pick_first_git_tag(_git_tag)
   endif()
 
   execute_process(

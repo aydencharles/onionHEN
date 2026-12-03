@@ -65,7 +65,7 @@ void apply_daemon_settings_locked(const onion::Settings &previous,
           onion::app_jailbreak::SettingsSyncAction::None) {
     app_jailbreak_set_enabled(s.app_jailbreak_enabled);
   }
-  onion::daemon::force_120hz::sync_settings(s.unlock_hfr_vrr);
+  (void)onion::daemon::force_120hz::sync_settings(s.unlock_hfr_vrr);
 
   if (sync_fan_hardware) {
     if (s.enable_fan_speed) {
@@ -156,6 +156,14 @@ bool update_settings_kv(const std::vector<onion::SettingsKeyValue> &changes) {
     if (!onion::settings_apply_kv_pairs(&merged, changes)) {
       LOG_WARN("[Daemon] Rejected invalid settings update batch (%zu keys)",
                changes.size());
+      return false;
+    }
+
+    if (merged.unlock_hfr_vrr &&
+        merged.unlock_hfr_vrr != previous.unlock_hfr_vrr &&
+        !onion::daemon::force_120hz::sync_settings(true)) {
+      LOG_WARN("[Daemon] SceShellCore HFR/VRR patch failed; rejecting "
+               "unlock_hfr_vrr=true");
       return false;
     }
 

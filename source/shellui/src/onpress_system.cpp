@@ -1,8 +1,11 @@
 /* Copyright (C) 2025 OnionHEN / LightningMods — OnPress system settings domain */
 #include "onpress.hpp"
+#include "plugin_progress.hpp"
 #include "toolbox_i18n.hpp"
 #include <onion/notify_i18n.h>
 #include <cstdlib>
+#include <utility>
+#include <vector>
 
 static OnPressResult id_start_opt(OnPressContext &ctx) {
   char *end = nullptr;
@@ -115,9 +118,52 @@ static OnPressResult id_unlock_hfr_vrr(OnPressContext &ctx) {
   if (enabled == ctx.pending.unlock_hfr_vrr) {
     return OnPressResult::EarlyReturn;
   }
+  ctx.dirty = false;
   ctx.pending.unlock_hfr_vrr = enabled;
-  LOG_INFO("Unlock HFR/VRR attributes: %s", enabled ? "enabled" : "disabled");
-  return OnPressResult::Handled;
+
+  const auto diff = onion::settings_diff_kv(ctx.baseline, ctx.pending);
+  if (diff.empty()) {
+    return OnPressResult::Consumed;
+  }
+
+  std::vector<std::pair<std::string, std::string>> pairs;
+  pairs.reserve(diff.size());
+  for (const auto &kv : diff) {
+    pairs.emplace_back(kv.key, kv.value);
+  }
+
+  const std::string ctrl_id = ctx.id;
+  const std::string ctrl_title =
+      ctx.title.empty() ? toolbox_i18n::tr("display.unlock_hfr_vrr")
+                        : ctx.title;
+  const bool launched = async_progress_run(
+      ctrl_title, toolbox_i18n::tr("pkg.msg.wait"),
+      [pairs = std::move(pairs)](const AsyncProgressCallbacks &cb, uint64_t gen,
+                                 std::string &detail) -> bool {
+        cb.set_progress(gen, 35, {});
+        if (!IPC_Client::get_instance(false).update_settings(pairs)) {
+          detail = toolbox_i18n::tr("plugins.external.progress_failed");
+          return false;
+        }
+        return true;
+      },
+      [ctrl_id, enabled](bool ok, const std::string &) {
+        if (ok) {
+          apply_overlay_layout();
+          shellui_sync_runtime_settings(shellui_settings());
+          LOG_INFO("Unlock HFR/VRR attributes: %s",
+                   enabled ? "enabled" : "disabled");
+        } else {
+          LOG_ERROR("Failed to toggle Unlock HFR/VRR attributes (%s)",
+                    enabled ? "enabled" : "disabled");
+        }
+        plugin_progress_queue_element_reset(ctrl_id);
+      });
+  if (!launched) {
+    notify("%s", toolbox_i18n::tr("plugins.external.progress_failed"));
+    return OnPressResult::Consumed;
+  }
+  return OnPressResult::Consumed;
 }
 
 static OnPressResult id_force_120hz(OnPressContext &ctx) {

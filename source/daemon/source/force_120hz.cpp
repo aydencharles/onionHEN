@@ -1110,14 +1110,14 @@ void init(uint32_t fw_major, bool unlock_hfr_vrr) {
     (void)ensure_shellcore_patch_locked(true);
 }
 
-void sync_settings(bool unlock_hfr_vrr) {
+bool sync_settings(bool unlock_hfr_vrr) {
   std::lock_guard<std::mutex> lock(g_state_mutex);
   if (!g_initialized)
-    return;
+    return !unlock_hfr_vrr;
   g_shellcore_fail_notified = false;
   if (!unlock_hfr_vrr && g_shellcore_stub_va == 0)
-    return;
-  (void)ensure_shellcore_patch_locked(unlock_hfr_vrr);
+    return true;
+  return ensure_shellcore_patch_locked(unlock_hfr_vrr);
 }
 
 bool want_game_hooks(std::string_view title_id) {

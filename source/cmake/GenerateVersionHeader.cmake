@@ -96,7 +96,7 @@ if(GIT_EXECUTABLE)
   endif()
 endif()
 
-if(_git_clean AND NOT _git_tag STREQUAL "")
+if(NOT _git_tag STREQUAL "")
   if(_git_tag MATCHES "^([vV]|nightly($|-))")
     set(_version "${_git_tag}")
   else()

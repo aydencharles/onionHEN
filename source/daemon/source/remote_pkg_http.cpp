@@ -63,6 +63,7 @@ constexpr int kMaxActiveConns = 16;
 std::atomic<bool> g_running{false};
 std::atomic<int> g_listen_fd{-1};
 std::atomic<int> g_active_conns{0};
+std::time_t g_start_time = 0;
 pthread_t g_thread{};
 bool g_thread_started = false;
 
@@ -233,6 +234,12 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
 .crumb:hover{border-color:var(--accent)}
 .crumb-sep{color:var(--muted);font-size:11px}
 .hidden{display:none!important}
+.ggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px}
+.gcard{background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px;transition:transform .15s,border-color .15s}
+.gcard:hover{transform:translateY(-2px);border-color:var(--accent)}
+.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.mcard{background:var(--panel2);border:1px solid var(--border);border-radius:12px;overflow:hidden;cursor:pointer;transition:transform .15s,border-color .15s}
+.mcard:hover{transform:translateY(-2px);border-color:var(--accent)}
 </style>
 </head>
 <body>
@@ -251,6 +258,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
       <div class="pill">💾 <b id="freeSpace">--</b></div>
       <div class="pill">🧩 <b id="bridgeState">--</b></div>
       <a id="ps4mPill" class="pill hidden" href="#" target="_blank" style="text-decoration:none;border-color:var(--accent);color:var(--accent)">🔗 PS4Mount :8770</a>
+      <button id="qrBtn" class="pill" style="cursor:pointer" title="Mobile QR Quick Connect">📱 QR</button>
       <select id="quickTheme" title="Switch Theme" style="padding:5px 9px;font-size:12px;border-radius:999px;cursor:pointer">
         <option value="cyan">🎨 Cyber Cyan</option>
         <option value="ps5">💙 PS5 Cobalt</option>
@@ -267,6 +275,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
     <button class="tab active" data-tab="pkg">📦 Remote PKG</button>
     <button class="tab" data-tab="fm">📂 File Manager</button>
     <button class="tab" data-tab="games">🕹️ Games</button>
+    <button class="tab" data-tab="media">📸 Media</button>
     <button class="tab" data-tab="cheats">🎮 Cheats &amp; Patches</button>
     <button class="tab" data-tab="tools">🔌 Payloads &amp; Plugins</button>
     <button class="tab" data-tab="logs">📜 Logs</button>
@@ -412,7 +421,8 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
       <h2>
         <span>🕹️ Installed Games</span>
         <span class="row">
-          <input id="gameSearch" type="text" placeholder="Filter Title ID..." style="width:160px;padding:6px 10px;font-size:12px">
+          <input id="gameSearch" type="text" placeholder="Filter Title / ID..." style="width:150px;padding:6px 10px;font-size:12px">
+          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="gameViewBtn">▦ Grid</button>
           <button class="btn sec" style="padding:5px 10px;font-size:12px" id="gamesRefreshBtn">Refresh</button>
         </span>
       </h2>
@@ -424,7 +434,17 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
           <span>💾 Save Backups &amp; Restore</span>
           <button class="btn sec" style="padding:5px 10px;font-size:12px" id="saveBackupsRefreshBtn">Refresh</button>
         </h2>
-        <div class="list" id="saveBackupsList" style="max-height:210px"></div>
+        <div class="list" id="saveBackupsList" style="max-height:175px"></div>
+      </div>
+      <div class="card">
+        <h2>
+          <span>🏆 Trophies <span class="sub" id="trophySub"></span></span>
+          <span class="row">
+            <button class="btn sec" style="padding:4px 8px;font-size:11px" onclick="backupTrophies('usb')">💾 →USB</button>
+            <button class="btn sec" style="padding:4px 8px;font-size:11px" onclick="backupTrophies('local')">📁 →Local</button>
+          </span>
+        </h2>
+        <div class="list" id="trophyList" style="max-height:140px"></div>
       </div>
       <div class="card">
         <h2>
@@ -493,6 +513,11 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
       <div class="row" style="margin-bottom:14px">
         <input id="notifyMsgInput" type="text" placeholder="Send PS5 on-screen notification..." style="padding:6px 10px;font-size:12px">
         <button class="btn sec" style="font-size:12px" id="notifySendBtn">🔔 Notify TV</button>
+        <button class="btn danger" style="font-size:12px" id="shutdownStackBtn">⏻ Stop OnionHEN</button>
+      </div>
+      <div id="elfDropZone" class="drop" style="padding:14px;margin-bottom:14px">
+        ⚡ Drop any <b>.elf</b> / <b>.bin</b> payload here to upload &amp; inject immediately
+        <input id="elfDropInput" type="file" accept=".elf,.bin" class="hidden">
       </div>
       <h2>User Payloads (.elf)</h2>
       <div class="list" id="payloadList"></div>
@@ -583,13 +608,35 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
       </div>
     </div>
   </div>
+  <div id="tab-media" class="grid hidden">
+    <div class="card">
+      <h2>
+        <span>📸 PS5 Screenshots &amp; Captures</span>
+        <button class="btn sec" style="padding:5px 10px;font-size:12px" id="mediaRefreshBtn">Refresh</button>
+      </h2>
+      <div class="mgrid" id="mediaGrid"></div>
+    </div>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 <div id="imgModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.82);display:grid;place-items:center;z-index:80;padding:20px" onclick="this.classList.add('hidden')">
   <img id="imgModalPic" style="max-width:92vw;max-height:86vh;border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,.7)">
 </div>
+<div id="qrModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.78);display:grid;place-items:center;z-index:84;padding:18px" onclick="if(event.target===this)this.classList.add('hidden')">
+  <div class="card" style="max-width:340px;width:100%;text-align:center">
+    <h2><span>📱 Mobile Quick Connect</span><button class="btn sec" style="padding:4px 9px;font-size:12px" onclick="$('qrModal').classList.add('hidden')">✕</button></h2>
+    <div id="qrBox" style="background:#fff;padding:12px;border-radius:12px;display:inline-block;margin:8px auto"></div>
+    <div class="sub" id="qrUrlText" style="word-break:break-all;margin-top:6px"></div>
+  </div>
+</div>
+<div id="hexModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.78);display:grid;place-items:center;z-index:86;padding:18px" onclick="if(event.target===this)this.classList.add('hidden')">
+  <div class="card" style="max-width:740px;width:100%">
+    <h2><span id="hexTitle">🔍 Hex Viewer</span><button class="btn sec" style="padding:4px 9px;font-size:12px" onclick="$('hexModal').classList.add('hidden')">✕</button></h2>
+    <pre id="hexBody" style="background:#070b12;color:#cbd5e1;border:1px solid var(--border);border-radius:10px;padding:12px;font-size:11px;max-height:420px;overflow:auto;margin:0;white-space:pre"></pre>
+  </div>
+</div>
 <div id="pkgModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.78);display:grid;place-items:center;z-index:85;padding:18px" onclick="if(event.target===this)this.classList.add('hidden')">
-  <div class="card" style="max-width:480px;width:100%;animation:fadeSlideUp .18s ease">
+  <div class="card" style="max-width:520px;width:100%;animation:fadeSlideUp .18s ease">
     <h2><span>📦 PKG Preview</span><button class="btn sec" style="padding:4px 9px;font-size:12px" onclick="$('pkgModal').classList.add('hidden')">✕</button></h2>
     <div class="row" style="align-items:flex-start;gap:14px;margin-bottom:12px">
       <img id="pkgPrevIcon" style="width:88px;height:88px;border-radius:12px;object-fit:cover;background:var(--panel2);border:1px solid var(--border)">
@@ -598,6 +645,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
         <div id="pkgPrevMeta" class="sub" style="line-height:1.6"></div>
       </div>
     </div>
+    <div id="pkgPrevEntries" class="list" style="max-height:150px;margin-bottom:12px"></div>
     <div class="row" style="justify-content:flex-end">
       <button class="btn sec" onclick="$('pkgModal').classList.add('hidden')">Close</button>
       <button class="btn sec hidden" id="pkgPrevMountBtn">💿 Mount (ps4mount)</button>
@@ -624,12 +672,13 @@ function applyPrefs(){
 $("quickTheme").onchange=()=>{localStorage.setItem("oh_theme",$("quickTheme").value);applyPrefs();};
 document.querySelectorAll(".tab").forEach(btn=>btn.onclick=()=>{
   document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b===btn));
-  ["pkg","fm","games","cheats","tools","logs","cfg","ui"].forEach(k=>$("tab-"+k).classList.toggle("hidden",btn.dataset.tab!==k));
+  ["pkg","fm","games","media","cheats","tools","logs","cfg","ui"].forEach(k=>$("tab-"+k).classList.toggle("hidden",btn.dataset.tab!==k));
   if(btn.dataset.tab==="fm"){
     fmLoad(0,fmPanes[0].cur);if(fmDual)fmLoad(1,fmPanes[1].cur);
     fetch("/api/fs/task").then(r=>r.json()).then(t=>{if(t.active)fmStartTaskPoll();}).catch(()=>{});
   }
   if(btn.dataset.tab==="games")gamesLoad();
+  if(btn.dataset.tab==="media")mediaLoad();
   if(btn.dataset.tab==="cheats")cheatsLoad();
   if(btn.dataset.tab==="tools")toolsLoad();
   if(btn.dataset.tab==="logs")logsLoadList();
@@ -735,7 +784,8 @@ function renderTempSpark(){
 async function refresh(){
   try{
     const res=await fetch("/api/info");const d=await res.json();
-    $("subInfo").textContent=`OnionHEN ${d.version} • FW ${d.fw}`;
+    const up=d.uptimeSec||0;const upStr=Math.floor(up/3600)+"h "+Math.floor((up%3600)/60)+"m";
+    $("subInfo").textContent=`OnionHEN ${d.version} • FW ${d.fw} • Up ${upStr} • PID ${d.daemonPid||"--"}`;
     $("gameState").textContent=d.gameTid?(d.gameTid+(d.fpsValid?` • ${d.fps} FPS`:"")):"Home";
     $("procMetaLine").textContent=d.gameTid?`Active Game: ${d.gameTid} (PID ${d.gamePid})`:"Active Game: Home / None";
     $("tempState").textContent=(d.cpuTemp||d.socTemp)?`${d.cpuTemp}°C / ${d.socTemp}°C`:"--";
@@ -949,6 +999,7 @@ function fmRender(p){
     }));
     if(!e.dir){
       if(/\.(png|jpg|jpeg|webp|gif)$/i.test(e.name))act.appendChild(mkBtn("🖼️","btn sec","Preview image",()=>{$("imgModalPic").src="/api/fs/download?path="+encodeURIComponent(full)+"&inline=1";$("imgModal").classList.remove("hidden");}));
+      act.appendChild(mkBtn("🔍","btn sec","Hex preview (first 4 KB)",()=>openHex(full,e.name)));
       act.appendChild(mkBtn("⬇️","btn sec","Download",()=>location.href="/api/fs/download?path="+encodeURIComponent(full)));
       if(e.size<=524288)act.appendChild(mkBtn("📝","btn sec","Edit text",()=>fmOpenEdit(full)));
     }
@@ -1467,8 +1518,207 @@ async function pkgPreview(p){
   $("pkgPrevMountBtn").classList.toggle("hidden",!window._ps4mActive||!d.title_id);
   $("pkgPrevMountBtn").onclick=async()=>{const rr=await fetch("/api/ps4mount/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:"/api/mount?title_id="+encodeURIComponent(d.title_id)})});const dd=await rr.json();toast(dd.msg||dd.message||"Mount requested via ps4mount");};
   $("pkgPrevInstallBtn").onclick=()=>{$("pkgModal").classList.add("hidden");installPkg(p);};
+  const el=$("pkgPrevEntries");el.innerHTML="";
+  for(const en of (d.entries||[])){
+    const row=document.createElement("div");row.className="item";row.style.padding="6px 10px";
+    row.innerHTML=`<div class="meta"><b>${escHtml(en.name)}</b> (0x${en.id.toString(16)}) • ${fmtBytes(en.size)}</div>`;
+    const db=document.createElement("button");db.className="btn sec";db.style.cssText="padding:4px 8px;font-size:11px";db.textContent="⬇️";
+    db.onclick=()=>location.href="/api/pkg/entry?path="+encodeURIComponent(p)+"&id="+en.id;
+    row.appendChild(db);el.appendChild(row);
+  }
   $("pkgModal").classList.remove("hidden");
 }
+</script>
+)HTML";
+
+const char kIndexHtmlScript2[] = R"HTML(<script>
+let gameGridMode=false;
+$("gameViewBtn").onclick=()=>{gameGridMode=!gameGridMode;$("gameViewBtn").textContent=gameGridMode?"☰ List":"▦ Grid";gamesRender();};
+gamesRender=function(){
+  const q=($("gameSearch").value||"").toLowerCase();
+  const gl=$("gamesList");gl.innerHTML="";
+  gl.className=gameGridMode?"ggrid":"list";
+  const arr=gamesCache.filter(g=>!q||g.tid.toLowerCase().includes(q)||(g.title||"").toLowerCase().includes(q));
+  if(!arr.length){gl.innerHTML='<div class="sub">No games found in /user/appmeta</div>';return;}
+  for(const g of arr){
+    const title=g.title||g.tid;const ver=g.ver?("v"+g.ver+" • "):"";
+    const mkSave=(tid,where)=>async()=>{
+      const usb=(fmRootsInfo.find(x=>x.path.startsWith("/mnt/usb"))||{}).path||"/mnt/usb0";
+      const dest=where==="usb"?(usb+"/ps5_savedata_backup"):"/data/OnionHEN/backups/savedata";
+      const r=await fetch("/api/fs/backup_saves",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tid,dest})});
+      const d=await r.json();if(!d.ok)return toast(d.message||"No savedata");
+      document.querySelector('.tab[data-tab="fm"]').click();fmStartTaskPoll();
+    };
+    const mkLaunch=tid=>async()=>{
+      const r=await fetch("/api/games/launch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tid})});
+      const d=await r.json();toast(d.message||(d.ok?"Launched":"Failed"));
+    };
+    if(gameGridMode){
+      const c=document.createElement("div");c.className="gcard";
+      if(g.hasIcon){
+        const img=document.createElement("img");img.loading="lazy";
+        img.src="/api/fs/download?path="+encodeURIComponent("/user/appmeta/"+g.tid+"/icon0.png")+"&inline=1";
+        img.style.cssText="width:100%;aspect-ratio:1;border-radius:9px;object-fit:cover";c.appendChild(img);
+      }
+      const t=document.createElement("div");t.className="name";t.textContent=title;t.title=title;
+      const m=document.createElement("div");m.className="meta";m.textContent=ver+g.tid;
+      const row=document.createElement("div");row.className="row";row.style.marginTop="auto";
+      const lb=document.createElement("button");lb.className="btn";lb.style.cssText="padding:5px 8px;font-size:11px;flex:1";lb.textContent="▶";lb.onclick=mkLaunch(g.tid);
+      const ub=document.createElement("button");ub.className="btn sec";ub.style.cssText="padding:5px 7px;font-size:11px";ub.textContent="💾";ub.title="Save→USB";ub.onclick=mkSave(g.tid,"usb");
+      const sb=document.createElement("button");sb.className="btn sec";sb.style.cssText="padding:5px 7px;font-size:11px";sb.textContent="📁";sb.title="Save→Local";sb.onclick=mkSave(g.tid,"local");
+      row.append(lb,ub,sb);c.append(t,m,row);gl.appendChild(c);
+    }else{
+      const el=document.createElement("div");el.className="item";
+      const left=document.createElement("div");left.className="row";
+      if(g.hasIcon){
+        const img=document.createElement("img");img.loading="lazy";
+        img.src="/api/fs/download?path="+encodeURIComponent("/user/appmeta/"+g.tid+"/icon0.png")+"&inline=1";
+        img.style.cssText="width:44px;height:44px;border-radius:10px;object-fit:cover";left.appendChild(img);
+      }
+      const inf=document.createElement("div");
+      inf.innerHTML=`<div class="name">${escHtml(title)} <span class="sub">${g.isPs4?"PS4":"PS5"}</span></div><div class="meta">${escHtml(ver+g.tid)}</div>`;
+      left.appendChild(inf);
+      const act=document.createElement("div");act.className="row";
+      const lb=document.createElement("button");lb.className="btn";lb.style.cssText="padding:6px 10px;font-size:11px";lb.textContent="▶️ Launch";lb.onclick=mkLaunch(g.tid);
+      const ub=document.createElement("button");ub.className="btn sec";ub.style.cssText="padding:6px 9px;font-size:11px";ub.textContent="💾 Save→USB";ub.onclick=mkSave(g.tid,"usb");
+      const sb=document.createElement("button");sb.className="btn sec";sb.style.cssText="padding:6px 9px;font-size:11px";sb.textContent="📁 Save→Local";sb.onclick=mkSave(g.tid,"local");
+      act.append(lb,ub,sb);el.append(left,act);gl.appendChild(el);
+    }
+  }
+};
+async function trophiesLoad(){
+  const r=await fetch("/api/trophies/list");const d=await r.json();
+  const tl=$("trophyList");tl.innerHTML="";
+  const arr=d.trophies||[];$("trophySub").textContent=arr.length?("("+arr.length+")"):"";
+  if(!arr.length){tl.innerHTML='<div class="sub">No trophy sets found</div>';return;}
+  for(const t of arr.slice(0,40)){
+    const el=document.createElement("div");el.className="item";
+    el.innerHTML=`<div class="name">${escHtml(t.name)} <span class="sub">${escHtml(t.kind)} • ${escHtml(t.uid)}</span></div>`;
+    tl.appendChild(el);
+  }
+}
+async function backupTrophies(where){
+  const usb=(fmRootsInfo.find(x=>x.path.startsWith("/mnt/usb"))||{}).path||"/mnt/usb0";
+  const dest=where==="usb"?(usb+"/OnionHEN/backups/trophies"):"/data/OnionHEN/backups/trophies";
+  const r=await fetch("/api/trophies/backup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({dest})});
+  const d=await r.json();if(!d.ok)return toast(d.message||"Trophy backup failed");
+  document.querySelector('.tab[data-tab="fm"]').click();fmStartTaskPoll();
+}
+const origGamesLoad=gamesLoad;
+gamesLoad=async function(){trophiesLoad();return origGamesLoad();};
+
+async function mediaLoad(){
+  const r=await fetch("/api/media/list");const d=await r.json();
+  const mg=$("mediaGrid");mg.innerHTML="";
+  const arr=d.items||[];
+  if(!arr.length){mg.innerHTML='<div class="sub">No screenshots found in /user/av_contents/photo</div>';return;}
+  for(const m of arr){
+    const c=document.createElement("div");c.className="mcard";
+    const img=document.createElement("img");img.loading="lazy";
+    img.src="/api/fs/download?path="+encodeURIComponent(m.path)+"&inline=1";
+    img.style.cssText="width:100%;aspect-ratio:16/9;object-fit:cover;display:block";
+    img.onclick=()=>{$("imgModalPic").src=img.src;$("imgModal").classList.remove("hidden");};
+    const bar=document.createElement("div");bar.className="row";bar.style.cssText="padding:6px 8px;justify-content:space-between";
+    const nm=document.createElement("span");nm.className="sub";nm.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:105px";nm.textContent=m.name;
+    const dl=document.createElement("button");dl.className="btn sec";dl.style.cssText="padding:3px 7px;font-size:11px";dl.textContent="⬇️";
+    dl.onclick=()=>location.href="/api/fs/download?path="+encodeURIComponent(m.path);
+    bar.append(nm,dl);c.append(img,bar);mg.appendChild(c);
+  }
+}
+$("mediaRefreshBtn").onclick=mediaLoad;
+
+async function openHex(path,name){
+  const r=await fetch("/api/fs/hex?path="+encodeURIComponent(path)+"&offset=0");
+  const d=await r.json();if(!d.ok)return toast(d.message||"Hex read failed");
+  const h=d.hex||"";const lines=[];
+  for(let i=0;i<h.length;i+=32){
+    const off=(i/2).toString(16).padStart(8,"0");
+    let cols="",asc="";
+    for(let j=0;j<32;j+=2){
+      if(i+j<h.length){
+        const byteHex=h.slice(i+j,i+j+2);const v=parseInt(byteHex,16);
+        cols+=byteHex+" ";asc+=(v>=32&&v<127)?String.fromCharCode(v):".";
+      }else cols+="   ";
+    }
+    lines.push(off+"  "+cols+" |"+asc+"|");
+  }
+  $("hexTitle").textContent="🔍 "+name+" ("+fmtBytes(d.size)+")";
+  $("hexBody").textContent=lines.join("\n")||"(empty file)";
+  $("hexModal").classList.remove("hidden");
+}
+
+async function runDroppedElf(file){
+  if(!file||!/\.(elf|bin)$/i.test(file.name))return toast("Drop a .elf or .bin file");
+  toast("Uploading "+file.name+"...");
+  await fetch("/api/fs/upload?dir="+encodeURIComponent("/data/OnionHEN/tmp")+"&name="+encodeURIComponent(file.name),{method:"POST",body:file});
+  const r=await fetch("/api/tools/payload",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:"/data/OnionHEN/tmp/"+file.name})});
+  const d=await r.json();toast(d.message||(d.ok?"Payload executed!":"Inject failed"));
+}
+$("elfDropZone").onclick=()=>$("elfDropInput").click();
+$("elfDropInput").onchange=e=>{if(e.target.files[0])runDroppedElf(e.target.files[0]);};
+$("elfDropZone").ondragover=e=>{e.preventDefault();$("elfDropZone").classList.add("drag");};
+$("elfDropZone").ondragleave=()=>$("elfDropZone").classList.remove("drag");
+$("elfDropZone").ondrop=e=>{e.preventDefault();$("elfDropZone").classList.remove("drag");if(e.dataTransfer.files[0])runDroppedElf(e.dataTransfer.files[0]);};
+
+$("shutdownStackBtn").onclick=async()=>{
+  if(!confirm("Stop OnionHEN daemon and restart ShellUI?"))return;
+  const r=await fetch("/api/system/shutdown_stack",{method:"POST"});const d=await r.json();
+  toast(d.message||"Shutting down...");
+};
+
+function makeQrSvg(text){
+  const b=[];const u=new TextEncoder().encode(text);
+  if(u.length>53)return '<div style="color:#000;font-size:12px">URL too long for QR</div>';
+  b.push(0x40|(u.length>>4),((u.length&0xf)<<4)|(u[0]>>4));
+  for(let i=0;i<u.length-1;i++)b.push(((u[i]&0xf)<<4)|(u[i+1]>>4));
+  b.push((u[u.length-1]&0xf)<<4);
+  for(let i=0;b.length<55;i++)b.push(i%2?0x11:0xec);
+  const gfExp=new Uint8Array(512),gfLog=new Uint8Array(256);
+  let x=1;for(let i=0;i<255;i++){gfExp[i]=x;gfLog[x]=i;x<<=1;if(x&256)x^=0x11d;}
+  for(let i=255;i<512;i++)gfExp[i]=gfExp[i-255];
+  const mul=(a,b)=>(!a||!b)?0:gfExp[gfLog[a]+gfLog[b]];
+  let g=[1];for(let i=0;i<15;i++){const ng=new Array(g.length+1).fill(0);for(let j=0;j<g.length;j++){ng[j]^=g[j];ng[j+1]^=mul(g[j],gfExp[i]);}g=ng;}
+  const ec=new Array(15).fill(0);
+  for(const d of b){const f=d^ec.shift();ec.push(0);if(f)for(let j=0;j<15;j++)ec[j]^=mul(g[j+1],f);}
+  const cw=b.concat(ec);const N=29;
+  const m=Array.from({length:N},()=>Array(N).fill(-1));
+  const res=Array.from({length:N},()=>Array(N).fill(false));
+  const set=(r,c,v)=>{m[r][c]=v?1:0;res[r][c]=true;};
+  const finder=(r0,c0)=>{for(let r=-1;r<=7;r++)for(let c=-1;c<=7;c++){const rr=r0+r,cc=c0+c;if(rr<0||rr>=N||cc<0||cc>=N)continue;const on=r>=0&&r<=6&&c>=0&&c<=6&&(r===0||r===6||c===0||c===6||(r>=2&&r<=4&&c>=2&&c<=4));set(rr,cc,on);}};
+  finder(0,0);finder(0,N-7);finder(N-7,0);
+  for(let r=20;r<=24;r++)for(let c=20;c<=24;c++)set(r,c,r===20||r===24||c===20||c===24||(r===22&&c===22));
+  for(let i=8;i<N-8;i++){if(!res[6][i])set(6,i,i%2===0);if(!res[i][6])set(i,6,i%2===0);}
+  for(let i=0;i<9;i++){if(!res[8][i])res[8][i]=true;if(!res[i][8])res[i][8]=true;}
+  for(let i=0;i<8;i++){res[8][N-1-i]=true;res[N-1-i][8]=true;}
+  set(N-8,8,true);
+  let bi=0,up=true;
+  for(let c=N-1;c>=1;c-=2){
+    if(c===6)c=5;
+    for(let k=0;k<N;k++){
+      const r=up?N-1-k:k;
+      for(let dc=0;dc<2;dc++){
+        const cc=c-dc;
+        if(!res[r][cc]){const bit=bi<cw.length*8?((cw[bi>>3]>>(7-(bi&7)))&1):0;m[r][cc]=bit^((r+cc)%2===0?1:0);bi++;}
+      }
+    }
+    up=!up;
+  }
+  const fmt=0x77C4;
+  for(let i=0;i<15;i++){
+    const v=(fmt>>i)&1;
+    if(i<6)m[i][8]=v;else if(i<8)m[i+1][8]=v;else m[N-15+i][8]=v;
+    if(i<8)m[8][N-1-i]=v;else if(i<9)m[8][15-i]=v;else m[8][14-i]=v;
+  }
+  let rects="";
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(m[r][c]===1)rects+=`<rect x="${c+2}" y="${r+2}" width="1" height="1"/>`;
+  return `<svg viewBox="0 0 ${N+4} ${N+4}" width="210" height="210" shape-rendering="crispEdges"><rect width="${N+4}" height="${N+4}" fill="#fff"/><g fill="#000">${rects}</g></svg>`;
+}
+$("qrBtn").onclick=()=>{
+  const u=location.origin+"/";
+  $("qrBox").innerHTML=makeQrSvg(u);
+  $("qrUrlText").textContent=u;
+  $("qrModal").classList.remove("hidden");
+};
 
 applyPrefs();refresh();
 </script>
@@ -2417,6 +2667,8 @@ void handle_info(int fd) {
   json += "\"ok\":true,\"version\":\"" + json_escape(ONIONHEN_VERSION) +
           "\",";
   json += "\"fw\":\"PS5\",";
+  json += "\"uptimeSec\":" + std::to_string(g_start_time > 0 ? static_cast<long long>(std::time(nullptr) - g_start_time) : 0LL) + ",";
+  json += "\"daemonPid\":" + std::to_string(static_cast<long long>(::getpid())) + ",";
   json += "\"diskFree\":" + std::to_string(disk_free) + ",";
   json += "\"diskTotal\":" + std::to_string(disk_total) + ",";
   json += "\"userFree\":" + std::to_string(user_free) + ",";
@@ -2923,6 +3175,84 @@ bool read_at(int fd, uint64_t offset, void *buf, size_t len) {
   return true;
 }
 
+struct SfoFields {
+  std::string title;
+  std::string title_id;
+  std::string category;
+  std::string version;
+};
+
+void parse_sfo_bytes(const uint8_t *sfo, size_t sfo_sz, SfoFields &out) {
+  if (!sfo || sfo_sz < 20u || read_le32(sfo) != 0x46535000u)
+    return;
+  const uint32_t key_tbl = read_le32(sfo + 8);
+  const uint32_t data_tbl = read_le32(sfo + 12);
+  const uint32_t cnt = read_le32(sfo + 16);
+  std::string app_ver;
+  std::string pkg_ver;
+  for (uint32_t i = 0; i < cnt; ++i) {
+    const size_t idx_off = 20u + static_cast<size_t>(i) * 16u;
+    if (idx_off + 16u > sfo_sz)
+      break;
+    const uint16_t k_off = read_le16(sfo + idx_off);
+    const uint16_t fmt = read_le16(sfo + idx_off + 2);
+    const uint32_t d_len = read_le32(sfo + idx_off + 4);
+    const uint32_t d_off = read_le32(sfo + idx_off + 12);
+    const size_t k_abs = static_cast<size_t>(key_tbl) + k_off;
+    const size_t d_abs = static_cast<size_t>(data_tbl) + d_off;
+    if (k_abs >= sfo_sz || d_abs >= sfo_sz)
+      continue;
+    size_t k_end = k_abs;
+    while (k_end < sfo_sz && sfo[k_end] != 0)
+      ++k_end;
+    const std::string key(reinterpret_cast<const char *>(sfo + k_abs), k_end - k_abs);
+    if (fmt == 0x0204u && d_abs + d_len <= sfo_sz) {
+      size_t v_len = d_len;
+      while (v_len > 0 && sfo[d_abs + v_len - 1] == 0)
+        --v_len;
+      const std::string val(reinterpret_cast<const char *>(sfo + d_abs), v_len);
+      if (key == "TITLE")
+        out.title = val;
+      else if (key == "TITLE_ID" && !val.empty())
+        out.title_id = val;
+      else if (key == "CATEGORY")
+        out.category = val;
+      else if (key == "APP_VER")
+        app_ver = val;
+      else if (key == "VERSION")
+        pkg_ver = val;
+    }
+  }
+  out.version = !app_ver.empty() ? app_ver : pkg_ver;
+}
+
+const char *pkg_entry_name(uint32_t id) {
+  switch (id) {
+    case 0x1000u: return "param.sfo";
+    case 0x1001u: return "playgo-chunk.dat";
+    case 0x1002u: return "playgo-chunk.sha";
+    case 0x1003u: return "playgo-manifest.xml";
+    case 0x1004u: return "pronunciation.xml";
+    case 0x1005u: return "pronunciation.sig";
+    case 0x1006u: return "pic1.png";
+    case 0x1007u: return "pubtoolinfo.dat";
+    case 0x1008u: return "app_playgo-chunk.dat";
+    case 0x1200u: return "icon0.png";
+    case 0x1220u: return "pic0.png";
+    case 0x1240u: return "pic1.png";
+    case 0x1260u: return "snd0.at9";
+    case 0x1280u: return "changeinfo.xml";
+    default: return nullptr;
+  }
+}
+
+struct PkgEntryInfo {
+  uint32_t id = 0;
+  std::string name;
+  uint32_t offset = 0;
+  uint32_t size = 0;
+};
+
 struct PkgMeta {
   bool valid = false;
   uint64_t file_size = 0;
@@ -2937,6 +3267,7 @@ struct PkgMeta {
   bool has_icon = false;
   uint32_t icon_off = 0;
   uint32_t icon_size = 0;
+  std::vector<PkgEntryInfo> entries;
 };
 
 PkgMeta inspect_pkg_file(const std::string &file_path) {
@@ -2991,58 +3322,81 @@ PkgMeta inspect_pkg_file(const std::string &file_path) {
           meta.icon_off = off;
           meta.icon_size = sz;
         }
+        const char *ename = pkg_entry_name(id);
+        if (ename && sz > 0 && static_cast<uint64_t>(off) + sz <= meta.file_size &&
+            meta.entries.size() < 32u) {
+          meta.entries.push_back({id, ename, off, sz});
+        }
       }
     }
   }
 
   if (meta.has_sfo && meta.sfo_size >= 20u && meta.sfo_size <= 262144u) {
     std::vector<uint8_t> sfo(meta.sfo_size);
-    if (read_at(in_fd, meta.sfo_off, sfo.data(), sfo.size()) &&
-        read_le32(sfo.data()) == 0x46535000u) {
-      const uint32_t key_tbl = read_le32(sfo.data() + 8);
-      const uint32_t data_tbl = read_le32(sfo.data() + 12);
-      const uint32_t cnt = read_le32(sfo.data() + 16);
-      std::string app_ver;
-      std::string pkg_ver;
-      for (uint32_t i = 0; i < cnt; ++i) {
-        const size_t idx_off = 20u + static_cast<size_t>(i) * 16u;
-        if (idx_off + 16u > sfo.size())
-          break;
-        const uint16_t k_off = read_le16(sfo.data() + idx_off);
-        const uint16_t fmt = read_le16(sfo.data() + idx_off + 2);
-        const uint32_t d_len = read_le32(sfo.data() + idx_off + 4);
-        const uint32_t d_off = read_le32(sfo.data() + idx_off + 12);
-        const size_t k_abs = static_cast<size_t>(key_tbl) + k_off;
-        const size_t d_abs = static_cast<size_t>(data_tbl) + d_off;
-        if (k_abs >= sfo.size() || d_abs >= sfo.size())
-          continue;
-        size_t k_end = k_abs;
-        while (k_end < sfo.size() && sfo[k_end] != 0)
-          ++k_end;
-        const std::string key(reinterpret_cast<const char *>(sfo.data() + k_abs), k_end - k_abs);
-        if (fmt == 0x0204u && d_abs + d_len <= sfo.size()) {
-          size_t v_len = d_len;
-          while (v_len > 0 && sfo[d_abs + v_len - 1] == 0)
-            --v_len;
-          const std::string val(reinterpret_cast<const char *>(sfo.data() + d_abs), v_len);
-          if (key == "TITLE")
-            meta.title = val;
-          else if (key == "TITLE_ID" && !val.empty())
-            meta.title_id = val;
-          else if (key == "CATEGORY")
-            meta.category = val;
-          else if (key == "APP_VER")
-            app_ver = val;
-          else if (key == "VERSION")
-            pkg_ver = val;
-        }
-      }
-      meta.version = !app_ver.empty() ? app_ver : pkg_ver;
+    if (read_at(in_fd, meta.sfo_off, sfo.data(), sfo.size())) {
+      SfoFields sf{};
+      parse_sfo_bytes(sfo.data(), sfo.size(), sf);
+      meta.title = sf.title;
+      if (!sf.title_id.empty()) meta.title_id = sf.title_id;
+      meta.category = sf.category;
+      meta.version = sf.version;
     }
   }
 
   ::close(in_fd);
   return meta;
+}
+
+void stream_pkg_range(int fd, const std::string &file_path, uint32_t offset,
+                      uint32_t size, const char *ctype,
+                      const std::string &attach_name) {
+  const int in_fd = ::open(file_path.c_str(), O_RDONLY);
+  if (in_fd < 0) {
+    send_response(fd, 500, "Internal Server Error", "text/plain", "Open failed", 11);
+    return;
+  }
+  if (::lseek(in_fd, static_cast<off_t>(offset), SEEK_SET) < 0) {
+    ::close(in_fd);
+    send_response(fd, 500, "Internal Server Error", "text/plain", "Seek failed", 11);
+    return;
+  }
+  char hdr[512];
+  const int hn = attach_name.empty()
+      ? std::snprintf(
+            hdr, sizeof(hdr),
+            "HTTP/1.1 200 OK\r\nContent-Type: %s\r\n"
+            "Content-Length: %u\r\nCache-Control: public, max-age=300\r\n"
+            "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
+            ctype, size)
+      : std::snprintf(
+            hdr, sizeof(hdr),
+            "HTTP/1.1 200 OK\r\nContent-Type: %s\r\n"
+            "Content-Length: %u\r\nContent-Disposition: attachment; filename=\"%s\"\r\n"
+            "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
+            ctype, size, attach_name.c_str());
+  if (hn <= 0 || !write_all_fd(fd, hdr, static_cast<size_t>(hn))) {
+    ::close(in_fd);
+    return;
+  }
+  std::vector<uint8_t> buf(65536);
+  uint32_t rem = size;
+  while (rem > 0) {
+    const size_t to_read = rem > buf.size() ? buf.size() : static_cast<size_t>(rem);
+    const ssize_t n = ::read(in_fd, buf.data(), to_read);
+    if (n <= 0)
+      break;
+    size_t off = 0;
+    while (off < static_cast<size_t>(n)) {
+      const ssize_t w = send(fd, buf.data() + off, static_cast<size_t>(n) - off, 0);
+      if (w <= 0) {
+        ::close(in_fd);
+        return;
+      }
+      off += static_cast<size_t>(w);
+    }
+    rem -= static_cast<uint32_t>(n);
+  }
+  ::close(in_fd);
 }
 
 void handle_pkg_preview(int fd, const std::string &file_path) {
@@ -3063,7 +3417,14 @@ void handle_pkg_preview(int fd, const std::string &file_path) {
   json += ",\"version\":\"" + json_escape(m.version) + "\"";
   json += ",\"size\":" + std::to_string(m.file_size);
   json += ",\"has_icon\":" + std::string(m.has_icon ? "true" : "false");
-  json += "}";
+  json += ",\"entries\":[";
+  for (size_t i = 0; i < m.entries.size(); ++i) {
+    if (i > 0) json += ",";
+    json += "{\"id\":" + std::to_string(m.entries[i].id) +
+            ",\"name\":\"" + json_escape(m.entries[i].name) +
+            "\",\"size\":" + std::to_string(m.entries[i].size) + "}";
+  }
+  json += "]}";
   send_json(fd, 200, json);
 }
 
@@ -3077,46 +3438,27 @@ void handle_pkg_icon(int fd, const std::string &file_path) {
     send_response(fd, 404, "Not Found", "text/plain", "No icon", 7);
     return;
   }
-  const int in_fd = ::open(file_path.c_str(), O_RDONLY);
-  if (in_fd < 0) {
-    send_response(fd, 500, "Internal Server Error", "text/plain", "Open failed", 11);
+  stream_pkg_range(fd, file_path, m.icon_off, m.icon_size, "image/png", "");
+}
+
+void handle_pkg_entry(int fd, const std::string &file_path, const std::string &id_str) {
+  if (!is_safe_abs_path(file_path) || id_str.empty()) {
+    send_response(fd, 400, "Bad Request", "text/plain", "Invalid request", 15);
     return;
   }
-  if (::lseek(in_fd, static_cast<off_t>(m.icon_off), SEEK_SET) < 0) {
-    ::close(in_fd);
-    send_response(fd, 500, "Internal Server Error", "text/plain", "Seek failed", 11);
+  const uint32_t req_id = static_cast<uint32_t>(std::strtoul(id_str.c_str(), nullptr, 0));
+  const PkgMeta m = inspect_pkg_file(file_path);
+  if (!m.valid) {
+    send_response(fd, 404, "Not Found", "text/plain", "Invalid PKG", 11);
     return;
   }
-  char hdr[512];
-  const int hn = std::snprintf(
-      hdr, sizeof(hdr),
-      "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n"
-      "Content-Length: %u\r\nCache-Control: public, max-age=300\r\n"
-      "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
-      m.icon_size);
-  if (hn <= 0 || !write_all_fd(fd, hdr, static_cast<size_t>(hn))) {
-    ::close(in_fd);
-    return;
-  }
-  std::vector<uint8_t> buf(65536);
-  uint32_t rem = m.icon_size;
-  while (rem > 0) {
-    const size_t to_read = rem > buf.size() ? buf.size() : static_cast<size_t>(rem);
-    const ssize_t n = ::read(in_fd, buf.data(), to_read);
-    if (n <= 0)
-      break;
-    size_t off = 0;
-    while (off < static_cast<size_t>(n)) {
-      const ssize_t w = send(fd, buf.data() + off, static_cast<size_t>(n) - off, 0);
-      if (w <= 0) {
-        ::close(in_fd);
-        return;
-      }
-      off += static_cast<size_t>(w);
+  for (const auto &e : m.entries) {
+    if (e.id == req_id && e.size <= 32u * 1024u * 1024u) {
+      stream_pkg_range(fd, file_path, e.offset, e.size, guess_mime(e.name), e.name);
+      return;
     }
-    rem -= static_cast<uint32_t>(n);
   }
-  ::close(in_fd);
+  send_response(fd, 404, "Not Found", "text/plain", "Entry not found", 15);
 }
 
 void handle_fs_read(int fd, const std::string &file_path) {
@@ -3347,13 +3689,14 @@ void handle_client(int fd) {
   if (method == "GET" && path == "/") {
     const size_t head_len = sizeof(kIndexHtmlHead) - 1;
     const size_t script_len = sizeof(kIndexHtmlScript) - 1;
+    const size_t script2_len = sizeof(kIndexHtmlScript2) - 1;
     char hdr[512];
     const int n = std::snprintf(
         hdr, sizeof(hdr),
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
         "Content-Length: %zu\r\nConnection: close\r\n"
         "Access-Control-Allow-Origin: *\r\n\r\n",
-        head_len + script_len);
+        head_len + script_len + script2_len);
     if (n > 0) {
       (void)send(fd, hdr, static_cast<size_t>(n), 0);
     }
@@ -3367,8 +3710,9 @@ void handle_client(int fd) {
       }
       return true;
     };
-    if (send_chunk(kIndexHtmlHead, head_len)) {
-      (void)send_chunk(kIndexHtmlScript, script_len);
+    if (send_chunk(kIndexHtmlHead, head_len) &&
+        send_chunk(kIndexHtmlScript, script_len)) {
+      (void)send_chunk(kIndexHtmlScript2, script2_len);
     }
     return;
   }
@@ -3392,6 +3736,10 @@ void handle_client(int fd) {
     handle_pkg_icon(fd, query_param(query, "path"));
     return;
   }
+  if (method == "GET" && path == "/api/pkg/entry") {
+    handle_pkg_entry(fd, query_param(query, "path"), query_param(query, "id"));
+    return;
+  }
   if (method == "GET" && path == "/api/games/list") {
     std::vector<std::string> tids;
     DIR *d = ::opendir("/user/appmeta");
@@ -3412,10 +3760,63 @@ void handle_client(int fd) {
     for (size_t i = 0; i < tids.size(); ++i) {
       if (i > 0)
         json += ",";
-      const std::string icon = "/user/appmeta/" + tids[i] + "/icon0.png";
+      const std::string &tid = tids[i];
+      const std::string icon = "/user/appmeta/" + tid + "/icon0.png";
       const bool has_icon = path_exists(icon);
-      json += "{\"tid\":\"" + tids[i] + "\",\"isPs4\":" +
-              (tids[i].rfind("CUSA", 0) == 0 ? "true" : "false") +
+      std::string g_title, g_ver;
+      const std::string sfo_path = "/user/appmeta/" + tid + "/param.sfo";
+      const std::string jsn_path = "/user/appmeta/" + tid + "/param.json";
+      struct stat st {};
+      if (::stat(sfo_path.c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
+          st.st_size >= 20 && st.st_size <= 262144) {
+        const int sfd = ::open(sfo_path.c_str(), O_RDONLY);
+        if (sfd >= 0) {
+          std::vector<uint8_t> buf(static_cast<size_t>(st.st_size));
+          if (read_at(sfd, 0, buf.data(), buf.size())) {
+            SfoFields sf{};
+            parse_sfo_bytes(buf.data(), buf.size(), sf);
+            g_title = sf.title;
+            g_ver = sf.version;
+          }
+          ::close(sfd);
+        }
+      } else if (::stat(jsn_path.c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
+                 st.st_size > 0 && st.st_size <= 262144) {
+        const int jfd = ::open(jsn_path.c_str(), O_RDONLY);
+        if (jfd >= 0) {
+          std::string raw(static_cast<size_t>(st.st_size), '\0');
+          if (read_at(jfd, 0, raw.data(), raw.size())) {
+            cJSON *root = cJSON_Parse(raw.c_str());
+            if (root) {
+              const cJSON *loc = cJSON_GetObjectItemCaseSensitive(root, "localizedParameters");
+              if (loc && cJSON_IsObject(loc)) {
+                const cJSON *en = cJSON_GetObjectItemCaseSensitive(loc, "en-US");
+                if (!en) {
+                  for (cJSON *ch = loc->child; ch; ch = ch->next) {
+                    if (cJSON_IsObject(ch) && cJSON_GetObjectItemCaseSensitive(ch, "titleName")) {
+                      en = ch;
+                      break;
+                    }
+                  }
+                }
+                if (en) {
+                  const cJSON *tn = cJSON_GetObjectItemCaseSensitive(en, "titleName");
+                  if (tn && cJSON_IsString(tn) && tn->valuestring)
+                    g_title = tn->valuestring;
+                }
+              }
+              const cJSON *cv = cJSON_GetObjectItemCaseSensitive(root, "contentVersion");
+              if (cv && cJSON_IsString(cv) && cv->valuestring)
+                g_ver = cv->valuestring;
+              cJSON_Delete(root);
+            }
+          }
+          ::close(jfd);
+        }
+      }
+      json += "{\"tid\":\"" + tid + "\",\"title\":\"" + json_escape(g_title) +
+              "\",\"ver\":\"" + json_escape(g_ver) + "\",\"isPs4\":" +
+              (tid.rfind("CUSA", 0) == 0 ? "true" : "false") +
               ",\"hasIcon\":" + (has_icon ? "true" : "false") + "}";
     }
     json += "],\"sprx\":[";
@@ -4475,6 +4876,161 @@ void handle_client(int fd) {
     send_json(fd, 200, "{\"ok\":true}");
     return;
   }
+  if (method == "GET" && path == "/api/media/list") {
+    std::string json = "{\"ok\":true,\"items\":[";
+    bool first = true;
+    size_t count = 0;
+    auto scan_media = [&](auto &self, const std::string &dir_path, int depth) -> void {
+      if (depth > 4 || count >= 200) return;
+      DIR *d = ::opendir(dir_path.c_str());
+      if (!d) return;
+      struct dirent *de = nullptr;
+      while ((de = ::readdir(d)) != nullptr && count < 200) {
+        if (de->d_name[0] == '.') continue;
+        const std::string full = dir_path + "/" + de->d_name;
+        struct stat st {};
+        if (::stat(full.c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+          self(self, full, depth + 1);
+        } else if (S_ISREG(st.st_mode)) {
+          const std::string nm = de->d_name;
+          const size_t dot = nm.find_last_of('.');
+          if (dot == std::string::npos) continue;
+          std::string ext = nm.substr(dot);
+          for (char &c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+          if (ext == ".jpg" || ext == ".jpeg" || ext == ".png") {
+            if (!first) json += ",";
+            first = false;
+            ++count;
+            json += "{\"name\":\"" + json_escape(nm) + "\",\"path\":\"" +
+                    json_escape(full) + "\",\"size\":" +
+                    std::to_string(static_cast<uint64_t>(st.st_size)) +
+                    ",\"mtime\":" + std::to_string(static_cast<long long>(st.st_mtime)) + "}";
+          }
+        }
+      }
+      ::closedir(d);
+    };
+    scan_media(scan_media, "/user/av_contents/photo", 0);
+    json += "]}";
+    send_json(fd, 200, json);
+    return;
+  }
+  if (method == "GET" && path == "/api/fs/hex") {
+    const std::string fpath = query_param(query, "path");
+    const std::string off_s = query_param(query, "offset");
+    if (!is_safe_abs_path(fpath)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
+      return;
+    }
+    struct stat st {};
+    if (::stat(fpath.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+      send_json(fd, 404, "{\"ok\":false,\"message\":\"File not found\"}");
+      return;
+    }
+    const uint64_t fsz = static_cast<uint64_t>(st.st_size);
+    const uint64_t off = off_s.empty() ? 0ULL : std::strtoull(off_s.c_str(), nullptr, 10);
+    const size_t want = (off < fsz) ? static_cast<size_t>(std::min<uint64_t>(4096ULL, fsz - off)) : 0u;
+    std::vector<uint8_t> buf(want);
+    if (want > 0) {
+      const int in_fd = ::open(fpath.c_str(), O_RDONLY);
+      if (in_fd < 0 || !read_at(in_fd, off, buf.data(), want)) {
+        if (in_fd >= 0) ::close(in_fd);
+        send_json(fd, 500, "{\"ok\":false,\"message\":\"Read failed\"}");
+        return;
+      }
+      ::close(in_fd);
+    }
+    static const char kHex[] = "0123456789abcdef";
+    std::string hex;
+    hex.reserve(want * 2);
+    for (uint8_t b : buf) {
+      hex.push_back(kHex[b >> 4]);
+      hex.push_back(kHex[b & 0xF]);
+    }
+    send_json(fd, 200,
+              "{\"ok\":true,\"size\":" + std::to_string(fsz) +
+                  ",\"offset\":" + std::to_string(off) +
+                  ",\"hex\":\"" + hex + "\"}");
+    return;
+  }
+  if (method == "GET" && path == "/api/trophies/list") {
+    std::string json = "{\"ok\":true,\"trophies\":[";
+    bool first = true;
+    DIR *hd = ::opendir("/user/home");
+    if (hd) {
+      struct dirent *hde = nullptr;
+      while ((hde = ::readdir(hd)) != nullptr) {
+        if (hde->d_name[0] == '.') continue;
+        const std::string uid = hde->d_name;
+        const char *sub_names[] = {"trophy2", "trophy"};
+        for (const char *sn : sub_names) {
+          const std::string base = "/user/home/" + uid + "/" + sn;
+          DIR *td = ::opendir(base.c_str());
+          if (!td) continue;
+          struct dirent *tde = nullptr;
+          while ((tde = ::readdir(td)) != nullptr) {
+            if (tde->d_name[0] == '.') continue;
+            const std::string nm = tde->d_name;
+            const std::string full = base + "/" + nm;
+            struct stat st {};
+            if (::stat(full.c_str(), &st) != 0) continue;
+            if (!first) json += ",";
+            first = false;
+            json += "{\"uid\":\"" + json_escape(uid) + "\",\"kind\":\"" +
+                    std::string(sn) + "\",\"name\":\"" + json_escape(nm) +
+                    "\",\"path\":\"" + json_escape(full) + "\"}";
+          }
+          ::closedir(td);
+        }
+      }
+      ::closedir(hd);
+    }
+    json += "]}";
+    send_json(fd, 200, json);
+    return;
+  }
+  if (method == "POST" && path == "/api/trophies/backup") {
+    std::string dest_root;
+    if (!extract_json_string(body, "dest", dest_root) || !is_safe_abs_path(dest_root))
+      dest_root = "/data/OnionHEN/backups/trophies";
+    std::vector<FsTaskItem> items;
+    DIR *hd = ::opendir("/user/home");
+    if (hd) {
+      struct dirent *de = nullptr;
+      while ((de = ::readdir(hd)) != nullptr) {
+        if (de->d_name[0] == '.') continue;
+        const char *sub_names[] = {"trophy2", "trophy"};
+        for (const char *sn : sub_names) {
+          const std::string src = std::string("/user/home/") + de->d_name + "/" + sn;
+          struct stat st {};
+          if (::stat(src.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+            const std::string dst = dest_root + "/" + de->d_name + "/" + sn;
+            mkdirs_for_parent(dst);
+            items.push_back({src, dst});
+          }
+        }
+      }
+      ::closedir(hd);
+    }
+    if (items.empty()) {
+      send_json(fd, 404, "{\"ok\":false,\"message\":\"No trophy directories found\"}");
+      return;
+    }
+    int st_code = 200;
+    std::string err;
+    if (!start_fs_task("copy", true, std::move(items), false, st_code, err)) {
+      send_json(fd, st_code, "{\"ok\":false,\"message\":\"" + json_escape(err) + "\"}");
+      return;
+    }
+    send_json(fd, 200, "{\"ok\":true,\"dest\":\"" + json_escape(dest_root) + "\"}");
+    return;
+  }
+  if (method == "POST" && path == "/api/system/shutdown_stack") {
+    send_json(fd, 200, "{\"ok\":true,\"message\":\"Stopping OnionHEN stack...\"}");
+    daemon_request_stack_shutdown();
+    return;
+  }
 
   send_json(fd, 404, "{\"ok\":false,\"message\":\"Not found\"}");
 }
@@ -4527,6 +5083,7 @@ void *server_loop(void *) {
 bool start() noexcept {
   if (g_running.load(std::memory_order_acquire))
     return true;
+  g_start_time = std::time(nullptr);
 
   const int fd = socket(AF_INET, SOCK_STREAM, 0);
   if (fd < 0)

@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -806,6 +807,17 @@ std::string toolbox_val(const char* id, const char* fallback = "0") {
   return v.empty() ? fallback : v;
 }
 
+std::string fmt_toolbox_fs(const char* path, const char* label) {
+  struct statvfs sv {};
+  if (::statvfs(path, &sv) != 0 || sv.f_blocks == 0)
+    return std::string(label) + ": Not mounted";
+  const double free_gb = (static_cast<double>(sv.f_bavail) * sv.f_frsize) / (1024.0 * 1024.0 * 1024.0);
+  const double tot_gb = (static_cast<double>(sv.f_blocks) * sv.f_frsize) / (1024.0 * 1024.0 * 1024.0);
+  char buf[96];
+  std::snprintf(buf, sizeof(buf), "%s: %.1f GB free / %.1f GB", label, free_gb, tot_gb);
+  return std::string(buf);
+}
+
 void append_toolbox_pkg_group(ps5ui::Group& g) {
   char ip_buf[ONION_NET_IP_ADDRESS_SIZE] = {};
   const bool ip_ok =
@@ -846,6 +858,16 @@ void append_toolbox_pkg_group(ps5ui::Group& g) {
           },
           toolbox_i18n::format("pkg.remote_webui.sub_fmt", webui_url.c_str()),
           kIconMonitor)
+      .group(
+          "id_toolbox_storage", "Storage & Backups",
+          [&webui_url](ps5ui::Group& s) {
+            s.label("id_storage_data", fmt_toolbox_fs("/data", "/data"))
+                .label("id_storage_user", fmt_toolbox_fs("/user", "/user"))
+                .label("id_storage_usb0", fmt_toolbox_fs("/mnt/usb0", "USB (/mnt/usb0)"))
+                .label("id_storage_webui_hint",
+                       "Save Backup/Restore, DB Backup & Diag .zip: " + webui_url);
+          },
+          "View /data, /user, and USB0 free space", kIconMonitor)
       .link("id_game_add_content_manager", toolbox_i18n::tr("pkg.add_content"),
             "Addcontent/data/addcontent.xml",
             toolbox_i18n::tr("pkg.add_content.sub"), kIconPkg);

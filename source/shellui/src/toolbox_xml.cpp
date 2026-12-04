@@ -819,13 +819,13 @@ void append_toolbox_pkg_group(ps5ui::Group& g) {
          p.link("id_game_package_installer",
                 toolbox_i18n::tr("pkg.installer.native"),
                 "PkgInstaller/data/pkginstaller.xml",
-                toolbox_i18n::tr("pkg.installer.native.sub"))
+                toolbox_i18n::tr("pkg.installer.native.sub"), kIconPkg)
              .link("id_custom_pkg_installer",
                    toolbox_i18n::tr("pkg.installer.custom"),
                    "file_browser_pkg.xml",
-                   toolbox_i18n::tr("pkg.installer.custom.sub"));
+                   toolbox_i18n::tr("pkg.installer.custom.sub"), kIconPkg);
        },
-       toolbox_i18n::tr("pkg.installer.sub"), std::nullopt,
+       toolbox_i18n::tr("pkg.installer.sub"), kIconPkg,
        "id_game_package_installer")
       .group(
           "id_remote_pkg_webui", toolbox_i18n::tr("pkg.remote_webui"),
@@ -845,10 +845,10 @@ void append_toolbox_pkg_group(ps5ui::Group& g) {
                                             webui_url.c_str()));
           },
           toolbox_i18n::format("pkg.remote_webui.sub_fmt", webui_url.c_str()),
-          kIconPkg)
+          kIconMonitor)
       .link("id_game_add_content_manager", toolbox_i18n::tr("pkg.add_content"),
             "Addcontent/data/addcontent.xml",
-            toolbox_i18n::tr("pkg.add_content.sub"));
+            toolbox_i18n::tr("pkg.add_content.sub"), kIconPkg);
 }
 
 void append_toolbox_payloads_group(ps5ui::Group& g) {

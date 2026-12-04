@@ -82,82 +82,116 @@ const char kIndexHtml[] = R"HTML(<!DOCTYPE html>
 <title>OnionHEN Studio • Remote PKG &amp; Control</title>
 <style>
 :root{
-  --bg:#0b0f17;--panel:rgba(18,24,38,.84);--panel2:rgba(26,34,54,.72);
-  --border:rgba(255,255,255,.09);--text:#eef2ff;--muted:#94a3b8;
-  --accent:#38bdf8;--accent2:#818cf8;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444;
-  --pad:18px;--gap:16px;--rad:16px;
+  --bg:#070b14;--panel:rgba(16,22,36,.84);--panel2:rgba(24,33,54,.72);--input:rgba(8,12,20,.8);
+  --border:rgba(255,255,255,.10);--text:#eef2ff;--muted:#94a3b8;
+  --accent:#38bdf8;--accent2:#818cf8;--glow1:rgba(56,189,248,.18);--glow2:rgba(129,140,248,.15);
+  --ok:#22c55e;--warn:#f59e0b;--err:#ef4444;--pad:18px;--gap:16px;--rad:16px;
 }
-[data-theme="crimson"]{--accent:#fb7185;--accent2:#f43f5e;}
-[data-theme="emerald"]{--accent:#34d399;--accent2:#10b981;}
-[data-theme="amber"]{--accent:#fbbf24;--accent2:#f59e0b;}
-[data-theme="violet"]{--accent:#c084fc;--accent2:#8b5cf6;}
+[data-theme="ps5"]{--bg:#040919;--panel:rgba(10,20,46,.86);--panel2:rgba(17,32,68,.75);--accent:#0099ff;--accent2:#60a5fa;--glow1:rgba(0,153,255,.22);--glow2:rgba(96,165,250,.18);}
+[data-theme="crimson"]{--bg:#12070d;--panel:rgba(32,14,24,.86);--panel2:rgba(48,20,36,.74);--accent:#fb7185;--accent2:#f43f5e;--glow1:rgba(251,113,133,.20);--glow2:rgba(244,63,94,.16);}
+[data-theme="emerald"]{--bg:#05110d;--panel:rgba(12,30,24,.86);--panel2:rgba(18,44,35,.74);--accent:#34d399;--accent2:#10b981;--glow1:rgba(52,211,153,.20);--glow2:rgba(16,185,129,.16);}
+[data-theme="amber"]{--bg:#120d05;--panel:rgba(32,22,10,.86);--panel2:rgba(46,32,14,.74);--accent:#fbbf24;--accent2:#f97316;--glow1:rgba(251,191,36,.20);--glow2:rgba(249,115,22,.16);}
+[data-theme="violet"]{--bg:#0d0816;--panel:rgba(24,16,42,.86);--panel2:rgba(36,24,62,.74);--accent:#c084fc;--accent2:#8b5cf6;--glow1:rgba(192,132,252,.20);--glow2:rgba(139,92,246,.16);}
+[data-theme="light"]{
+  --bg:#f1f5f9;--panel:rgba(255,255,255,.92);--panel2:rgba(241,245,249,.9);--input:#ffffff;
+  --border:rgba(15,23,42,.12);--text:#0f172a;--muted:#475569;
+  --accent:#0284c7;--accent2:#6366f1;--glow1:rgba(2,132,199,.12);--glow2:rgba(99,102,241,.10);
+}
 [data-density="compact"]{--pad:12px;--gap:10px;--rad:12px;}
 *{box-sizing:border-box}
+::-webkit-scrollbar{width:7px;height:7px}
+::-webkit-scrollbar-thumb{background:rgba(148,163,184,.28);border-radius:999px}
+@keyframes fadeSlideUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes shimmer{0%{background-position:0% 0%}100%{background-position:200% 0%}}
 body{
-  margin:0;min-height:100vh;color:var(--text);
+  margin:0;min-height:100vh;color:var(--text);transition:background .3s ease,color .25s ease;
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
-  background:radial-gradient(1200px 600px at 10% -10%,rgba(56,189,248,.16),transparent 60%),
-             radial-gradient(900px 500px at 95% 0%,rgba(129,140,248,.14),transparent 55%),
+  background:radial-gradient(1200px 600px at 10% -10%,var(--glow1),transparent 60%),
+             radial-gradient(900px 500px at 95% 0%,var(--glow2),transparent 55%),
              var(--bg);
 }
-.wrap{max-width:980px;margin:0 auto;padding:20px 16px 48px}
+.wrap{max-width:1200px;margin:0 auto;padding:20px 16px 52px}
 .top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
 .brand{display:flex;align-items:center;gap:12px}
 .logo{
-  width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-weight:800;
-  background:linear-gradient(135deg,var(--accent),var(--accent2));color:#06101c;font-size:18px;
-  box-shadow:0 8px 24px rgba(0,0,0,.35);
+  width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-weight:800;
+  background:linear-gradient(135deg,var(--accent),var(--accent2));color:#06101c;font-size:20px;
+  box-shadow:0 8px 24px var(--glow1);transition:transform .25s ease;
 }
+.logo:hover{transform:rotate(-6deg) scale(1.06)}
 .title{font-size:20px;font-weight:700;letter-spacing:-.2px}
 .sub{font-size:12px;color:var(--muted)}
-.pills{display:flex;gap:8px;flex-wrap:wrap}
+.pills{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .pill{
-  font-size:12px;padding:6px 10px;border-radius:999px;background:var(--panel);
-  border:1px solid var(--border);color:var(--muted)
+  font-size:12px;padding:6px 11px;border-radius:999px;background:var(--panel);
+  border:1px solid var(--border);color:var(--muted);backdrop-filter:blur(10px);transition:.2s;
 }
 .pill b{color:var(--text)}
 .tabs{display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap}
 .tab{
   border:1px solid var(--border);background:var(--panel);color:var(--muted);
-  padding:9px 15px;border-radius:11px;cursor:pointer;font-weight:600;font-size:13px;
-  transition:.18s ease;
+  padding:9px 14px;border-radius:12px;cursor:pointer;font-weight:600;font-size:13px;
+  transition:transform .16s ease,background .2s ease,color .2s ease,box-shadow .2s ease;
 }
-.tab.active{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#07111e;border-color:transparent}
-.grid{display:grid;grid-template-columns:1fr;gap:var(--gap)}
+.tab:hover{transform:translateY(-1px);border-color:var(--accent);color:var(--text)}
+.tab.active{
+  background:linear-gradient(135deg,var(--accent),var(--accent2));color:#07111e;border-color:transparent;
+  box-shadow:0 6px 20px var(--glow1);
+}
+.grid{display:grid;grid-template-columns:1fr;gap:var(--gap);animation:fadeSlideUp .22s ease}
 @media(min-width:760px){.grid.two{grid-template-columns:1.15fr .85fr}}
 .card{
-  background:var(--panel);backdrop-filter:blur(14px);border:1px solid var(--border);
-  border-radius:var(--rad);padding:var(--pad);box-shadow:0 12px 32px rgba(0,0,0,.28);
+  background:var(--panel);backdrop-filter:blur(16px);border:1px solid var(--border);
+  border-radius:var(--rad);padding:var(--pad);box-shadow:0 12px 32px rgba(0,0,0,.22);
+  transition:border-color .2s ease,box-shadow .2s ease;
 }
-.card h2{margin:0 0 12px;font-size:15px;display:flex;align-items:center;justify-content:space-between}
+.card h2{margin:0 0 12px;font-size:15px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .drop{
-  border:2px dashed rgba(255,255,255,.18);border-radius:14px;padding:28px 16px;text-align:center;
-  cursor:pointer;transition:.2s;background:var(--panel2);
+  border:2px dashed var(--border);border-radius:14px;padding:28px 16px;text-align:center;
+  cursor:pointer;transition:.2s ease;background:var(--panel2);
 }
-.drop.over{border-color:var(--accent);transform:scale(1.01)}
+.drop:hover,.drop.over{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 8px 24px var(--glow1)}
 .drop p{margin:6px 0 0;font-size:12px;color:var(--muted)}
 .btn{
   border:0;border-radius:10px;padding:10px 14px;font-weight:600;font-size:13px;cursor:pointer;
-  background:linear-gradient(135deg,var(--accent),var(--accent2));color:#07111e;transition:.15s;
+  background:linear-gradient(135deg,var(--accent),var(--accent2));color:#07111e;
+  transition:transform .14s ease,filter .18s ease,box-shadow .18s ease;
 }
-.btn:disabled{opacity:.45;cursor:not-allowed}
-.btn.sec{background:rgba(255,255,255,.08);color:var(--text);border:1px solid var(--border)}
-.btn.danger{background:rgba(239,68,68,.16);color:#fca5a5;border:1px solid rgba(239,68,68,.3)}
+.btn:hover:not(:disabled){transform:translateY(-1px);filter:brightness(1.06);box-shadow:0 4px 14px var(--glow1)}
+.btn:active:not(:disabled){transform:scale(.97)}
+.btn:disabled{opacity:.42;cursor:not-allowed}
+.btn.sec{background:rgba(148,163,184,.14);color:var(--text);border:1px solid var(--border)}
+.btn.danger{background:rgba(239,68,68,.16);color:#fca5a5;border:1px solid rgba(239,68,68,.35)}
+[data-theme="light"] .btn.danger{color:#dc2626}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-input[type=text],input[type=url]{
-  width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);
-  background:rgba(8,12,20,.75);color:var(--text);font-size:13px;outline:none;
+input[type=text],input[type=url],select,textarea{
+  background:var(--input);color:var(--text);border:1px solid var(--border);border-radius:10px;
 }
-input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
-.bar{height:10px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden;margin:10px 0 6px}
-.bar>i{display:block;height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .15s}
-.list{display:flex;flex-direction:column;gap:8px;max-height:360px;overflow:auto}
+input[type=text],input[type=url]{width:100%;padding:10px 12px;font-size:13px;outline:none;transition:border-color .18s}
+input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--glow1)}
+.bar{height:10px;border-radius:999px;background:rgba(148,163,184,.16);overflow:hidden;margin:10px 0 6px}
+.bar>i{
+  display:block;height:100%;width:0%;transition:width .2s ease;
+  background:linear-gradient(90deg,var(--accent),var(--accent2),var(--accent));background-size:200% 100%;
+  animation:shimmer 1.8s linear infinite;
+}
+.list{display:flex;flex-direction:column;gap:8px;max-height:380px;overflow:auto}
 .item{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
   padding:10px 12px;border-radius:12px;background:var(--panel2);border:1px solid var(--border);
+  transition:transform .14s ease,border-color .16s ease,background .16s ease;
 }
+.item:hover{border-color:var(--accent);transform:translateX(2px)}
 .item .name{font-size:13px;font-weight:600;word-break:break-all}
 .item .meta{font-size:11px;color:var(--muted)}
+.theme-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:8px;width:100%}
+.theme-card{
+  padding:10px 12px;border-radius:12px;border:2px solid var(--border);background:var(--panel2);
+  cursor:pointer;display:flex;align-items:center;gap:10px;font-size:12px;font-weight:600;transition:.18s ease;
+}
+.theme-card:hover{transform:translateY(-2px);border-color:var(--accent)}
+.theme-card.active{border-color:var(--accent);box-shadow:0 4px 16px var(--glow1)}
+.theme-dot{width:22px;height:22px;border-radius:999px;flex-shrink:0}
 .switch{display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font-size:13px}
 .switch:last-child{border-bottom:0}
 .swatches{display:flex;gap:10px;flex-wrap:wrap}
@@ -204,20 +238,29 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
       </div>
     </div>
     <div class="pills">
-      <div class="pill">Game <b id="gameState">None</b></div>
-      <div class="pill">Free <b id="freeSpace">--</b></div>
-      <div class="pill">ShellUI <b id="bridgeState">--</b></div>
+      <div class="pill">🎮 <b id="gameState">Home</b></div>
+      <div class="pill">💾 <b id="freeSpace">--</b></div>
+      <div class="pill">🧩 <b id="bridgeState">--</b></div>
+      <select id="quickTheme" title="Switch Theme" style="padding:5px 9px;font-size:12px;border-radius:999px;cursor:pointer">
+        <option value="cyan">🎨 Cyber Cyan</option>
+        <option value="ps5">💙 PS5 Cobalt</option>
+        <option value="crimson">❤️ Crimson</option>
+        <option value="emerald">💚 Emerald</option>
+        <option value="amber">🧡 Sunset</option>
+        <option value="violet">💜 Violet</option>
+        <option value="light">☀️ Light Frost</option>
+      </select>
     </div>
   </div>
 
   <div class="tabs">
-    <button class="tab active" data-tab="pkg">Remote PKG</button>
-    <button class="tab" data-tab="fm">File Manager</button>
-    <button class="tab" data-tab="cheats">Cheats &amp; Patches</button>
-    <button class="tab" data-tab="tools">Payloads &amp; Plugins</button>
-    <button class="tab" data-tab="logs">Logs</button>
-    <button class="tab" data-tab="cfg">Console Settings</button>
-    <button class="tab" data-tab="ui">Customize UI</button>
+    <button class="tab active" data-tab="pkg">📦 Remote PKG</button>
+    <button class="tab" data-tab="fm">📂 File Manager</button>
+    <button class="tab" data-tab="cheats">🎮 Cheats &amp; Patches</button>
+    <button class="tab" data-tab="tools">🔌 Payloads &amp; Plugins</button>
+    <button class="tab" data-tab="logs">📜 Logs</button>
+    <button class="tab" data-tab="cfg">⚙️ Console Settings</button>
+    <button class="tab" data-tab="ui">🎨 Themes &amp; UI</button>
   </div>
 
   <div id="tab-pkg" class="grid two">
@@ -433,20 +476,22 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
 
   <div id="tab-ui" class="grid hidden">
     <div class="card">
-      <h2>Web UI Customization</h2>
-      <div class="switch">
-        <span>Accent Theme</span>
-        <div class="swatches" id="swatches">
-          <div class="swatch" data-t="cyan" style="background:linear-gradient(135deg,#38bdf8,#818cf8)"></div>
-          <div class="swatch" data-t="crimson" style="background:linear-gradient(135deg,#fb7185,#f43f5e)"></div>
-          <div class="swatch" data-t="emerald" style="background:linear-gradient(135deg,#34d399,#10b981)"></div>
-          <div class="swatch" data-t="amber" style="background:linear-gradient(135deg,#fbbf24,#f59e0b)"></div>
-          <div class="swatch" data-t="violet" style="background:linear-gradient(135deg,#c084fc,#8b5cf6)"></div>
+      <h2>🎨 Web UI Themes &amp; Appearance</h2>
+      <div style="margin-bottom:14px">
+        <div style="font-size:13px;font-weight:600;margin-bottom:6px">Select Theme</div>
+        <div class="theme-grid" id="swatches">
+          <div class="theme-card" data-t="cyan"><span class="theme-dot" style="background:linear-gradient(135deg,#38bdf8,#818cf8)"></span>Cyber Cyan</div>
+          <div class="theme-card" data-t="ps5"><span class="theme-dot" style="background:linear-gradient(135deg,#0099ff,#60a5fa)"></span>PS5 Cobalt</div>
+          <div class="theme-card" data-t="crimson"><span class="theme-dot" style="background:linear-gradient(135deg,#fb7185,#f43f5e)"></span>Crimson Neon</div>
+          <div class="theme-card" data-t="emerald"><span class="theme-dot" style="background:linear-gradient(135deg,#34d399,#10b981)"></span>Emerald</div>
+          <div class="theme-card" data-t="amber"><span class="theme-dot" style="background:linear-gradient(135deg,#fbbf24,#f97316)"></span>Sunset Amber</div>
+          <div class="theme-card" data-t="violet"><span class="theme-dot" style="background:linear-gradient(135deg,#c084fc,#8b5cf6)"></span>Royal Violet</div>
+          <div class="theme-card" data-t="light"><span class="theme-dot" style="background:linear-gradient(135deg,#e2e8f0,#0284c7)"></span>Light Frost</div>
         </div>
       </div>
       <div class="switch">
         <span>Card Density</span>
-        <select id="densitySel" style="background:#0b0f17;color:#eef2ff;border:1px solid var(--border);padding:6px 10px;border-radius:8px">
+        <select id="densitySel" style="padding:6px 10px;border-radius:8px">
           <option value="comfortable">Comfortable</option>
           <option value="compact">Compact</option>
         </select>
@@ -465,8 +510,10 @@ function applyPrefs(){
   document.documentElement.dataset.theme=th;
   document.documentElement.dataset.density=dn;
   $("densitySel").value=dn;
-  document.querySelectorAll(".swatch").forEach(s=>s.classList.toggle("active",s.dataset.t===th));
+  $("quickTheme").value=th;
+  document.querySelectorAll(".theme-card").forEach(s=>s.classList.toggle("active",s.dataset.t===th));
 }
+$("quickTheme").onchange=()=>{localStorage.setItem("oh_theme",$("quickTheme").value);applyPrefs();};
 document.querySelectorAll(".tab").forEach(btn=>btn.onclick=()=>{
   document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b===btn));
   ["pkg","fm","cheats","tools","logs","cfg","ui"].forEach(k=>$("tab-"+k).classList.toggle("hidden",btn.dataset.tab!==k));
@@ -478,7 +525,7 @@ document.querySelectorAll(".tab").forEach(btn=>btn.onclick=()=>{
   if(btn.dataset.tab==="tools")toolsLoad();
   if(btn.dataset.tab==="logs")logsLoadList();
 });
-document.querySelectorAll(".swatch").forEach(s=>s.onclick=()=>{localStorage.setItem("oh_theme",s.dataset.t);applyPrefs();});
+document.querySelectorAll(".theme-card").forEach(s=>s.onclick=()=>{localStorage.setItem("oh_theme",s.dataset.t);applyPrefs();});
 $("densitySel").onchange=()=>{localStorage.setItem("oh_density",$("densitySel").value);applyPrefs();};
 $("cfgFanTemp").oninput=()=>$("fanVal").textContent=$("cfgFanTemp").value;
 $("cfgOvX").oninput=()=>$("ovXVal").textContent=$("cfgOvX").value;

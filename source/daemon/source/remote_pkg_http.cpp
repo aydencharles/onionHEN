@@ -7,6 +7,7 @@
 
 #include "daemon_ops.hpp"
 #include "globalconf.hpp"
+#include "onion_cjson.hpp"
 #include "plugin_ui_bridge_server.hpp"
 
 #include <onion/log.h>
@@ -22,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -42,6 +44,7 @@ namespace {
 
 constexpr const char *kPkgStageDir = "/data/OnionHEN/pkgs";
 constexpr size_t kIoBufBytes = 1024 * 1024;
+constexpr size_t kCopyBufBytes = 4 * 1024 * 1024;
 constexpr size_t kMaxHeaderBytes = 16 * 1024;
 constexpr size_t kMaxApiBodyBytes = 1024 * 1024;
 constexpr size_t kMaxTextEditBytes = 512 * 1024;
@@ -162,6 +165,19 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
   padding:11px 14px;border-radius:12px;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.45);
   display:none;z-index:50;max-width:340px;
 }
+.fm-panes{display:grid;grid-template-columns:1fr;gap:14px}
+.fm-panes.dual{grid-template-columns:repeat(auto-fit,minmax(380px,1fr))}
+.fm-pane{border:1px solid var(--border);border-radius:14px;padding:12px;background:rgba(8,12,20,.45)}
+.fm-pane.active{border-color:var(--accent)}
+.fm-pane.dropover{border-color:var(--accent);background:rgba(56,189,248,.08)}
+.chip{
+  display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;
+  font-size:11px;font-weight:600;background:rgba(255,255,255,.07);border:1px solid var(--border);
+  color:var(--text);cursor:pointer;
+}
+.chip.usb{border-color:rgba(52,211,153,.45);color:#6ee7b7}
+.chip.cur{border-color:var(--accent);background:rgba(56,189,248,.16)}
+.item.sel{border-color:var(--accent);background:rgba(56,189,248,.10)}
 .hidden{display:none!important}
 </style>
 </head>
@@ -221,22 +237,74 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
   </div>
 
   <div id="tab-fm" class="grid hidden">
+    <div class="card hidden" id="fmTaskCard">
+      <h2>
+        <span id="fmTaskTitle">Transferring...</span>
+        <button class="btn danger" style="padding:5px 10px;font-size:12px" id="fmTaskCancelBtn">Cancel</button>
+      </h2>
+      <div class="bar"><i id="fmTaskBar"></i></div>
+      <div class="sub" id="fmTaskStat">Preparing...</div>
+    </div>
+
     <div class="card">
-      <h2>PS5 File Manager <span class="sub" id="fmClipStat">Clipboard empty</span></h2>
+      <h2>
+        <span>PS5 File Manager <span class="sub" id="fmClipStat">Clipboard empty</span></span>
+        <span class="row">
+          <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmRefreshDrivesBtn">Refresh Drives</button>
+          <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmDualBtn">Dual Pane (USB ↔ PS5)</button>
+        </span>
+      </h2>
       <div class="row" id="fmRoots" style="margin-bottom:10px"></div>
-      <div class="row" style="margin-bottom:10px">
-        <button class="btn sec" id="fmUpBtn">.. Up</button>
-        <input id="fmPath" type="text" value="/data" style="flex:1;min-width:180px">
-        <button class="btn" id="fmGoBtn">Go</button>
-        <button class="btn sec" id="fmMkdirBtn">+ Folder</button>
-        <button class="btn sec" id="fmPasteBtn" disabled>Paste</button>
-        <button class="btn sec" id="fmUpFileBtn">Upload</button>
-        <input id="fmFileInput" type="file" multiple class="hidden">
+      <div class="row" style="margin-bottom:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--border)">
+        <label class="row" style="gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" id="fmSelAll"> All</label>
+        <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmCopySelBtn" disabled>Copy</button>
+        <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmCutSelBtn" disabled>Move (Cut)</button>
+        <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmPasteBtn" disabled>Paste Here</button>
+        <button class="btn danger" style="padding:6px 10px;font-size:12px" id="fmDelSelBtn" disabled>Delete</button>
+        <button class="btn hidden" style="padding:6px 10px;font-size:12px" id="fmCopyOtherBtn" disabled>Copy → Other</button>
+        <button class="btn sec hidden" style="padding:6px 10px;font-size:12px" id="fmMoveOtherBtn" disabled>Move → Other</button>
+        <label class="row" style="gap:6px;font-size:12px;margin-left:auto;cursor:pointer" title="Overwrite existing files when copying or moving">
+          <input type="checkbox" id="fmOverwrite"> Overwrite existing
+        </label>
+        <select id="fmSort" style="background:#0b0f17;color:#eef2ff;border:1px solid var(--border);padding:5px 8px;border-radius:8px;font-size:12px">
+          <option value="az">Name A–Z</option>
+          <option value="za">Name Z–A</option>
+          <option value="szd">Size ↓</option>
+          <option value="sza">Size ↑</option>
+        </select>
       </div>
-      <div class="row" style="margin-bottom:10px">
-        <input id="fmSearch" type="text" placeholder="Filter files in current folder...">
+      <div class="fm-panes" id="fmPanes">
+        <div class="fm-pane active" id="fmPane0">
+          <div class="row" style="margin-bottom:8px">
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUp0">.. Up</button>
+            <input id="fmPath0" type="text" value="/data" style="flex:1;min-width:140px">
+            <button class="btn" style="padding:7px 11px;font-size:12px" id="fmGo0">Go</button>
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmMkdir0">+ Folder</button>
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUpFile0">Upload</button>
+            <input id="fmFileInput0" type="file" multiple class="hidden">
+          </div>
+          <div class="row" style="margin-bottom:8px;justify-content:space-between">
+            <input id="fmSearch0" type="text" placeholder="Filter files..." style="flex:1">
+            <span class="sub" id="fmDisk0">--</span>
+          </div>
+          <div class="list" id="fmList0" style="max-height:430px"></div>
+        </div>
+        <div class="fm-pane hidden" id="fmPane1">
+          <div class="row" style="margin-bottom:8px">
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUp1">.. Up</button>
+            <input id="fmPath1" type="text" value="/mnt/usb0" style="flex:1;min-width:140px">
+            <button class="btn" style="padding:7px 11px;font-size:12px" id="fmGo1">Go</button>
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmMkdir1">+ Folder</button>
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUpFile1">Upload</button>
+            <input id="fmFileInput1" type="file" multiple class="hidden">
+          </div>
+          <div class="row" style="margin-bottom:8px;justify-content:space-between">
+            <input id="fmSearch1" type="text" placeholder="Filter files..." style="flex:1">
+            <span class="sub" id="fmDisk1">--</span>
+          </div>
+          <div class="list" id="fmList1" style="max-height:430px"></div>
+        </div>
       </div>
-      <div class="list" id="fmList" style="max-height:460px"></div>
     </div>
     <div class="card hidden" id="fmEditorCard">
       <h2>Text Editor <span class="sub" id="fmEditPath"></span></h2>
@@ -308,7 +376,7 @@ function applyPrefs(){
 document.querySelectorAll(".tab").forEach(btn=>btn.onclick=()=>{
   document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b===btn));
   ["pkg","fm","cfg","ui"].forEach(k=>$("tab-"+k).classList.toggle("hidden",btn.dataset.tab!==k));
-  if(btn.dataset.tab==="fm")fmLoad($("fmPath").value||"/data");
+  if(btn.dataset.tab==="fm"){fmLoad(0,fmPanes[0].cur);if(fmDual)fmLoad(1,fmPanes[1].cur);}
 });
 document.querySelectorAll(".swatch").forEach(s=>s.onclick=()=>{localStorage.setItem("oh_theme",s.dataset.t);applyPrefs();});
 $("densitySel").onchange=()=>{localStorage.setItem("oh_density",$("densitySel").value);applyPrefs();};
@@ -413,53 +481,165 @@ async function refresh(){
 }
 $("refreshBtn").onclick=refresh;
 
-let fmCur="/data",fmEntries=[],fmClip=null,fmEditTarget="";
+const fmPanes=[{cur:"/data",entries:[],sel:new Set()},{cur:"/mnt/usb0",entries:[],sel:new Set()}];
+let fmActive=0,fmDual=false,fmClip=null,fmEditTarget="",fmRootsInfo=[],fmPollTm=null;
 function fmJoin(d,n){return d==="/"?"/"+n:d+"/"+n;}
-function fmRender(){
-  const q=($("fmSearch").value||"").toLowerCase();
-  const list=$("fmList");list.innerHTML="";
-  const filtered=fmEntries.filter(e=>!q||e.name.toLowerCase().includes(q));
-  if(!filtered.length){list.innerHTML='<div class="sub">Empty folder</div>';return;}
+function fmSetActive(p){
+  fmActive=p;
+  $("fmPane0").classList.toggle("active",p===0);
+  $("fmPane1").classList.toggle("active",p===1);
+  fmUpdateToolbar();
+}
+function fmSorted(entries){
+  const mode=$("fmSort").value||"az";
+  const arr=entries.slice();
+  arr.sort((a,b)=>{
+    if(a.dir!==b.dir)return a.dir?-1:1;
+    if(mode==="za")return b.name.localeCompare(a.name);
+    if(mode==="szd")return b.size-a.size||a.name.localeCompare(b.name);
+    if(mode==="sza")return a.size-b.size||a.name.localeCompare(b.name);
+    return a.name.localeCompare(b.name);
+  });
+  return arr;
+}
+function fmUpdateToolbar(){
+  const pn=fmPanes[fmActive];
+  const n=pn.sel.size;
+  $("fmCopySelBtn").disabled=n===0;
+  $("fmCutSelBtn").disabled=n===0;
+  $("fmDelSelBtn").disabled=n===0;
+  $("fmCopyOtherBtn").disabled=n===0||!fmDual;
+  $("fmMoveOtherBtn").disabled=n===0||!fmDual;
+  $("fmPasteBtn").disabled=!fmClip||!fmClip.items.length;
+  const vis=pn.entries.filter(e=>{
+    const q=($("fmSearch"+fmActive).value||"").toLowerCase();
+    return !q||e.name.toLowerCase().includes(q);
+  });
+  $("fmSelAll").checked=vis.length>0&&vis.every(e=>pn.sel.has(e.name));
+}
+function fmRenderRoots(){
+  const rb=$("fmRoots");rb.innerHTML="";
+  const cur=fmPanes[fmActive].cur;
+  for(const rt of fmRootsInfo){
+    const b=document.createElement("button");
+    const isUsb=rt.path.startsWith("/mnt/usb")||rt.path.startsWith("/mnt/ext");
+    b.className="chip"+(isUsb?" usb":"")+(cur===rt.path?" cur":"");
+    const freeTxt=rt.total_bytes?(" • "+fmtBytes(rt.free_bytes)+" free"):"";
+    b.textContent=rt.label+freeTxt;
+    b.onclick=()=>fmLoad(fmActive,rt.path);
+    rb.appendChild(b);
+  }
+}
+function fmRender(p){
+  const pn=fmPanes[p];
+  const q=($("fmSearch"+p).value||"").toLowerCase();
+  const list=$("fmList"+p);list.innerHTML="";
+  const filtered=fmSorted(pn.entries).filter(e=>!q||e.name.toLowerCase().includes(q));
+  if(!filtered.length){list.innerHTML='<div class="sub">Empty folder</div>';fmUpdateToolbar();return;}
   for(const e of filtered){
-    const full=fmJoin(fmCur,e.name);
-    const el=document.createElement("div");el.className="item";
-    const left=document.createElement("div");left.style.cursor=e.dir?"pointer":"default";
+    const full=fmJoin(pn.cur,e.name);
+    const el=document.createElement("div");
+    el.className="item"+(pn.sel.has(e.name)?" sel":"");
+    const chk=document.createElement("input");
+    chk.type="checkbox";chk.checked=pn.sel.has(e.name);
+    chk.onclick=ev=>{
+      ev.stopPropagation();fmSetActive(p);
+      if(chk.checked)pn.sel.add(e.name);else pn.sel.delete(e.name);
+      el.classList.toggle("sel",chk.checked);fmUpdateToolbar();
+    };
+    const left=document.createElement("div");left.style.cssText="flex:1;min-width:0;cursor:"+(e.dir?"pointer":"default");
     const nm=document.createElement("div");nm.className="name";nm.textContent=(e.dir?"📁 ":"📄 ")+e.name;
     const mt=document.createElement("div");mt.className="meta";mt.textContent=e.dir?"Folder":fmtBytes(e.size);
     left.append(nm,mt);
-    if(e.dir)left.onclick=()=>fmLoad(full);
+    if(e.dir)left.onclick=()=>{fmSetActive(p);fmLoad(p,full);};
+    else left.onclick=()=>fmSetActive(p);
     const act=document.createElement("div");act.className="row";
-    const mkBtn=(txt,cls,fn)=>{const b=document.createElement("button");b.className=cls;b.style.cssText="padding:5px 9px;font-size:11px";b.textContent=txt;b.onclick=fn;return b;};
+    const mkBtn=(txt,cls,fn)=>{const b=document.createElement("button");b.className=cls;b.style.cssText="padding:5px 8px;font-size:11px";b.textContent=txt;b.onclick=ev=>{ev.stopPropagation();fmSetActive(p);fn();};return b;};
     if(!e.dir && e.name.toLowerCase().endsWith(".pkg"))act.appendChild(mkBtn("Install","btn",()=>installPkg(full)));
     if(!e.dir){
       act.appendChild(mkBtn("DL","btn sec",()=>location.href="/api/fs/download?path="+encodeURIComponent(full)));
       if(e.size<=524288)act.appendChild(mkBtn("Edit","btn sec",()=>fmOpenEdit(full)));
     }
-    act.appendChild(mkBtn("Copy","btn sec",()=>{fmClip={mode:"copy",path:full,name:e.name};$("fmClipStat").textContent="Copied: "+e.name;$("fmPasteBtn").disabled=false;}));
-    act.appendChild(mkBtn("Cut","btn sec",()=>{fmClip={mode:"cut",path:full,name:e.name};$("fmClipStat").textContent="Cut: "+e.name;$("fmPasteBtn").disabled=false;}));
+    act.appendChild(mkBtn("Copy","btn sec",()=>fmSetClip("copy",pn.cur,[e.name])));
+    act.appendChild(mkBtn("Cut","btn sec",()=>fmSetClip("move",pn.cur,[e.name])));
     act.appendChild(mkBtn("Ren","btn sec",async()=>{
       const nn=prompt("Rename to:",e.name);if(!nn||nn===e.name)return;
-      const r=await fetch("/api/fs/rename",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({from:full,to:fmJoin(fmCur,nn)})});
-      const d=await r.json();toast(d.ok?"Renamed":"Rename failed");fmLoad(fmCur);
+      const ov=$("fmOverwrite").checked;
+      let r=await fetch("/api/fs/rename",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({from:full,to:fmJoin(pn.cur,nn),overwrite:ov})});
+      if(r.status===409&&confirm(nn+" already exists. Override it?")){
+        r=await fetch("/api/fs/rename",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({from:full,to:fmJoin(pn.cur,nn),overwrite:true})});
+      }
+      const d=await r.json();toast(d.ok?"Renamed":(d.message||"Rename failed"));fmLoad(p,pn.cur);
     }));
     act.appendChild(mkBtn("Del","btn danger",async()=>{
       if(!confirm("Delete "+e.name+"?"))return;
       const r=await fetch("/api/fs/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:full})});
-      const d=await r.json();toast(d.ok?"Deleted":"Delete failed");fmLoad(fmCur);
+      const d=await r.json();toast(d.ok?"Deleted":(d.message||"Delete failed"));fmLoad(p,pn.cur);
     }));
-    el.append(left,act);list.appendChild(el);
+    el.append(chk,left,act);list.appendChild(el);
   }
+  fmUpdateToolbar();
 }
-async function fmLoad(p){
-  const res=await fetch("/api/fs/list?path="+encodeURIComponent(p));
+async function fmLoad(p,path){
+  const res=await fetch("/api/fs/list?path="+encodeURIComponent(path));
   const d=await res.json();
-  if(!d.ok){toast(d.message||"Failed");return;}
-  fmCur=d.path;$("fmPath").value=fmCur;fmEntries=d.entries||[];
-  const rb=$("fmRoots");rb.innerHTML="";
-  for(const rt of (d.roots||[])){
-    const b=document.createElement("button");b.className="btn sec";b.style.cssText="padding:5px 10px;font-size:11px";b.textContent=rt;b.onclick=()=>fmLoad(rt);rb.appendChild(b);
+  if(!d.ok){
+    if(p===1&&path==="/mnt/usb0"){
+      const fallback=(d.roots&&d.roots.find(x=>x.startsWith("/mnt/usb")))||"/data";
+      if(fallback!==path)return fmLoad(p,fallback);
+    }
+    toast(d.message||"Cannot open "+path);return;
   }
-  fmRender();
+  fmPanes[p].cur=d.path;fmPanes[p].entries=d.entries||[];fmPanes[p].sel.clear();
+  $("fmPath"+p).value=d.path;
+  $("fmDisk"+p).textContent=d.total_bytes?("Free "+fmtBytes(d.free_bytes)+" / "+fmtBytes(d.total_bytes)):"";
+  fmRootsInfo=d.root_info||[];
+  fmRenderRoots();
+  fmRender(p);
+}
+function fmSetClip(mode,dir,names){
+  fmClip={mode,items:names.map(n=>({from:fmJoin(dir,n),name:n}))};
+  $("fmClipStat").textContent=(mode==="move"?"Cut ":"Copied ")+names.length+" item(s)";
+  fmUpdateToolbar();
+}
+async function fmRunBatch(op,items,conflict){
+  const body={op,conflict:conflict||($("fmOverwrite").checked?"overwrite":"ask"),items};
+  let r=await fetch("/api/fs/batch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  let d=await r.json();
+  if(r.status===409&&d.exists){
+    const sample=(d.conflicts||[]).slice(0,5).join(", ");
+    if(!confirm((d.conflicts||[]).length+" item(s) already exist ("+sample+").\nClick OK to OVERWRITE existing files, or Cancel to abort."))return false;
+    body.conflict="overwrite";
+    r=await fetch("/api/fs/batch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    d=await r.json();
+  }
+  if(!d.ok){toast(d.message||"Failed");return false;}
+  fmStartTaskPoll();
+  return true;
+}
+function fmStartTaskPoll(){
+  if(fmPollTm)clearInterval(fmPollTm);
+  $("fmTaskCard").classList.remove("hidden");
+  const poll=async()=>{
+    try{
+      const r=await fetch("/api/fs/task");const t=await r.json();
+      const pct=t.total_bytes>0?Math.min(100,(t.done_bytes*100/t.total_bytes)):(t.active?0:100);
+      $("fmTaskTitle").textContent=(t.op||"task").toUpperCase()+" ("+(t.done_files||0)+"/"+(t.total_files||0)+" files)";
+      $("fmTaskBar").style.width=pct.toFixed(1)+"%";
+      const spd=t.speed_bps>0?(" • "+fmtBytes(t.speed_bps)+"/s"):"";
+      const eta=t.eta_sec>0?(" • ETA "+t.eta_sec+"s"):"";
+      $("fmTaskStat").textContent=(t.active?(pct.toFixed(1)+"% • "+fmtBytes(t.done_bytes)+" / "+fmtBytes(t.total_bytes)+spd+eta+(t.current_file?" • "+t.current_file:"")):(t.ok?"Completed":"Failed: "+(t.error||"cancelled")));
+      if(!t.active){
+        clearInterval(fmPollTm);fmPollTm=null;
+        toast(t.ok?"Transfer complete!":(t.error||"Transfer stopped"));
+        setTimeout(()=>$("fmTaskCard").classList.add("hidden"),2000);
+        fmLoad(0,fmPanes[0].cur);
+        if(fmDual)fmLoad(1,fmPanes[1].cur);
+      }
+    }catch{}
+  };
+  poll();
+  fmPollTm=setInterval(poll,350);
 }
 async function fmOpenEdit(p){
   const res=await fetch("/api/fs/read?path="+encodeURIComponent(p));const d=await res.json();
@@ -469,32 +649,81 @@ async function fmOpenEdit(p){
 $("fmEditClose").onclick=()=>$("fmEditorCard").classList.add("hidden");
 $("fmEditSave").onclick=async()=>{
   const res=await fetch("/api/fs/write",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:fmEditTarget,content:$("fmEditArea").value})});
-  const d=await res.json();toast(d.ok?"Saved!":"Save failed");if(d.ok)fmLoad(fmCur);
+  const d=await res.json();toast(d.ok?"Saved!":"Save failed");if(d.ok)fmLoad(fmActive,fmPanes[fmActive].cur);
 };
-$("fmGoBtn").onclick=()=>fmLoad($("fmPath").value||"/data");
-$("fmUpBtn").onclick=()=>{if(fmCur==="/")return;const i=fmCur.lastIndexOf("/");fmLoad(i<=0?"/":fmCur.slice(0,i));};
-$("fmSearch").oninput=fmRender;
-$("fmMkdirBtn").onclick=async()=>{
-  const n=prompt("New folder name:");if(!n)return;
-  const r=await fetch("/api/fs/mkdir",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:fmJoin(fmCur,n)})});
-  const d=await r.json();toast(d.ok?"Created":"Failed");fmLoad(fmCur);
-};
-$("fmPasteBtn").onclick=async()=>{
-  if(!fmClip)return;
-  const ep=fmClip.mode==="cut"?"/api/fs/rename":"/api/fs/copy";
-  const r=await fetch(ep,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({from:fmClip.path,to:fmJoin(fmCur,fmClip.name)})});
-  const d=await r.json();toast(d.ok?"Pasted!":"Paste failed");
-  if(d.ok&&fmClip.mode==="cut"){fmClip=null;$("fmClipStat").textContent="Clipboard empty";$("fmPasteBtn").disabled=true;}
-  fmLoad(fmCur);
-};
-$("fmUpFileBtn").onclick=()=>$("fmFileInput").click();
-$("fmFileInput").onchange=async e=>{
-  for(const f of e.target.files){
-    toast("Uploading "+f.name+"...");
-    await fetch("/api/fs/upload?dir="+encodeURIComponent(fmCur)+"&name="+encodeURIComponent(f.name),{method:"POST",body:f});
+$("fmTaskCancelBtn").onclick=async()=>{await fetch("/api/fs/task/cancel",{method:"POST"});toast("Cancelling...");};
+$("fmRefreshDrivesBtn").onclick=()=>{fmLoad(0,fmPanes[0].cur);if(fmDual)fmLoad(1,fmPanes[1].cur);};
+$("fmDualBtn").onclick=()=>{
+  fmDual=!fmDual;
+  $("fmPanes").classList.toggle("dual",fmDual);
+  $("fmPane1").classList.toggle("hidden",!fmDual);
+  $("fmCopyOtherBtn").classList.toggle("hidden",!fmDual);
+  $("fmMoveOtherBtn").classList.toggle("hidden",!fmDual);
+  $("fmDualBtn").textContent=fmDual?"Single Pane":"Dual Pane (USB ↔ PS5)";
+  if(fmDual){
+    const usb=(fmRootsInfo.find(x=>x.path.startsWith("/mnt/usb"))||{}).path||"/mnt/usb0";
+    fmLoad(1,fmPanes[1].cur==="/mnt/usb0"?usb:fmPanes[1].cur);
   }
-  toast("Upload complete");fmLoad(fmCur);
+  fmUpdateToolbar();
 };
+$("fmSort").onchange=()=>{fmRender(0);if(fmDual)fmRender(1);};
+$("fmSelAll").onchange=()=>{
+  const pn=fmPanes[fmActive];const q=($("fmSearch"+fmActive).value||"").toLowerCase();
+  const vis=pn.entries.filter(e=>!q||e.name.toLowerCase().includes(q));
+  if($("fmSelAll").checked)vis.forEach(e=>pn.sel.add(e.name));else pn.sel.clear();
+  fmRender(fmActive);
+};
+$("fmCopySelBtn").onclick=()=>fmSetClip("copy",fmPanes[fmActive].cur,Array.from(fmPanes[fmActive].sel));
+$("fmCutSelBtn").onclick=()=>fmSetClip("move",fmPanes[fmActive].cur,Array.from(fmPanes[fmActive].sel));
+$("fmPasteBtn").onclick=async()=>{
+  if(!fmClip||!fmClip.items.length)return;
+  const dst=fmPanes[fmActive].cur;
+  const items=fmClip.items.map(it=>({from:it.from,to:fmJoin(dst,it.name)}));
+  const started=await fmRunBatch(fmClip.mode,items);
+  if(started&&fmClip.mode==="move"){fmClip=null;$("fmClipStat").textContent="Clipboard empty";fmUpdateToolbar();}
+};
+$("fmDelSelBtn").onclick=async()=>{
+  const pn=fmPanes[fmActive];const names=Array.from(pn.sel);
+  if(!names.length||!confirm("Delete "+names.length+" selected item(s)?"))return;
+  await fmRunBatch("delete",names.map(n=>({from:fmJoin(pn.cur,n),to:""})),"overwrite");
+};
+const fmSendOther=async(op)=>{
+  if(!fmDual)return;
+  const srcP=fmActive,dstP=1-fmActive;
+  const names=Array.from(fmPanes[srcP].sel);
+  if(!names.length)return;
+  const items=names.map(n=>({from:fmJoin(fmPanes[srcP].cur,n),to:fmJoin(fmPanes[dstP].cur,n)}));
+  await fmRunBatch(op,items);
+};
+$("fmCopyOtherBtn").onclick=()=>fmSendOther("copy");
+$("fmMoveOtherBtn").onclick=()=>fmSendOther("move");
+
+for(const p of [0,1]){
+  const pane=$("fmPane"+p);
+  pane.onclick=()=>fmSetActive(p);
+  $("fmGo"+p).onclick=()=>{fmSetActive(p);fmLoad(p,$("fmPath"+p).value||"/data");};
+  $("fmPath"+p).onkeydown=e=>{if(e.key==="Enter")$("fmGo"+p).click();};
+  $("fmUp"+p).onclick=()=>{fmSetActive(p);const c=fmPanes[p].cur;if(c==="/")return;const i=c.lastIndexOf("/");fmLoad(p,i<=0?"/":c.slice(0,i));};
+  $("fmSearch"+p).oninput=()=>fmRender(p);
+  $("fmMkdir"+p).onclick=async()=>{
+    fmSetActive(p);
+    const n=prompt("New folder name:");if(!n)return;
+    const r=await fetch("/api/fs/mkdir",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:fmJoin(fmPanes[p].cur,n)})});
+    const d=await r.json();toast(d.ok?"Created":(d.message||"Failed"));fmLoad(p,fmPanes[p].cur);
+  };
+  $("fmUpFile"+p).onclick=()=>{fmSetActive(p);$("fmFileInput"+p).click();};
+  const doUpload=async(files)=>{
+    for(const f of files){
+      toast("Uploading "+f.name+" to "+fmPanes[p].cur+"...");
+      await fetch("/api/fs/upload?dir="+encodeURIComponent(fmPanes[p].cur)+"&name="+encodeURIComponent(f.name),{method:"POST",body:f});
+    }
+    toast("Upload complete");fmLoad(p,fmPanes[p].cur);
+  };
+  $("fmFileInput"+p).onchange=e=>doUpload(e.target.files);
+  pane.ondragover=e=>{e.preventDefault();pane.classList.add("dropover");};
+  pane.ondragleave=()=>pane.classList.remove("dropover");
+  pane.ondrop=e=>{e.preventDefault();pane.classList.remove("dropover");if(e.dataTransfer.files.length)doUpload(e.dataTransfer.files);};
+}
 
 applyPrefs();refresh();
 </script>
@@ -630,9 +859,104 @@ bool is_protected_root(const std::string &p) {
          p == "/system" || p == "/system_ex" || p == "/dev";
 }
 
+bool path_exists(const std::string &p) {
+  struct stat st {};
+  return ::lstat(p.c_str(), &st) == 0;
+}
+
+bool is_same_or_subpath(const std::string &src, const std::string &dst) {
+  if (src == dst)
+    return true;
+  if (src == "/")
+    return true;
+  return dst.size() > src.size() && dst.compare(0, src.size(), src) == 0 &&
+         dst[src.size()] == '/';
+}
+
+uint64_t mono_ns() {
+  struct timespec ts {};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL +
+         static_cast<uint64_t>(ts.tv_nsec);
+}
+
+void get_fs_space(const std::string &p, uint64_t &free_b, uint64_t &total_b) {
+  free_b = 0;
+  total_b = 0;
+  struct statvfs sv {};
+  if (::statvfs(p.c_str(), &sv) == 0) {
+    free_b = static_cast<uint64_t>(sv.f_bavail) * sv.f_frsize;
+    total_b = static_cast<uint64_t>(sv.f_blocks) * sv.f_frsize;
+  }
+}
+
+struct FsTaskItem {
+  std::string from;
+  std::string to;
+};
+
+struct FsTaskState {
+  pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+  bool active = false;
+  std::atomic<bool> cancel{false};
+  std::string op;
+  bool overwrite = false;
+  std::vector<FsTaskItem> items;
+  uint64_t total_bytes = 0;
+  uint64_t done_bytes = 0;
+  uint64_t total_files = 0;
+  uint64_t done_files = 0;
+  std::string current_file;
+  std::string error;
+  bool ok = true;
+  uint64_t start_ns = 0;
+};
+
+FsTaskState g_fs_task;
+
+void fs_task_set_file(const std::string &name) {
+  pthread_mutex_lock(&g_fs_task.mu);
+  g_fs_task.current_file = name;
+  pthread_mutex_unlock(&g_fs_task.mu);
+}
+
+void fs_task_add_progress(uint64_t bytes, uint64_t files) {
+  pthread_mutex_lock(&g_fs_task.mu);
+  g_fs_task.done_bytes += bytes;
+  g_fs_task.done_files += files;
+  pthread_mutex_unlock(&g_fs_task.mu);
+}
+
+void scan_size_recursive(const std::string &path, uint64_t &bytes,
+                         uint64_t &files) {
+  struct stat st {};
+  if (::lstat(path.c_str(), &st) != 0)
+    return;
+  if (S_ISDIR(st.st_mode)) {
+    DIR *d = ::opendir(path.c_str());
+    if (!d)
+      return;
+    struct dirent *de = nullptr;
+    while ((de = ::readdir(d)) != nullptr) {
+      if (std::strcmp(de->d_name, ".") == 0 ||
+          std::strcmp(de->d_name, "..") == 0)
+        continue;
+      scan_size_recursive((path == "/" ? "/" : path + "/") + de->d_name, bytes,
+                          files);
+    }
+    ::closedir(d);
+    return;
+  }
+  bytes += static_cast<uint64_t>(st.st_size);
+  files += 1;
+}
+
 bool write_all_fd(int fd, const void *buf, size_t len);
 
-bool copy_file_buf(const std::string &src, const std::string &dst) {
+bool copy_file_buf(const std::string &src, const std::string &dst,
+                   bool overwrite = true, bool track_task = false) {
+  if (!overwrite && path_exists(dst))
+    return false;
   const int in_fd = ::open(src.c_str(), O_RDONLY);
   if (in_fd < 0)
     return false;
@@ -641,9 +965,17 @@ bool copy_file_buf(const std::string &src, const std::string &dst) {
     ::close(in_fd);
     return false;
   }
-  std::vector<char> buf(kIoBufBytes);
+  if (track_task) {
+    const size_t sl = src.find_last_of('/');
+    fs_task_set_file(sl == std::string::npos ? src : src.substr(sl + 1));
+  }
+  std::vector<char> buf(kCopyBufBytes);
   bool ok = true;
   for (;;) {
+    if (track_task && g_fs_task.cancel.load(std::memory_order_acquire)) {
+      ok = false;
+      break;
+    }
     const ssize_t n = ::read(in_fd, buf.data(), buf.size());
     if (n == 0)
       break;
@@ -657,13 +989,23 @@ bool copy_file_buf(const std::string &src, const std::string &dst) {
       ok = false;
       break;
     }
+    if (track_task)
+      fs_task_add_progress(static_cast<uint64_t>(n), 0);
   }
   ::close(out_fd);
   ::close(in_fd);
+  if (!ok) {
+    (void)::unlink(dst.c_str());
+  } else if (track_task) {
+    fs_task_add_progress(0, 1);
+  }
   return ok;
 }
 
-bool copy_recursive(const std::string &src, const std::string &dst) {
+bool copy_recursive(const std::string &src, const std::string &dst,
+                    bool overwrite = true, bool track_task = false) {
+  if (is_same_or_subpath(src, dst))
+    return false;
   struct stat st {};
   if (::lstat(src.c_str(), &st) != 0)
     return false;
@@ -675,9 +1017,15 @@ bool copy_recursive(const std::string &src, const std::string &dst) {
     bool ok = true;
     struct dirent *de = nullptr;
     while ((de = ::readdir(d)) != nullptr) {
+      if (track_task && g_fs_task.cancel.load(std::memory_order_acquire)) {
+        ok = false;
+        break;
+      }
       if (std::strcmp(de->d_name, ".") == 0 || std::strcmp(de->d_name, "..") == 0)
         continue;
-      if (!copy_recursive(src + "/" + de->d_name, dst + "/" + de->d_name)) {
+      const std::string sp = (src == "/" ? "/" : src + "/") + de->d_name;
+      const std::string dp = (dst == "/" ? "/" : dst + "/") + de->d_name;
+      if (!copy_recursive(sp, dp, overwrite, track_task)) {
         ok = false;
         break;
       }
@@ -685,10 +1033,10 @@ bool copy_recursive(const std::string &src, const std::string &dst) {
     ::closedir(d);
     return ok;
   }
-  return copy_file_buf(src, dst);
+  return copy_file_buf(src, dst, overwrite, track_task);
 }
 
-bool remove_recursive(const std::string &path) {
+bool remove_recursive(const std::string &path, bool track_task = false) {
   struct stat st {};
   if (::lstat(path.c_str(), &st) != 0)
     return false;
@@ -699,9 +1047,14 @@ bool remove_recursive(const std::string &path) {
     bool ok = true;
     struct dirent *de = nullptr;
     while ((de = ::readdir(d)) != nullptr) {
+      if (track_task && g_fs_task.cancel.load(std::memory_order_acquire)) {
+        ok = false;
+        break;
+      }
       if (std::strcmp(de->d_name, ".") == 0 || std::strcmp(de->d_name, "..") == 0)
         continue;
-      if (!remove_recursive(path + "/" + de->d_name)) {
+      if (!remove_recursive((path == "/" ? "/" : path + "/") + de->d_name,
+                            track_task)) {
         ok = false;
         break;
       }
@@ -709,7 +1062,90 @@ bool remove_recursive(const std::string &path) {
     ::closedir(d);
     return ok && (::rmdir(path.c_str()) == 0);
   }
-  return ::unlink(path.c_str()) == 0;
+  if (track_task) {
+    const size_t sl = path.find_last_of('/');
+    fs_task_set_file(sl == std::string::npos ? path : path.substr(sl + 1));
+  }
+  const bool ok = (::unlink(path.c_str()) == 0);
+  if (ok && track_task)
+    fs_task_add_progress(static_cast<uint64_t>(st.st_size), 1);
+  return ok;
+}
+
+void *fs_task_worker(void *) {
+  pthread_mutex_lock(&g_fs_task.mu);
+  const std::string op = g_fs_task.op;
+  const bool overwrite = g_fs_task.overwrite;
+  const std::vector<FsTaskItem> items = g_fs_task.items;
+  pthread_mutex_unlock(&g_fs_task.mu);
+
+  uint64_t tot_b = 0, tot_f = 0;
+  for (const auto &it : items)
+    scan_size_recursive(it.from, tot_b, tot_f);
+
+  pthread_mutex_lock(&g_fs_task.mu);
+  g_fs_task.total_bytes = tot_b;
+  g_fs_task.total_files = tot_f;
+  g_fs_task.start_ns = mono_ns();
+  pthread_mutex_unlock(&g_fs_task.mu);
+
+  bool ok = true;
+  std::string err;
+  for (const auto &it : items) {
+    if (g_fs_task.cancel.load(std::memory_order_acquire)) {
+      ok = false;
+      err = "Cancelled";
+      break;
+    }
+    if (op == "delete") {
+      if (!remove_recursive(it.from, true)) {
+        ok = false;
+        err = "Delete failed: " + it.from;
+        break;
+      }
+    } else if (op == "copy") {
+      if (!copy_recursive(it.from, it.to, overwrite, true)) {
+        ok = false;
+        err = g_fs_task.cancel.load(std::memory_order_acquire)
+                  ? "Cancelled"
+                  : ("Copy failed: " + it.from);
+        break;
+      }
+    } else if (op == "move") {
+      if (!overwrite && path_exists(it.to)) {
+        ok = false;
+        err = "Destination exists: " + it.to;
+        break;
+      }
+      if (overwrite && path_exists(it.to) && it.from != it.to)
+        (void)remove_recursive(it.to, false);
+      if (::rename(it.from.c_str(), it.to.c_str()) == 0) {
+        uint64_t b = 0, f = 0;
+        scan_size_recursive(it.to, b, f);
+        fs_task_add_progress(b, f);
+      } else if (errno == EXDEV) {
+        if (!copy_recursive(it.from, it.to, overwrite, true) ||
+            !remove_recursive(it.from, false)) {
+          ok = false;
+          err = g_fs_task.cancel.load(std::memory_order_acquire)
+                    ? "Cancelled"
+                    : ("Move failed: " + it.from);
+          break;
+        }
+      } else {
+        ok = false;
+        err = "Move failed: " + it.from;
+        break;
+      }
+    }
+  }
+
+  pthread_mutex_lock(&g_fs_task.mu);
+  g_fs_task.ok = ok;
+  g_fs_task.error = err;
+  g_fs_task.active = false;
+  pthread_mutex_unlock(&g_fs_task.mu);
+  return nullptr;
 }
 
 bool write_all_fd(int fd, const void *buf, size_t len) {
@@ -1017,19 +1453,50 @@ void handle_fs_list(int fd, std::string dir_path) {
     return a.name < b.name;
   });
 
+  uint64_t cur_free = 0, cur_total = 0;
+  get_fs_space(dir_path, cur_free, cur_total);
+
+  struct RootMeta {
+    std::string path;
+    std::string label;
+    uint64_t free_b;
+    uint64_t total_b;
+  };
+  std::vector<RootMeta> rmetas;
+  auto add_root = [&](const std::string &rp, const std::string &lbl) {
+    struct stat st {};
+    if (::stat(rp.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+      uint64_t fb = 0, tb = 0;
+      get_fs_space(rp, fb, tb);
+      rmetas.push_back({rp, lbl, fb, tb});
+    }
+  };
+  add_root("/", "/");
+  add_root("/data", "/data");
+  add_root("/data/OnionHEN", "OnionHEN");
+  add_root("/user", "/user");
+  for (int i = 0; i <= 7; ++i)
+    add_root("/mnt/usb" + std::to_string(i), "USB" + std::to_string(i));
+  for (int i = 0; i <= 3; ++i)
+    add_root("/mnt/ext" + std::to_string(i), "EXT" + std::to_string(i));
+
   std::string json = "{\"ok\":true,\"path\":\"" + json_escape(dir_path) +
-                     "\",\"roots\":[\"/\",\"/data\",\"/data/OnionHEN\",\"/user\"";
-  for (int i = 0; i <= 7; ++i) {
-    const std::string u = "/mnt/usb" + std::to_string(i);
-    struct stat st {};
-    if (::stat(u.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
-      json += ",\"" + u + "\"";
+                     "\",\"free_bytes\":" + std::to_string(cur_free) +
+                     ",\"total_bytes\":" + std::to_string(cur_total) +
+                     ",\"roots\":[";
+  for (size_t i = 0; i < rmetas.size(); ++i) {
+    if (i > 0)
+      json += ",";
+    json += "\"" + json_escape(rmetas[i].path) + "\"";
   }
-  for (int i = 0; i <= 3; ++i) {
-    const std::string e = "/mnt/ext" + std::to_string(i);
-    struct stat st {};
-    if (::stat(e.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
-      json += ",\"" + e + "\"";
+  json += "],\"root_info\":[";
+  for (size_t i = 0; i < rmetas.size(); ++i) {
+    if (i > 0)
+      json += ",";
+    json += "{\"path\":\"" + json_escape(rmetas[i].path) +
+            "\",\"label\":\"" + json_escape(rmetas[i].label) +
+            "\",\"free_bytes\":" + std::to_string(rmetas[i].free_b) +
+            ",\"total_bytes\":" + std::to_string(rmetas[i].total_b) + "}";
   }
   json += "],\"entries\":[";
   for (size_t i = 0; i < items.size(); ++i) {
@@ -1378,17 +1845,163 @@ void handle_client(int fd) {
     send_json(fd, ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
     return;
   }
+  if (method == "GET" && path == "/api/fs/task") {
+    pthread_mutex_lock(&g_fs_task.mu);
+    const bool active = g_fs_task.active;
+    const std::string op = g_fs_task.op;
+    const uint64_t done_b = g_fs_task.done_bytes;
+    const uint64_t tot_b = g_fs_task.total_bytes;
+    const uint64_t done_f = g_fs_task.done_files;
+    const uint64_t tot_f = g_fs_task.total_files;
+    const std::string cur_f = g_fs_task.current_file;
+    const std::string err = g_fs_task.error;
+    const bool ok = g_fs_task.ok;
+    const uint64_t start_ns = g_fs_task.start_ns;
+    pthread_mutex_unlock(&g_fs_task.mu);
+
+    uint64_t speed_bps = 0;
+    uint64_t eta_sec = 0;
+    if (active && start_ns > 0 && done_b > 0) {
+      const uint64_t elapsed_ns = mono_ns() - start_ns;
+      if (elapsed_ns > 100000000ULL) {
+        speed_bps = (done_b * 1000000000ULL) / elapsed_ns;
+        if (speed_bps > 0 && tot_b > done_b)
+          eta_sec = (tot_b - done_b) / speed_bps;
+      }
+    }
+    std::string json = "{\"ok\":" + std::string(ok ? "true" : "false") +
+                       ",\"active\":" + (active ? "true" : "false") +
+                       ",\"op\":\"" + json_escape(op) +
+                       "\",\"done_bytes\":" + std::to_string(done_b) +
+                       ",\"total_bytes\":" + std::to_string(tot_b) +
+                       ",\"done_files\":" + std::to_string(done_f) +
+                       ",\"total_files\":" + std::to_string(tot_f) +
+                       ",\"speed_bps\":" + std::to_string(speed_bps) +
+                       ",\"eta_sec\":" + std::to_string(eta_sec) +
+                       ",\"current_file\":\"" + json_escape(cur_f) +
+                       "\",\"error\":\"" + json_escape(err) + "\"}";
+    send_json(fd, 200, json);
+    return;
+  }
+  if (method == "POST" && path == "/api/fs/task/cancel") {
+    g_fs_task.cancel.store(true, std::memory_order_release);
+    send_json(fd, 200, "{\"ok\":true}");
+    return;
+  }
+  if (method == "POST" && path == "/api/fs/batch") {
+    cJSON *root = cJSON_Parse(body.c_str());
+    if (!root) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid JSON\"}");
+      return;
+    }
+    const char *op_c = onion_cjson::string_item(root, "op");
+    const char *conf_c = onion_cjson::string_item(root, "conflict");
+    const std::string op = op_c ? op_c : "";
+    const std::string conflict = conf_c ? conf_c : "ask";
+    const cJSON *arr = cJSON_GetObjectItemCaseSensitive(root, "items");
+    if ((op != "copy" && op != "move" && op != "delete") ||
+        !cJSON_IsArray(arr) || cJSON_GetArraySize(arr) == 0) {
+      cJSON_Delete(root);
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid batch request\"}");
+      return;
+    }
+    std::vector<FsTaskItem> items;
+    std::vector<std::string> conflicts;
+    const cJSON *el = nullptr;
+    cJSON_ArrayForEach(el, arr) {
+      const char *fc = onion_cjson::string_item(el, "from");
+      const char *tc = onion_cjson::string_item(el, "to");
+      const std::string from = fc ? fc : "";
+      const std::string to = tc ? tc : "";
+      if (!is_safe_abs_path(from) ||
+          ((op == "delete" || op == "move") && is_protected_root(from))) {
+        cJSON_Delete(root);
+        send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid source path\"}");
+        return;
+      }
+      if (op != "delete") {
+        if (!is_safe_abs_path(to) || is_same_or_subpath(from, to)) {
+          cJSON_Delete(root);
+          send_json(fd, 400,
+                    "{\"ok\":false,\"message\":\"Invalid destination path\"}");
+          return;
+        }
+        if (conflict == "ask" && path_exists(to)) {
+          const size_t sl = to.find_last_of('/');
+          conflicts.push_back(sl == std::string::npos ? to : to.substr(sl + 1));
+        }
+      }
+      items.push_back({from, to});
+    }
+    cJSON_Delete(root);
+
+    if (!conflicts.empty()) {
+      std::string cj = "{\"ok\":false,\"exists\":true,\"conflicts\":[";
+      for (size_t i = 0; i < conflicts.size(); ++i) {
+        if (i > 0)
+          cj += ",";
+        cj += "\"" + json_escape(conflicts[i]) + "\"";
+      }
+      cj += "]}";
+      send_json(fd, 409, cj);
+      return;
+    }
+
+    pthread_mutex_lock(&g_fs_task.mu);
+    if (g_fs_task.active) {
+      pthread_mutex_unlock(&g_fs_task.mu);
+      send_json(fd, 409,
+                "{\"ok\":false,\"message\":\"Another transfer is already running\"}");
+      return;
+    }
+    g_fs_task.active = true;
+    g_fs_task.cancel.store(false, std::memory_order_release);
+    g_fs_task.op = op;
+    g_fs_task.overwrite = (conflict == "overwrite");
+    g_fs_task.items = std::move(items);
+    g_fs_task.total_bytes = 0;
+    g_fs_task.done_bytes = 0;
+    g_fs_task.total_files = 0;
+    g_fs_task.done_files = 0;
+    g_fs_task.current_file.clear();
+    g_fs_task.error.clear();
+    g_fs_task.ok = true;
+    g_fs_task.start_ns = 0;
+    pthread_mutex_unlock(&g_fs_task.mu);
+
+    pthread_t wt{};
+    if (pthread_create(&wt, nullptr, fs_task_worker, nullptr) != 0) {
+      pthread_mutex_lock(&g_fs_task.mu);
+      g_fs_task.active = false;
+      pthread_mutex_unlock(&g_fs_task.mu);
+      send_json(fd, 500, "{\"ok\":false,\"message\":\"Failed to start worker\"}");
+      return;
+    }
+    pthread_detach(wt);
+    send_json(fd, 200, "{\"ok\":true}");
+    return;
+  }
   if (method == "POST" && path == "/api/fs/rename") {
     std::string from, to;
     if (!extract_json_string(body, "from", from) ||
         !extract_json_string(body, "to", to) || !is_safe_abs_path(from) ||
-        !is_safe_abs_path(to) || is_protected_root(from)) {
+        !is_safe_abs_path(to) || is_protected_root(from) ||
+        is_same_or_subpath(from, to)) {
       send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
       return;
     }
+    bool overwrite = true;
+    (void)extract_json_bool(body, "overwrite", overwrite);
+    if (!overwrite && path_exists(to)) {
+      send_json(fd, 409,
+                "{\"ok\":false,\"exists\":true,\"message\":\"Destination exists\"}");
+      return;
+    }
+    if (overwrite && path_exists(to))
+      (void)remove_recursive(to);
     bool ok = (::rename(from.c_str(), to.c_str()) == 0);
     if (!ok && errno == EXDEV) {
-      ok = copy_recursive(from, to) && remove_recursive(from);
+      ok = copy_recursive(from, to, overwrite) && remove_recursive(from);
     }
     send_json(fd, ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
     return;
@@ -1397,11 +2010,18 @@ void handle_client(int fd) {
     std::string from, to;
     if (!extract_json_string(body, "from", from) ||
         !extract_json_string(body, "to", to) || !is_safe_abs_path(from) ||
-        !is_safe_abs_path(to)) {
+        !is_safe_abs_path(to) || is_same_or_subpath(from, to)) {
       send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
       return;
     }
-    const bool ok = copy_recursive(from, to);
+    bool overwrite = true;
+    (void)extract_json_bool(body, "overwrite", overwrite);
+    if (!overwrite && path_exists(to)) {
+      send_json(fd, 409,
+                "{\"ok\":false,\"exists\":true,\"message\":\"Destination exists\"}");
+      return;
+    }
+    const bool ok = copy_recursive(from, to, overwrite);
     send_json(fd, ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
     return;
   }

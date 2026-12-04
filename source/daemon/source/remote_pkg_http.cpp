@@ -112,12 +112,16 @@ const char kIndexHtmlHead[] = R"HTML(<!DOCTYPE html>
 ::-webkit-scrollbar-thumb{background:rgba(148,163,184,.28);border-radius:999px}
 @keyframes fadeSlideUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes shimmer{0%{background-position:0% 0%}100%{background-position:200% 0%}}
+@keyframes pulseGlow{0%,100%{box-shadow:0 0 14px var(--glow1)}50%{box-shadow:0 0 26px var(--glow1),0 0 10px var(--glow2)}}
 body{
   margin:0;min-height:100vh;color:var(--text);transition:background .3s ease,color .25s ease;
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
   background:radial-gradient(1200px 600px at 10% -10%,var(--glow1),transparent 60%),
              radial-gradient(900px 500px at 95% 0%,var(--glow2),transparent 55%),
+             linear-gradient(rgba(255,255,255,.02) 1px,transparent 1px),
+             linear-gradient(90deg,rgba(255,255,255,.02) 1px,transparent 1px),
              var(--bg);
+  background-size:auto,auto,36px 36px,36px 36px,auto;
 }
 .wrap{max-width:1200px;margin:0 auto;padding:20px 16px 52px}
 .top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
@@ -125,7 +129,7 @@ body{
 .logo{
   width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-weight:800;
   background:linear-gradient(135deg,var(--accent),var(--accent2));color:#06101c;font-size:20px;
-  box-shadow:0 8px 24px var(--glow1);transition:transform .25s ease;
+  animation:pulseGlow 3.2s ease-in-out infinite;transition:transform .25s ease;
 }
 .logo:hover{transform:rotate(-6deg) scale(1.06)}
 .title{font-size:20px;font-weight:700;letter-spacing:-.2px}
@@ -1959,10 +1963,14 @@ function openArtModal(tid,title){
 }
 $("artSaveBtn").onclick=async()=>{
   const f=$("artFileIn").files[0];if(!f||!artTid)return toast("Pick a PNG image");
-  const kind=$("artKindSel").value;
-  const r=await fetch("/api/games/set_art?tid="+encodeURIComponent(artTid)+"&kind="+encodeURIComponent(kind),{method:"POST",body:f});
-  const d=await r.json();toast(d.message||(d.ok?"Updated!":"Failed"));
-  if(d.ok){$("artModal").classList.add("hidden");gamesLoad();}
+  $("artSaveBtn").disabled=true;
+  try{
+    const kind=$("artKindSel").value;
+    const r=await fetch("/api/games/set_art?tid="+encodeURIComponent(artTid)+"&kind="+encodeURIComponent(kind),{method:"POST",body:f});
+    const d=await r.json();toast(d.message||(d.ok?"Updated!":"Failed"));
+    if(d.ok){$("artModal").classList.add("hidden");gamesLoad();}
+  }catch{toast("Upload failed");}
+  $("artSaveBtn").disabled=false;
 };
 
 $("spdBtn").onclick=async()=>{
@@ -2071,7 +2079,14 @@ function cmdRender(){
 }
 function cmdOpen(){$("cmdInput").value="";cmdRender();$("cmdModal").classList.remove("hidden");$("cmdInput").focus();}
 $("cmdBtn").onclick=cmdOpen;$("cmdInput").oninput=cmdRender;
-document.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();cmdOpen();}});
+document.addEventListener("keydown",e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();cmdOpen();}
+  else if(e.key==="Escape"&&!$("cmdModal").classList.contains("hidden")){$("cmdModal").classList.add("hidden");}
+});
+document.querySelectorAll(".tab").forEach(tb=>tb.addEventListener("click",()=>{
+  const t=tb.dataset.tab;
+  document.querySelectorAll("#mobBar button").forEach(x=>x.classList.toggle("active",x.dataset.mt===t));
+}));
 document.querySelectorAll("#mobBar button").forEach(b=>b.onclick=()=>{
   const t=b.dataset.mt;
   document.querySelectorAll("#mobBar button").forEach(x=>x.classList.toggle("active",x===b));
@@ -4457,16 +4472,18 @@ void handle_client(int fd) {
     return;
   }
   if (method == "POST" && path == "/api/system/speedtest_ul") {
+    if (content_len == 0 || content_len > 64ULL * 1024ULL * 1024ULL) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid upload size\"}");
+      return;
+    }
     uint64_t got = 0;
     if (req.size() > body_off) {
       const size_t avail = req.size() - body_off;
-      got += content_len > 0 ? std::min<uint64_t>(avail, content_len) : avail;
+      got += std::min<uint64_t>(avail, content_len);
     }
     std::vector<char> discard(kIoBufBytes);
-    while (content_len == 0 || got < content_len) {
-      const size_t want = content_len > 0
-                              ? static_cast<size_t>(std::min<uint64_t>(discard.size(), content_len - got))
-                              : discard.size();
+    while (got < content_len) {
+      const size_t want = static_cast<size_t>(std::min<uint64_t>(discard.size(), content_len - got));
       const ssize_t n = recv(fd, discard.data(), want, 0);
       if (n <= 0) break;
       got += static_cast<uint64_t>(n);
@@ -4481,8 +4498,8 @@ void handle_client(int fd) {
       send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid tid or kind\"}");
       return;
     }
-    if (content_len > 16ULL * 1024ULL * 1024ULL) {
-      send_json(fd, 413, "{\"ok\":false,\"message\":\"Image too large (max 16 MB)\"}");
+    if (content_len == 0 || content_len > 16ULL * 1024ULL * 1024ULL) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid image size (1 B - 16 MB)\"}");
       return;
     }
     const std::string dir = "/user/appmeta/" + tid;

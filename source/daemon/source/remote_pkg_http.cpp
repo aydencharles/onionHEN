@@ -53,7 +53,7 @@ namespace onion::daemon::remote_pkg_http {
 namespace {
 
 constexpr const char *kPkgStageDir = "/data/OnionHEN/pkgs";
-constexpr size_t kIoBufBytes = 1024 * 1024;
+constexpr size_t kIoBufBytes = 2 * 1024 * 1024;
 constexpr size_t kCopyBufBytes = 4 * 1024 * 1024;
 constexpr size_t kMaxHeaderBytes = 16 * 1024;
 constexpr size_t kMaxApiBodyBytes = 1024 * 1024;
@@ -515,10 +515,15 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
         <button class="btn sec" style="font-size:12px" id="notifySendBtn">🔔 Notify TV</button>
         <button class="btn danger" style="font-size:12px" id="shutdownStackBtn">⏻ Stop OnionHEN</button>
       </div>
-      <div id="elfDropZone" class="drop" style="padding:14px;margin-bottom:14px">
+      <div id="elfDropZone" class="drop" style="padding:14px;margin-bottom:8px">
         ⚡ Drop any <b>.elf</b> / <b>.bin</b> payload here to upload &amp; inject immediately
-        <input id="elfDropInput" type="file" accept=".elf,.bin" class="hidden">
+        <input id="elfDropInput" type="file" accept=".elf,.bin" multiple class="hidden">
+        <div id="elfDropProg" class="hidden" style="margin-top:8px">
+          <div class="bar"><i id="elfDropBar"></i></div>
+          <div class="sub" id="elfDropStat"></div>
+        </div>
       </div>
+      <div class="row" id="elfRecentList" style="margin-bottom:14px"></div>
       <h2>User Payloads (.elf)</h2>
       <div class="list" id="payloadList"></div>
       <h2 style="margin-top:16px">SPRX Plugins</h2>
@@ -611,16 +616,40 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
   <div id="tab-media" class="grid hidden">
     <div class="card">
       <h2>
-        <span>📸 PS5 Screenshots &amp; Captures</span>
-        <button class="btn sec" style="padding:5px 10px;font-size:12px" id="mediaRefreshBtn">Refresh</button>
+        <span>📸 PS5 Screenshots &amp; Captures <span class="sub" id="mediaCount"></span></span>
+        <span class="row">
+          <input id="mediaSearch" type="text" placeholder="Filter filename..." style="width:140px;padding:5px 9px;font-size:12px">
+          <select id="mediaTypeSel" style="padding:5px 8px;border-radius:8px;font-size:12px">
+            <option value="all">All</option>
+            <option value="photo">🖼️ Photos</option>
+            <option value="video">🎬 Videos</option>
+          </select>
+          <label class="row" style="gap:4px;font-size:12px"><input type="checkbox" id="mediaSelAll"> All</label>
+          <button class="btn" style="padding:5px 10px;font-size:12px" id="mediaZipBtn" disabled>📦 Zip Selected</button>
+          <button class="btn danger" style="padding:5px 10px;font-size:12px" id="mediaDelBtn" disabled>🗑️ Delete</button>
+          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="mediaRefreshBtn">Refresh</button>
+        </span>
       </h2>
       <div class="mgrid" id="mediaGrid"></div>
     </div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
-<div id="imgModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.82);display:grid;place-items:center;z-index:80;padding:20px" onclick="this.classList.add('hidden')">
-  <img id="imgModalPic" style="max-width:92vw;max-height:86vh;border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,.7)">
+<div id="imgModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.88);display:grid;place-items:center;z-index:80;padding:18px" onclick="if(event.target===this){$('imgModalVid').pause();this.classList.add('hidden');}">
+  <div class="card" style="max-width:92vw;max-height:92vh;display:flex;flex-direction:column;gap:10px;padding:12px">
+    <div class="row" style="justify-content:space-between">
+      <span id="imgModalCap" class="sub" style="font-weight:600">--</span>
+      <span class="row">
+        <button class="btn sec" style="padding:4px 9px;font-size:12px" id="imgPrevBtn">◀ Prev</button>
+        <button class="btn sec" style="padding:4px 9px;font-size:12px" id="imgNextBtn">▶ Next</button>
+        <button class="btn" style="padding:4px 9px;font-size:12px" id="imgDlBtn">⬇️ Download</button>
+        <button class="btn danger" style="padding:4px 9px;font-size:12px" id="imgDelBtn">🗑️</button>
+        <button class="btn sec" style="padding:4px 9px;font-size:12px" onclick="$('imgModalVid').pause();$('imgModal').classList.add('hidden')">✕</button>
+      </span>
+    </div>
+    <img id="imgModalPic" style="max-width:88vw;max-height:76vh;border-radius:10px;object-fit:contain">
+    <video id="imgModalVid" controls class="hidden" style="max-width:88vw;max-height:76vh;border-radius:10px;background:#000"></video>
+  </div>
 </div>
 <div id="qrModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.78);display:grid;place-items:center;z-index:84;padding:18px" onclick="if(event.target===this)this.classList.add('hidden')">
   <div class="card" style="max-width:340px;width:100%;text-align:center">
@@ -630,8 +659,20 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
   </div>
 </div>
 <div id="hexModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.78);display:grid;place-items:center;z-index:86;padding:18px" onclick="if(event.target===this)this.classList.add('hidden')">
-  <div class="card" style="max-width:740px;width:100%">
-    <h2><span id="hexTitle">🔍 Hex Viewer</span><button class="btn sec" style="padding:4px 9px;font-size:12px" onclick="$('hexModal').classList.add('hidden')">✕</button></h2>
+  <div class="card" style="max-width:780px;width:100%">
+    <h2>
+      <span id="hexTitle">🔍 Hex Viewer</span>
+      <span class="row">
+        <button class="btn sec" style="padding:4px 8px;font-size:11px" id="hexPrevBtn">◀ -4KB</button>
+        <button class="btn sec" style="padding:4px 8px;font-size:11px" id="hexNextBtn">▶ +4KB</button>
+        <input id="hexOffInput" type="text" placeholder="0x0" style="width:82px;padding:4px 7px;font-size:11px">
+        <button class="btn sec" style="padding:4px 8px;font-size:11px" id="hexGoBtn">Go</button>
+        <input id="hexFilterInput" type="text" placeholder="Filter..." style="width:95px;padding:4px 7px;font-size:11px">
+        <button class="btn sec" style="padding:4px 8px;font-size:11px" id="hexDlBtn">⬇️</button>
+        <button class="btn sec" style="padding:4px 9px;font-size:12px" onclick="$('hexModal').classList.add('hidden')">✕</button>
+      </span>
+    </h2>
+    <div class="sub" id="hexPageInfo" style="margin-bottom:6px"></div>
     <pre id="hexBody" style="background:#070b12;color:#cbd5e1;border:1px solid var(--border);border-radius:10px;padding:12px;font-size:11px;max-height:420px;overflow:auto;margin:0;white-space:pre"></pre>
   </div>
 </div>
@@ -998,7 +1039,7 @@ function fmRender(p){
       alert(e.name+"\nPath: "+d.path+"\nSize: "+fmtBytes(d.size)+" ("+d.size+" B)\nFiles: "+d.files+"\nMode: "+d.mode+(d.sha256?"\nSHA-256: "+d.sha256:""));
     }));
     if(!e.dir){
-      if(/\.(png|jpg|jpeg|webp|gif)$/i.test(e.name))act.appendChild(mkBtn("🖼️","btn sec","Preview image",()=>{$("imgModalPic").src="/api/fs/download?path="+encodeURIComponent(full)+"&inline=1";$("imgModal").classList.remove("hidden");}));
+      if(/\.(png|jpg|jpeg|webp|gif)$/i.test(e.name))act.appendChild(mkBtn("🖼️","btn sec","Preview image",()=>{$("imgModalVid").pause();$("imgModalVid").classList.add("hidden");$("imgModalPic").classList.remove("hidden");$("imgModalCap").textContent=e.name;$("imgPrevBtn").disabled=true;$("imgNextBtn").disabled=true;$("imgDlBtn").onclick=()=>location.href="/api/fs/download?path="+encodeURIComponent(full);$("imgModalPic").src="/api/fs/download?path="+encodeURIComponent(full)+"&inline=1";$("imgModal").classList.remove("hidden");}));
       act.appendChild(mkBtn("🔍","btn sec","Hex preview (first 4 KB)",()=>openHex(full,e.name)));
       act.appendChild(mkBtn("⬇️","btn sec","Download",()=>location.href="/api/fs/download?path="+encodeURIComponent(full)));
       if(e.size<=524288)act.appendChild(mkBtn("📝","btn sec","Edit text",()=>fmOpenEdit(full)));
@@ -1607,32 +1648,97 @@ async function backupTrophies(where){
 const origGamesLoad=gamesLoad;
 gamesLoad=async function(){trophiesLoad();return origGamesLoad();};
 
-async function mediaLoad(){
-  const r=await fetch("/api/media/list");const d=await r.json();
+let mediaCache=[],mediaVis=[],mediaIdx=-1;const mediaSel=new Set();
+function mediaUpdateBtns(){
+  $("mediaZipBtn").disabled=mediaSel.size===0;
+  $("mediaDelBtn").disabled=mediaSel.size===0;
+  $("mediaSelAll").checked=mediaVis.length>0&&mediaVis.every(m=>mediaSel.has(m.path));
+}
+function mediaOpenIdx(idx){
+  if(idx<0||idx>=mediaVis.length)return;
+  mediaIdx=idx;const m=mediaVis[idx];
+  const url="/api/fs/download?path="+encodeURIComponent(m.path)+"&inline=1";
+  $("imgModalCap").textContent=`${m.name} (${fmtBytes(m.size)}) • ${idx+1}/${mediaVis.length}`;
+  $("imgPrevBtn").disabled=idx<=0;$("imgNextBtn").disabled=idx>=mediaVis.length-1;
+  $("imgDlBtn").onclick=()=>location.href="/api/fs/download?path="+encodeURIComponent(m.path);
+  $("imgDelBtn").onclick=async()=>{
+    if(!confirm("Delete "+m.name+"?"))return;
+    const r=await fetch("/api/fs/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:m.path})});
+    const d=await r.json();if(!d.ok)return toast(d.message||"Delete failed");
+    $("imgModalVid").pause();$("imgModal").classList.add("hidden");mediaLoad();
+  };
+  if(m.type==="video"){
+    $("imgModalPic").classList.add("hidden");$("imgModalVid").classList.remove("hidden");
+    $("imgModalVid").src=url;$("imgModalVid").play().catch(()=>{});
+  }else{
+    $("imgModalVid").pause();$("imgModalVid").classList.add("hidden");
+    $("imgModalPic").classList.remove("hidden");$("imgModalPic").src=url;
+  }
+  $("imgModal").classList.remove("hidden");
+}
+$("imgPrevBtn").onclick=()=>mediaOpenIdx(mediaIdx-1);
+$("imgNextBtn").onclick=()=>mediaOpenIdx(mediaIdx+1);
+function mediaRender(){
+  const q=($("mediaSearch").value||"").toLowerCase(),tp=$("mediaTypeSel").value||"all";
   const mg=$("mediaGrid");mg.innerHTML="";
-  const arr=d.items||[];
-  if(!arr.length){mg.innerHTML='<div class="sub">No screenshots found in /user/av_contents/photo</div>';return;}
-  for(const m of arr){
+  mediaVis=mediaCache.filter(m=>(tp==="all"||m.type===tp)&&(!q||m.name.toLowerCase().includes(q)));
+  $("mediaCount").textContent=`(${mediaVis.length})`;
+  if(!mediaVis.length){mg.innerHTML='<div class="sub">No captures found</div>';mediaUpdateBtns();return;}
+  mediaVis.forEach((m,idx)=>{
     const c=document.createElement("div");c.className="mcard";
-    const img=document.createElement("img");img.loading="lazy";
-    img.src="/api/fs/download?path="+encodeURIComponent(m.path)+"&inline=1";
-    img.style.cssText="width:100%;aspect-ratio:16/9;object-fit:cover;display:block";
-    img.onclick=()=>{$("imgModalPic").src=img.src;$("imgModal").classList.remove("hidden");};
+    if(m.type==="video"){
+      const vd=document.createElement("div");vd.style.cssText="width:100%;aspect-ratio:16/9;display:grid;place-items:center;background:#070b12;font-size:28px";
+      vd.textContent="🎬";vd.onclick=()=>mediaOpenIdx(idx);c.appendChild(vd);
+    }else{
+      const img=document.createElement("img");img.loading="lazy";
+      img.src="/api/fs/download?path="+encodeURIComponent(m.path)+"&inline=1";
+      img.style.cssText="width:100%;aspect-ratio:16/9;object-fit:cover;display:block";
+      img.onclick=()=>mediaOpenIdx(idx);c.appendChild(img);
+    }
     const bar=document.createElement("div");bar.className="row";bar.style.cssText="padding:6px 8px;justify-content:space-between";
-    const nm=document.createElement("span");nm.className="sub";nm.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:105px";nm.textContent=m.name;
+    const chk=document.createElement("input");chk.type="checkbox";chk.checked=mediaSel.has(m.path);
+    chk.onchange=()=>{if(chk.checked)mediaSel.add(m.path);else mediaSel.delete(m.path);mediaUpdateBtns();};
+    const nm=document.createElement("span");nm.className="sub";nm.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:85px";nm.textContent=m.name;
     const dl=document.createElement("button");dl.className="btn sec";dl.style.cssText="padding:3px 7px;font-size:11px";dl.textContent="⬇️";
     dl.onclick=()=>location.href="/api/fs/download?path="+encodeURIComponent(m.path);
-    bar.append(nm,dl);c.append(img,bar);mg.appendChild(c);
-  }
+    bar.append(chk,nm,dl);c.appendChild(bar);mg.appendChild(c);
+  });
+  mediaUpdateBtns();
+}
+async function mediaLoad(){
+  const r=await fetch("/api/media/list");const d=await r.json();
+  mediaCache=d.items||[];mediaSel.clear();mediaRender();
 }
 $("mediaRefreshBtn").onclick=mediaLoad;
+$("mediaSearch").oninput=mediaRender;$("mediaTypeSel").onchange=mediaRender;
+$("mediaSelAll").onchange=()=>{if($("mediaSelAll").checked)mediaVis.forEach(m=>mediaSel.add(m.path));else mediaSel.clear();mediaRender();};
+$("mediaZipBtn").onclick=async()=>{
+  const paths=Array.from(mediaSel);if(!paths.length)return;
+  toast("Packing "+paths.length+" file(s)...");
+  const r=await fetch("/api/media/zip",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({paths})});
+  const d=await r.json();if(!d.ok)return toast(d.message||"Zip failed");
+  location.href="/api/fs/download?path="+encodeURIComponent(d.path);
+};
+$("mediaDelBtn").onclick=async()=>{
+  const paths=Array.from(mediaSel);if(!paths.length||!confirm("Delete "+paths.length+" capture(s)?"))return;
+  for(const p of paths)await fetch("/api/fs/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:p})});
+  toast("Deleted "+paths.length+" capture(s)");mediaLoad();
+};
 
-async function openHex(path,name){
-  const r=await fetch("/api/fs/hex?path="+encodeURIComponent(path)+"&offset=0");
+let hexState={path:"",name:"",off:0,size:0,lines:[]};
+function hexFilterRender(){
+  const q=($("hexFilterInput").value||"").toLowerCase();
+  const arr=q?hexState.lines.filter(l=>l.toLowerCase().includes(q)):hexState.lines;
+  $("hexBody").textContent=arr.join("\n")||"(no matching lines)";
+}
+async function openHex(path,name,offset=0){
+  hexState.path=path;hexState.name=name;hexState.off=Math.max(0,offset);
+  const r=await fetch("/api/fs/hex?path="+encodeURIComponent(path)+"&offset="+hexState.off);
   const d=await r.json();if(!d.ok)return toast(d.message||"Hex read failed");
-  const h=d.hex||"";const lines=[];
+  hexState.size=d.size||0;hexState.off=d.offset||0;
+  const h=d.hex||"";hexState.lines=[];
   for(let i=0;i<h.length;i+=32){
-    const off=(i/2).toString(16).padStart(8,"0");
+    const off=(hexState.off+i/2).toString(16).padStart(8,"0");
     let cols="",asc="";
     for(let j=0;j<32;j+=2){
       if(i+j<h.length){
@@ -1640,25 +1746,80 @@ async function openHex(path,name){
         cols+=byteHex+" ";asc+=(v>=32&&v<127)?String.fromCharCode(v):".";
       }else cols+="   ";
     }
-    lines.push(off+"  "+cols+" |"+asc+"|");
+    hexState.lines.push(off+"  "+cols+" |"+asc+"|");
   }
-  $("hexTitle").textContent="🔍 "+name+" ("+fmtBytes(d.size)+")";
-  $("hexBody").textContent=lines.join("\n")||"(empty file)";
-  $("hexModal").classList.remove("hidden");
+  $("hexTitle").textContent="🔍 "+name+" ("+fmtBytes(hexState.size)+")";
+  $("hexPageInfo").textContent=`Offset 0x${hexState.off.toString(16)} (${hexState.off}) — ${Math.min(hexState.size,hexState.off+4096)} / ${hexState.size} bytes`;
+  $("hexPrevBtn").disabled=hexState.off<=0;
+  $("hexNextBtn").disabled=hexState.off+4096>=hexState.size;
+  $("hexDlBtn").onclick=()=>location.href="/api/fs/download?path="+encodeURIComponent(path);
+  hexFilterRender();$("hexModal").classList.remove("hidden");
 }
+$("hexPrevBtn").onclick=()=>openHex(hexState.path,hexState.name,Math.max(0,hexState.off-4096));
+$("hexNextBtn").onclick=()=>openHex(hexState.path,hexState.name,hexState.off+4096);
+$("hexGoBtn").onclick=()=>{
+  const v=$("hexOffInput").value.trim();if(!v)return;
+  const off=v.startsWith("0x")?parseInt(v,16):parseInt(v,10);
+  if(!isNaN(off)&&off>=0)openHex(hexState.path,hexState.name,off);
+};
+$("hexFilterInput").oninput=hexFilterRender;
 
-async function runDroppedElf(file){
-  if(!file||!/\.(elf|bin)$/i.test(file.name))return toast("Drop a .elf or .bin file");
-  toast("Uploading "+file.name+"...");
-  await fetch("/api/fs/upload?dir="+encodeURIComponent("/data/OnionHEN/tmp")+"&name="+encodeURIComponent(file.name),{method:"POST",body:file});
-  const r=await fetch("/api/tools/payload",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:"/data/OnionHEN/tmp/"+file.name})});
-  const d=await r.json();toast(d.message||(d.ok?"Payload executed!":"Inject failed"));
+function renderRecentElfs(){
+  const box=$("elfRecentList");if(!box)return;box.innerHTML="";
+  let arr=[];try{arr=JSON.parse(localStorage.getItem("oh_recent_elfs")||"[]");}catch{}
+  for(const p of arr){
+    const b=document.createElement("button");b.className="chip";b.textContent="⚡ "+p.split("/").pop();b.title="Re-run "+p;
+    b.onclick=async()=>{
+      const r=await fetch("/api/tools/payload",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:p})});
+      const d=await r.json();toast(d.message||(d.ok?"Executed "+p.split("/").pop():"Inject failed"));
+    };
+    box.appendChild(b);
+  }
 }
+async function runDroppedElfs(files){
+  const list=[...files].filter(f=>/\.(elf|bin)$/i.test(f.name));
+  if(!list.length)return toast("Drop .elf or .bin files");
+  $("elfDropProg").classList.remove("hidden");
+  for(const file of list){
+    const t0=Date.now();
+    await new Promise(resolve=>{
+      const xhr=new XMLHttpRequest();
+      xhr.open("POST","/api/fs/upload?dir="+encodeURIComponent("/data/OnionHEN/tmp")+"&name="+encodeURIComponent(file.name));
+      xhr.upload.onprogress=e=>{if(e.lengthComputable){
+        const pct=(e.loaded*100/e.total).toFixed(0),spd=fmtBytes(e.loaded/Math.max(.1,(Date.now()-t0)/1000))+"/s";
+        $("elfDropBar").style.width=pct+"%";$("elfDropStat").textContent=`${file.name}: ${pct}% (${spd})`;
+      }};
+      xhr.onload=resolve;xhr.onerror=resolve;xhr.send(file);
+    });
+    const dst="/data/OnionHEN/tmp/"+file.name;
+    const r=await fetch("/api/tools/payload",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:dst})});
+    const d=await r.json();toast(d.message||(d.ok?("Executed "+file.name):"Inject failed"));
+    if(d.ok){
+      let arr=[];try{arr=JSON.parse(localStorage.getItem("oh_recent_elfs")||"[]");}catch{}
+      arr=[dst,...arr.filter(x=>x!==dst)].slice(0,6);
+      localStorage.setItem("oh_recent_elfs",JSON.stringify(arr));renderRecentElfs();
+    }
+  }
+  $("elfDropProg").classList.add("hidden");
+}
+renderRecentElfs();
 $("elfDropZone").onclick=()=>$("elfDropInput").click();
-$("elfDropInput").onchange=e=>{if(e.target.files[0])runDroppedElf(e.target.files[0]);};
+$("elfDropInput").onchange=e=>{if(e.target.files.length)runDroppedElfs(e.target.files);};
 $("elfDropZone").ondragover=e=>{e.preventDefault();$("elfDropZone").classList.add("drag");};
 $("elfDropZone").ondragleave=()=>$("elfDropZone").classList.remove("drag");
-$("elfDropZone").ondrop=e=>{e.preventDefault();$("elfDropZone").classList.remove("drag");if(e.dataTransfer.files[0])runDroppedElf(e.dataTransfer.files[0]);};
+$("elfDropZone").ondrop=e=>{e.preventDefault();$("elfDropZone").classList.remove("drag");if(e.dataTransfer.files.length)runDroppedElfs(e.dataTransfer.files);};
+
+document.addEventListener("keydown",e=>{
+  if(!$("imgModal").classList.contains("hidden")){
+    if(e.key==="ArrowLeft")mediaOpenIdx(mediaIdx-1);
+    else if(e.key==="ArrowRight")mediaOpenIdx(mediaIdx+1);
+    else if(e.key==="Escape"){$("imgModalVid").pause();$("imgModal").classList.add("hidden");}
+  }else if(!$("hexModal").classList.contains("hidden")){
+    if(e.key==="ArrowLeft"&&!$("hexPrevBtn").disabled)$("hexPrevBtn").click();
+    else if(e.key==="ArrowRight"&&!$("hexNextBtn").disabled)$("hexNextBtn").click();
+    else if(e.key==="Escape")$("hexModal").classList.add("hidden");
+  }
+});
 
 $("shutdownStackBtn").onclick=async()=>{
   if(!confirm("Stop OnionHEN daemon and restart ShellUI?"))return;
@@ -3087,10 +3248,13 @@ const char *guess_mime(const std::string &p) {
   if (ends(".jpg") || ends(".jpeg")) return "image/jpeg";
   if (ends(".webp")) return "image/webp";
   if (ends(".gif")) return "image/gif";
+  if (ends(".mp4")) return "video/mp4";
+  if (ends(".webm")) return "video/webm";
   return "application/octet-stream";
 }
 
-void handle_fs_download(int fd, const std::string &file_path, bool inline_view = false) {
+void handle_fs_download(int fd, const std::string &file_path, bool inline_view = false,
+                        const std::string &range_hdr = "") {
   if (!is_safe_abs_path(file_path)) {
     send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
     return;
@@ -3100,34 +3264,79 @@ void handle_fs_download(int fd, const std::string &file_path, bool inline_view =
     send_json(fd, 404, "{\"ok\":false,\"message\":\"File not found\"}");
     return;
   }
+  const uint64_t total_sz = static_cast<uint64_t>(st.st_size);
+  uint64_t r_start = 0;
+  uint64_t r_end = total_sz > 0 ? (total_sz - 1) : 0;
+  bool is_range = false;
+  if (total_sz > 0 && range_hdr.rfind("bytes=", 0) == 0) {
+    const std::string spec = range_hdr.substr(6);
+    const size_t dash = spec.find('-');
+    if (dash != std::string::npos) {
+      const std::string s1 = spec.substr(0, dash);
+      const std::string s2 = spec.substr(dash + 1);
+      if (!s1.empty()) {
+        r_start = std::strtoull(s1.c_str(), nullptr, 10);
+        r_end = s2.empty() ? (total_sz - 1) : std::strtoull(s2.c_str(), nullptr, 10);
+      } else if (!s2.empty()) {
+        const uint64_t suf = std::strtoull(s2.c_str(), nullptr, 10);
+        r_start = suf >= total_sz ? 0 : (total_sz - suf);
+        r_end = total_sz - 1;
+      }
+      if (r_start <= r_end && r_end < total_sz)
+        is_range = true;
+    }
+  }
   const int in_fd = ::open(file_path.c_str(), O_RDONLY);
   if (in_fd < 0) {
     send_json(fd, 500, "{\"ok\":false,\"message\":\"Failed to open file\"}");
     return;
   }
+  if (is_range && r_start > 0 && ::lseek(in_fd, static_cast<off_t>(r_start), SEEK_SET) < 0) {
+    ::close(in_fd);
+    send_json(fd, 500, "{\"ok\":false,\"message\":\"Seek failed\"}");
+    return;
+  }
+  const uint64_t send_len = total_sz == 0 ? 0 : (is_range ? (r_end - r_start + 1) : total_sz);
   const size_t sl = file_path.find_last_of('/');
   const std::string fname =
       sl == std::string::npos ? file_path : file_path.substr(sl + 1);
-  char hdr[512];
-  const int hn = inline_view
-      ? std::snprintf(
-            hdr, sizeof(hdr),
-            "HTTP/1.1 200 OK\r\nContent-Type: %s\r\n"
-            "Content-Length: %llu\r\nCache-Control: max-age=60\r\n"
-            "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
-            guess_mime(file_path), static_cast<unsigned long long>(st.st_size))
-      : std::snprintf(
-            hdr, sizeof(hdr),
-            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
-            "Content-Length: %llu\r\nContent-Disposition: attachment; filename=\"%s\"\r\n"
-            "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
-            static_cast<unsigned long long>(st.st_size), fname.c_str());
-  if (hn > 0)
-    (void)send(fd, hdr, static_cast<size_t>(hn), 0);
+  char hdr[640];
+  int hn = 0;
+  if (is_range) {
+    hn = std::snprintf(
+        hdr, sizeof(hdr),
+        "HTTP/1.1 206 Partial Content\r\nContent-Type: %s\r\n"
+        "Accept-Ranges: bytes\r\nContent-Range: bytes %llu-%llu/%llu\r\n"
+        "Content-Length: %llu\r\nCache-Control: max-age=60\r\n"
+        "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
+        guess_mime(file_path), static_cast<unsigned long long>(r_start),
+        static_cast<unsigned long long>(r_end), static_cast<unsigned long long>(total_sz),
+        static_cast<unsigned long long>(send_len));
+  } else if (inline_view) {
+    hn = std::snprintf(
+        hdr, sizeof(hdr),
+        "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nAccept-Ranges: bytes\r\n"
+        "Content-Length: %llu\r\nCache-Control: max-age=60\r\n"
+        "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
+        guess_mime(file_path), static_cast<unsigned long long>(send_len));
+  } else {
+    hn = std::snprintf(
+        hdr, sizeof(hdr),
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n"
+        "Content-Length: %llu\r\nContent-Disposition: attachment; filename=\"%s\"\r\n"
+        "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
+        static_cast<unsigned long long>(send_len), fname.c_str());
+  }
+  if (hn > 0 && !write_all_fd(fd, hdr, static_cast<size_t>(hn))) {
+    ::close(in_fd);
+    return;
+  }
 
   std::vector<char> buf(kIoBufBytes);
-  for (;;) {
-    const ssize_t n = ::read(in_fd, buf.data(), buf.size());
+  uint64_t rem = send_len;
+  while (rem > 0) {
+    const size_t want = rem > buf.size() ? buf.size() : static_cast<size_t>(rem);
+    const ssize_t n = ::read(in_fd, buf.data(), want);
     if (n <= 0)
       break;
     size_t off = 0;
@@ -3139,6 +3348,7 @@ void handle_fs_download(int fd, const std::string &file_path, bool inline_view =
       }
       off += static_cast<size_t>(w);
     }
+    rem -= static_cast<uint64_t>(n);
   }
   ::close(in_fd);
 }
@@ -3725,7 +3935,17 @@ void handle_client(int fd) {
     return;
   }
   if (method == "GET" && path == "/api/fs/download") {
-    handle_fs_download(fd, query_param(query, "path"), query_param(query, "inline") == "1");
+    std::string range_hdr;
+    size_t rp = hdr_view.find("\r\nRange:");
+    if (rp == std::string_view::npos) rp = hdr_view.find("\r\nrange:");
+    if (rp != std::string_view::npos) {
+      size_t vs = rp + 8;
+      while (vs < hdr_view.size() && hdr_view[vs] == ' ') ++vs;
+      const size_t ve = hdr_view.find("\r\n", vs);
+      if (ve != std::string_view::npos)
+        range_hdr.assign(hdr_view.data() + vs, ve - vs);
+    }
+    handle_fs_download(fd, query_param(query, "path"), query_param(query, "inline") == "1", range_hdr);
     return;
   }
   if (method == "GET" && path == "/api/pkg/preview") {
@@ -4877,43 +5097,99 @@ void handle_client(int fd) {
     return;
   }
   if (method == "GET" && path == "/api/media/list") {
-    std::string json = "{\"ok\":true,\"items\":[";
-    bool first = true;
-    size_t count = 0;
-    auto scan_media = [&](auto &self, const std::string &dir_path, int depth) -> void {
-      if (depth > 4 || count >= 200) return;
+    struct MediaItem {
+      std::string name;
+      std::string path;
+      std::string type;
+      uint64_t size = 0;
+      long long mtime = 0;
+    };
+    std::vector<MediaItem> list;
+    auto scan_media = [&](auto &self, const std::string &dir_path, const char *kind, int depth) -> void {
+      if (depth > 4 || list.size() >= 300) return;
       DIR *d = ::opendir(dir_path.c_str());
       if (!d) return;
       struct dirent *de = nullptr;
-      while ((de = ::readdir(d)) != nullptr && count < 200) {
+      while ((de = ::readdir(d)) != nullptr && list.size() < 300) {
         if (de->d_name[0] == '.') continue;
         const std::string full = dir_path + "/" + de->d_name;
         struct stat st {};
         if (::stat(full.c_str(), &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
-          self(self, full, depth + 1);
+          self(self, full, kind, depth + 1);
         } else if (S_ISREG(st.st_mode)) {
           const std::string nm = de->d_name;
           const size_t dot = nm.find_last_of('.');
           if (dot == std::string::npos) continue;
           std::string ext = nm.substr(dot);
           for (char &c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-          if (ext == ".jpg" || ext == ".jpeg" || ext == ".png") {
-            if (!first) json += ",";
-            first = false;
-            ++count;
-            json += "{\"name\":\"" + json_escape(nm) + "\",\"path\":\"" +
-                    json_escape(full) + "\",\"size\":" +
-                    std::to_string(static_cast<uint64_t>(st.st_size)) +
-                    ",\"mtime\":" + std::to_string(static_cast<long long>(st.st_mtime)) + "}";
+          const bool ok_ext = (std::strcmp(kind, "photo") == 0)
+              ? (ext == ".jpg" || ext == ".jpeg" || ext == ".png")
+              : (ext == ".mp4" || ext == ".webm");
+          if (ok_ext) {
+            list.push_back({nm, full, kind, static_cast<uint64_t>(st.st_size),
+                            static_cast<long long>(st.st_mtime)});
           }
         }
       }
       ::closedir(d);
     };
-    scan_media(scan_media, "/user/av_contents/photo", 0);
+    scan_media(scan_media, "/user/av_contents/photo", "photo", 0);
+    scan_media(scan_media, "/user/av_contents/video", "video", 0);
+    std::sort(list.begin(), list.end(), [](const MediaItem &a, const MediaItem &b) {
+      return a.mtime > b.mtime;
+    });
+    std::string json = "{\"ok\":true,\"items\":[";
+    for (size_t i = 0; i < list.size(); ++i) {
+      if (i > 0) json += ",";
+      json += "{\"name\":\"" + json_escape(list[i].name) + "\",\"path\":\"" +
+              json_escape(list[i].path) + "\",\"type\":\"" + list[i].type +
+              "\",\"size\":" + std::to_string(list[i].size) +
+              ",\"mtime\":" + std::to_string(list[i].mtime) + "}";
+    }
     json += "]}";
     send_json(fd, 200, json);
+    return;
+  }
+  if (method == "POST" && path == "/api/media/zip") {
+    cJSON *root = cJSON_Parse(body.c_str());
+    const cJSON *paths = root ? cJSON_GetObjectItemCaseSensitive(root, "paths") : nullptr;
+    if (!paths || !cJSON_IsArray(paths) || cJSON_GetArraySize(paths) <= 0) {
+      if (root) cJSON_Delete(root);
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"No media paths selected\"}");
+      return;
+    }
+    static std::atomic<uint64_t> g_mzip_seq{0};
+    (void)::mkdir("/data/OnionHEN/tmp", 0777);
+    const std::string zpath = "/data/OnionHEN/tmp/media_" +
+                              std::to_string(g_mzip_seq.fetch_add(1, std::memory_order_relaxed)) + ".zip";
+    mz_zip_archive za{};
+    if (!mz_zip_writer_init_file(&za, zpath.c_str(), 0)) {
+      cJSON_Delete(root);
+      send_json(fd, 500, "{\"ok\":false,\"message\":\"Cannot create zip\"}");
+      return;
+    }
+    int added = 0;
+    const int n = cJSON_GetArraySize(paths);
+    for (int i = 0; i < n; ++i) {
+      const cJSON *it = cJSON_GetArrayItem(paths, i);
+      if (!it || !cJSON_IsString(it) || !it->valuestring) continue;
+      const std::string fp = it->valuestring;
+      if (!is_safe_abs_path(fp)) continue;
+      const size_t sl = fp.find_last_of('/');
+      const std::string bn = (sl == std::string::npos) ? fp : fp.substr(sl + 1);
+      if (mz_zip_writer_add_file(&za, bn.c_str(), fp.c_str(), nullptr, 0, MZ_NO_COMPRESSION))
+        ++added;
+    }
+    const bool ok = added > 0 && mz_zip_writer_finalize_archive(&za);
+    mz_zip_writer_end(&za);
+    cJSON_Delete(root);
+    if (!ok) {
+      (void)::unlink(zpath.c_str());
+      send_json(fd, 500, "{\"ok\":false,\"message\":\"Failed to pack media zip\"}");
+      return;
+    }
+    send_json(fd, 200, "{\"ok\":true,\"path\":\"" + json_escape(zpath) + "\",\"count\":" + std::to_string(added) + "}");
     return;
   }
   if (method == "GET" && path == "/api/fs/hex") {

@@ -808,6 +808,13 @@ std::string toolbox_val(const char* id, const char* fallback = "0") {
 }
 
 std::string fmt_toolbox_fs(const char* path, const char* label) {
+  if (std::strcmp(path, "/mnt/usb0") == 0) {
+    struct stat st_usb {}, st_mnt {};
+    if (::stat(path, &st_usb) != 0 || ::stat("/mnt", &st_mnt) != 0 ||
+        st_usb.st_dev == st_mnt.st_dev) {
+      return std::string(label) + ": Not mounted";
+    }
+  }
   struct statvfs sv {};
   if (::statvfs(path, &sv) != 0 || sv.f_blocks == 0)
     return std::string(label) + ": Not mounted";

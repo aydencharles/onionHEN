@@ -609,6 +609,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
 
 const char kIndexHtmlScript[] = R"HTML(<script>
 const $=id=>document.getElementById(id);
+const escHtml=s=>String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._tm);t._tm=setTimeout(()=>t.style.display="none",3500);}
 function fmtBytes(b){if(!b)return"0 B";const u=["B","KB","MB","GB","TB"];const i=Math.min(u.length-1,Math.floor(Math.log(b)/Math.log(1024)));return(b/Math.pow(1024,i)).toFixed(i>1?2:0)+" "+u[i];}
 function applyPrefs(){
@@ -1333,7 +1334,7 @@ async function saveBackupsLoad(){
   for(const b of d.backups){
     const el=document.createElement("div");el.className="item";
     const nm=document.createElement("div");
-    nm.innerHTML=`<div class="name">${b.tid} <span class="sub">${b.source.toUpperCase()} • ${b.uid}</span></div><div class="meta">${b.path}</div>`;
+    nm.innerHTML=`<div class="name">${escHtml(b.tid)} <span class="sub">${escHtml(b.source.toUpperCase())} • ${escHtml(b.uid)}</span></div><div class="meta">${escHtml(b.path)}</div>`;
     const rb=document.createElement("button");rb.className="btn";rb.style.cssText="padding:5px 9px;font-size:11px";rb.textContent="♻️ Restore";
     rb.onclick=async()=>{
       if(!confirm("Restore "+b.tid+" save for "+b.uid+"?\n(Current save will be auto-snapshotted first)"))return;
@@ -1355,7 +1356,7 @@ async function ps4mGamesLoad(){
     const tid=g.title_id||g.tid||g.id||"";const nmStr=g.title||g.name||tid;
     const mounted=!!g.mounted;
     const el=document.createElement("div");el.className="item";
-    const inf=document.createElement("div");inf.innerHTML=`<div class="name">${nmStr}</div><div class="meta">${tid} • ${mounted?"Mounted":"Unmounted"}</div>`;
+    const inf=document.createElement("div");inf.innerHTML=`<div class="name">${escHtml(nmStr)}</div><div class="meta">${escHtml(tid)} • ${mounted?"Mounted":"Unmounted"}</div>`;
     const act=document.createElement("div");act.className="row";
     if(mounted){
       const lb=document.createElement("button");lb.className="btn";lb.style.cssText="padding:5px 8px;font-size:11px";lb.textContent="▶️ Launch";
@@ -1459,7 +1460,7 @@ async function pkgPreview(p){
   const r=await fetch("/api/pkg/preview?path="+encodeURIComponent(p));
   const d=await r.json();if(!d.ok)return toast(d.message||"Cannot read PKG");
   $("pkgPrevTitle").textContent=d.title||d.title_id||p.split("/").pop();
-  $("pkgPrevMeta").innerHTML=`<b>Title ID:</b> ${d.title_id||"--"}<br><b>Content ID:</b> ${d.content_id||"--"}<br><b>Type:</b> ${d.category||"--"} • <b>Ver:</b> ${d.version||"--"}<br><b>Size:</b> ${fmtBytes(d.size)}`;
+  $("pkgPrevMeta").innerHTML=`<b>Title ID:</b> ${escHtml(d.title_id||"--")}<br><b>Content ID:</b> ${escHtml(d.content_id||"--")}<br><b>Type:</b> ${escHtml(d.category||"--")} • <b>Ver:</b> ${escHtml(d.version||"--")}<br><b>Size:</b> ${fmtBytes(d.size)}`;
   $("pkgPrevIcon").src="";
   $("pkgPrevIcon").style.display=d.has_icon?"block":"none";
   if(d.has_icon)$("pkgPrevIcon").src="/api/pkg/icon?path="+encodeURIComponent(p);
@@ -1577,6 +1578,23 @@ std::string sanitize_pkg_name(std::string raw) {
     out += ".pkg";
   }
   return out;
+}
+
+bool is_valid_tid(std::string_view tid) {
+  if (tid.size() != 9)
+    return false;
+  for (unsigned char c : tid) {
+    if (!std::isalnum(c))
+      return false;
+  }
+  return true;
+}
+
+bool is_safe_segment(std::string_view s) {
+  return !s.empty() && s != "." && s != ".." &&
+         s.find('/') == std::string_view::npos &&
+         s.find('\\') == std::string_view::npos &&
+         s.find("..") == std::string_view::npos;
 }
 
 bool is_safe_abs_path(const std::string &p) {
@@ -2388,7 +2406,9 @@ void handle_info(int fd) {
     user_free = static_cast<uint64_t>(sv.f_bavail) * sv.f_frsize;
     user_total = static_cast<uint64_t>(sv.f_blocks) * sv.f_frsize;
   }
-  if (statvfs("/mnt/usb0", &sv) == 0) {
+  struct stat st_usb {}, st_mnt {};
+  if (::stat("/mnt/usb0", &st_usb) == 0 && ::stat("/mnt", &st_mnt) == 0 &&
+      st_usb.st_dev != st_mnt.st_dev && statvfs("/mnt/usb0", &sv) == 0) {
     usb_free = static_cast<uint64_t>(sv.f_bavail) * sv.f_frsize;
     usb_total = static_cast<uint64_t>(sv.f_blocks) * sv.f_frsize;
   }
@@ -4002,6 +4022,10 @@ void handle_client(int fd) {
     if (!extract_json_string(body, "dest", dest_root) || !is_safe_abs_path(dest_root))
       dest_root = "/data/OnionHEN/backups/savedata";
     (void)extract_json_string(body, "tid", tid);
+    if (!tid.empty() && !is_valid_tid(tid)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid Title ID\"}");
+      return;
+    }
     std::vector<FsTaskItem> items;
     DIR *hd = ::opendir("/user/home");
     if (hd) {
@@ -4139,7 +4163,7 @@ void handle_client(int fd) {
   }
   if (method == "POST" && path == "/api/games/launch") {
     std::string tid;
-    if (!extract_json_string(body, "tid", tid) || tid.size() != 9) {
+    if (!extract_json_string(body, "tid", tid) || !is_valid_tid(tid)) {
       send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid Title ID\"}");
       return;
     }
@@ -4235,8 +4259,7 @@ void handle_client(int fd) {
     if (!extract_json_string(body, "uid", uid) ||
         !extract_json_string(body, "tid", tid) ||
         !extract_json_string(body, "path", src_path) ||
-        uid.find('/') != std::string::npos || uid.find("..") != std::string::npos ||
-        tid.size() != 9 || !is_safe_abs_path(src_path)) {
+        !is_safe_segment(uid) || !is_valid_tid(tid) || !is_safe_abs_path(src_path)) {
       send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid save restore parameters\"}");
       return;
     }
@@ -4338,7 +4361,7 @@ void handle_client(int fd) {
     std::string fname = (sl == std::string::npos) ? "cheat_pack.zip" : url.substr(sl + 1);
     const size_t qm = fname.find('?');
     if (qm != std::string::npos) fname.resize(qm);
-    if (fname.empty()) fname = "cheat_pack.zip";
+    if (fname.empty() || !is_safe_segment(fname)) fname = "cheat_pack.zip";
     const bool is_zip = (fname.size() > 4 && fname.substr(fname.size() - 4) == ".zip");
     (void)::mkdir("/data/OnionHEN/cheats", 0777);
     (void)::mkdir("/data/OnionHEN/tmp", 0777);
@@ -4382,6 +4405,10 @@ void handle_client(int fd) {
     }
     const size_t sl = src_path.find_last_of('/');
     const std::string fname = (sl == std::string::npos) ? "cheat.json" : src_path.substr(sl + 1);
+    if (!is_safe_segment(fname)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid filename\"}");
+      return;
+    }
     const std::string dst = "/data/OnionHEN/cheats/" + fname;
     if (!copy_recursive(src_path, dst, true, false)) {
       send_json(fd, 500, "{\"ok\":false,\"message\":\"Failed to copy cheat file\"}");

@@ -428,7 +428,14 @@
         "display.unlock_hfr_vrr.sub": "為遊戲解鎖高更新率（HFR）與可變更新率（VRR）屬性 · 致謝原作者：illusionyy (ps-patch-system)",
         "display.force_120hz": "強制 120Hz 輸出",
         "display.force_120hz.sub": "遊戲啟動時強制啟用 120Hz 輸出（非原生遊戲通常需同時開啟「解鎖 HFR/VRR 屬性」）· 致謝原作者：illusionyy (ps-patch-system)",
-        "about.project.ps_patch_system": "強制 120Hz 輸出 (ps-patch-system) — 原作者 illusionyy（非 OnionHEN 原創）— https://github.com/illusionyy/ps-patch-system"
+        "about.project.ps_patch_system": "強制 120Hz 輸出 (ps-patch-system) — 原作者 illusionyy（非 OnionHEN 原創）— https://github.com/illusionyy/ps-patch-system",
+        "pkg.remote_webui": "Remote PKG & Web UI (:9080)",
+        "pkg.remote_webui.sub_fmt": "Open %s in a browser on your PC or phone to upload or install PKGs",
+        "pkg.remote_webui.url_fmt": "Web UI URL: %s",
+        "pkg.remote_webui.step1": "1. Open the URL above in any browser on the same Wi-Fi / LAN",
+        "pkg.remote_webui.step2": "2. Drag & drop a .pkg file to upload and auto-install, or paste an HTTP PKG URL",
+        "pkg.remote_webui.step3": "3. Also includes the PS5 File Manager, Cheat Sync, and live config.ini editor",
+        "pkg.remote_webui.cli_fmt": "CLI upload: curl -F \"file=@game.pkg\" %supload"
     },
     "notifications": {
         "notify.pkg.install_started": "系統安裝程式已接受請求，請於通知中查看進度。",

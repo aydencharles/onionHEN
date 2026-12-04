@@ -428,7 +428,14 @@
         "display.unlock_hfr_vrr.sub": "Ontgrendelt app-kenmerken voor HFR en VRR · Met dank aan: illusionyy (ps-patch-system)",
         "display.force_120hz": "120Hz-uitvoer forceren",
         "display.force_120hz.sub": "Forceert 120Hz-videouitvoer bij het starten van games (meestal is ook \"HFR/VRR-kenmerken ontgrendelen\" nodig) · Met dank aan: illusionyy (ps-patch-system)",
-        "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system"
+        "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system",
+        "pkg.remote_webui": "Remote PKG & Web UI (:9080)",
+        "pkg.remote_webui.sub_fmt": "Open %s in a browser on your PC or phone to upload or install PKGs",
+        "pkg.remote_webui.url_fmt": "Web UI URL: %s",
+        "pkg.remote_webui.step1": "1. Open the URL above in any browser on the same Wi-Fi / LAN",
+        "pkg.remote_webui.step2": "2. Drag & drop a .pkg file to upload and auto-install, or paste an HTTP PKG URL",
+        "pkg.remote_webui.step3": "3. Also includes the PS5 File Manager, Cheat Sync, and live config.ini editor",
+        "pkg.remote_webui.cli_fmt": "CLI upload: curl -F \"file=@game.pkg\" %supload"
     },
     "notifications": {
         "notify.payload.config_invalid": "Voer een geheel getal in van 0 tot %d.",

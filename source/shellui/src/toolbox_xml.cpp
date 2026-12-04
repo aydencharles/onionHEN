@@ -38,6 +38,7 @@
 #include "overlay_metrics.hpp"
 #include "toolbox_route.hpp"
 
+#include <onion/net.h>
 #include <onion/payload_identity.h>
 
 void escapeXML(std::string& input);
@@ -806,6 +807,12 @@ std::string toolbox_val(const char* id, const char* fallback = "0") {
 }
 
 void append_toolbox_pkg_group(ps5ui::Group& g) {
+  char ip_buf[ONION_NET_IP_ADDRESS_SIZE] = {};
+  const bool ip_ok =
+      (onion_net_get_ip_address(ip_buf, sizeof(ip_buf)) == ONION_NET_IP_OK);
+  const std::string webui_url =
+      std::string("http://") + (ip_ok ? ip_buf : "<PS5-IP>") + ":9080/";
+
   g.group(
        "id_pkg_installer_menu", toolbox_i18n::tr("pkg.installer"),
        [](ps5ui::Group& p) {
@@ -820,6 +827,25 @@ void append_toolbox_pkg_group(ps5ui::Group& g) {
        },
        toolbox_i18n::tr("pkg.installer.sub"), std::nullopt,
        "id_game_package_installer")
+      .group(
+          "id_remote_pkg_webui", toolbox_i18n::tr("pkg.remote_webui"),
+          [&webui_url](ps5ui::Group& r) {
+            r.label("id_remote_pkg_url",
+                    toolbox_i18n::format("pkg.remote_webui.url_fmt",
+                                         webui_url.c_str()),
+                    ps5ui::Style::Center)
+                .label("id_remote_pkg_step1",
+                       toolbox_i18n::tr("pkg.remote_webui.step1"))
+                .label("id_remote_pkg_step2",
+                       toolbox_i18n::tr("pkg.remote_webui.step2"))
+                .label("id_remote_pkg_step3",
+                       toolbox_i18n::tr("pkg.remote_webui.step3"))
+                .label("id_remote_pkg_cli",
+                       toolbox_i18n::format("pkg.remote_webui.cli_fmt",
+                                            webui_url.c_str()));
+          },
+          toolbox_i18n::format("pkg.remote_webui.sub_fmt", webui_url.c_str()),
+          kIconPkg)
       .link("id_game_add_content_manager", toolbox_i18n::tr("pkg.add_content"),
             "Addcontent/data/addcontent.xml",
             toolbox_i18n::tr("pkg.add_content.sub"));

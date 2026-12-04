@@ -240,6 +240,10 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
 .mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
 .mcard{background:var(--panel2);border:1px solid var(--border);border-radius:12px;overflow:hidden;cursor:pointer;transition:transform .15s,border-color .15s}
 .mcard:hover{transform:translateY(-2px);border-color:var(--accent)}
+.mob-bar{display:none;position:fixed;bottom:0;left:0;right:0;z-index:75;background:var(--panel);backdrop-filter:blur(16px);border-top:1px solid var(--border);padding:6px 8px;justify-content:space-around}
+.mob-bar button{background:none;border:none;color:var(--muted);font-size:11px;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}
+.mob-bar button.active{color:var(--accent);font-weight:700}
+@media(max-width:720px){.mob-bar{display:flex}body{padding-bottom:66px}}
 </style>
 </head>
 <body>
@@ -259,6 +263,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
       <div class="pill">🧩 <b id="bridgeState">--</b></div>
       <a id="ps4mPill" class="pill hidden" href="#" target="_blank" style="text-decoration:none;border-color:var(--accent);color:var(--accent)">🔗 PS4Mount :8770</a>
       <button id="qrBtn" class="pill" style="cursor:pointer" title="Mobile QR Quick Connect">📱 QR</button>
+      <button id="cmdBtn" class="pill" style="cursor:pointer" title="Command Palette (Ctrl+K)">⌘</button>
       <select id="quickTheme" title="Switch Theme" style="padding:5px 9px;font-size:12px;border-radius:999px;cursor:pointer">
         <option value="cyan">🎨 Cyber Cyan</option>
         <option value="ps5">💙 PS5 Cobalt</option>
@@ -311,6 +316,12 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
         <input id="urlInput" type="url" placeholder="http://192.168.x.x:8000/game.pkg">
         <button class="btn" id="urlBtn">Fetch &amp; Install</button>
       </div>
+      <h2 style="margin-top:20px">🏪 Custom Homebrew Feed (LAN JSON)</h2>
+      <div class="row" style="margin-bottom:8px">
+        <input id="feedUrlInput" type="url" placeholder="http://192.168.x.x:8000/feed.json">
+        <button class="btn sec" id="feedFetchBtn">Load Feed</button>
+      </div>
+      <div class="list" id="feedList" style="max-height:170px"></div>
     </div>
 
     <div class="card">
@@ -350,6 +361,12 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
         </span>
       </h2>
       <div class="row" id="fmRoots" style="margin-bottom:10px"></div>
+      <div class="row" style="margin-bottom:8px">
+        <input id="fmGlobalQ" type="text" placeholder="Global search in active drive (e.g. .pkg, param.sfo)..." style="flex:1;padding:6px 10px;font-size:12px">
+        <button class="btn sec" style="padding:5px 10px;font-size:12px" id="fmGlobalGoBtn">🔍 Search</button>
+        <button class="btn sec" style="padding:5px 10px;font-size:12px" id="fmBigFilesBtn">🐘 &gt;100MB</button>
+      </div>
+      <div class="list hidden" id="fmSearchRes" style="max-height:180px;margin-bottom:10px"></div>
       <div class="row" style="margin-bottom:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--border)">
         <label class="row" style="gap:6px;font-size:12px;cursor:pointer" title="Select or deselect all visible items"><input type="checkbox" id="fmSelAll"> All</label>
         <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmCopySelBtn" disabled title="Copy selected items to clipboard">📋 Copy</button>
@@ -524,6 +541,15 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
         </div>
       </div>
       <div class="row" id="elfRecentList" style="margin-bottom:14px"></div>
+      <h2>
+        <span>⚡ LAN Speedtest &amp; 📋 Mounts</span>
+        <span class="row">
+          <a class="btn sec" style="padding:4px 8px;font-size:11px;text-decoration:none" href="/metrics" target="_blank">📡 /metrics</a>
+          <button class="btn" style="padding:4px 9px;font-size:11px" id="spdBtn">Run Speedtest</button>
+        </span>
+      </h2>
+      <div class="sub" id="spdRes" style="margin-bottom:8px">Idle — measures PS5 ↔ Browser throughput</div>
+      <div class="list" id="mountsList" style="max-height:130px;margin-bottom:14px"></div>
       <h2>User Payloads (.elf)</h2>
       <div class="list" id="payloadList"></div>
       <h2 style="margin-top:16px">SPRX Plugins</h2>
@@ -570,6 +596,19 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
       <div class="switch">
         <span>Overlay Y Offset: <b id="ovYVal">0</b> px</span>
         <input type="range" id="cfgOvY" min="-300" max="300" step="5" value="0">
+      </div>
+      <div style="margin:10px 0;padding:10px;border-radius:10px;background:var(--panel2);border:1px solid var(--border)">
+        <div class="row" style="justify-content:space-between;margin-bottom:6px">
+          <span class="sub">📺 TV Safe-Zone Preview (16:9)</span>
+          <span class="row">
+            <button type="button" class="btn sec" style="padding:3px 7px;font-size:11px" onclick="setOvPreset(-240,-140)">Top-Left</button>
+            <button type="button" class="btn sec" style="padding:3px 7px;font-size:11px" onclick="setOvPreset(0,-140)">Top-Center</button>
+            <button type="button" class="btn sec" style="padding:3px 7px;font-size:11px" onclick="setOvPreset(220,-140)">Top-Right</button>
+          </span>
+        </div>
+        <div id="ovPreviewBox" style="position:relative;width:100%;max-width:320px;aspect-ratio:16/9;background:#050811;border:1px dashed var(--border);border-radius:8px;overflow:hidden">
+          <div id="ovPreviewBadge" style="position:absolute;padding:3px 7px;border-radius:6px;background:rgba(56,189,248,.24);border:1px solid var(--accent);font-size:10px;font-weight:700;white-space:nowrap">FPS 60 • 62°C</div>
+        </div>
       </div>
       <div class="switch"><span>App Jailbreak Listener</span><input type="checkbox" id="cfgAppJb"></div>
       <div class="row" style="margin-top:14px;justify-content:flex-end">
@@ -694,6 +733,36 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
     </div>
   </div>
 </div>
+<div id="artModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.78);display:grid;place-items:center;z-index:87;padding:18px" onclick="if(event.target===this)this.classList.add('hidden')">
+  <div class="card" style="max-width:400px;width:100%">
+    <h2><span id="artTitle">🎨 Game Art</span><button class="btn sec" style="padding:4px 9px;font-size:12px" onclick="$('artModal').classList.add('hidden')">✕</button></h2>
+    <div class="sub" style="margin-bottom:10px">Upload PNG to replace cover (icon0.png) or background (pic1.png). Originals are auto-backed up as .bak.</div>
+    <div class="row" style="margin-bottom:10px">
+      <select id="artKindSel" style="padding:6px 10px;border-radius:8px;flex:1">
+        <option value="icon0">Cover Icon (icon0.png)</option>
+        <option value="pic1">Background (pic1.png)</option>
+      </select>
+      <input id="artFileIn" type="file" accept="image/png" style="flex:2;font-size:12px">
+    </div>
+    <div class="row" style="justify-content:flex-end">
+      <button class="btn" id="artSaveBtn">Upload &amp; Apply</button>
+    </div>
+  </div>
+</div>
+<div id="cmdModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.76);display:grid;place-items:center;z-index:90;padding:18px" onclick="if(event.target===this)this.classList.add('hidden')">
+  <div class="card" style="max-width:460px;width:100%">
+    <h2><span>⌘ Command Palette</span><button class="btn sec" style="padding:4px 9px;font-size:12px" onclick="$('cmdModal').classList.add('hidden')">✕</button></h2>
+    <input id="cmdInput" type="text" placeholder="Type tab, game, or action (e.g. speedtest, cool, media)..." style="margin-bottom:10px">
+    <div class="list" id="cmdList" style="max-height:260px"></div>
+  </div>
+</div>
+<nav class="mob-bar" id="mobBar">
+  <button data-mt="pkg" class="active"><span>📦</span>PKG</button>
+  <button data-mt="fm"><span>📂</span>Files</button>
+  <button data-mt="games"><span>🕹️</span>Games</button>
+  <button data-mt="media"><span>📸</span>Media</button>
+  <button data-mt="tools"><span>🔌</span>Tools</button>
+</nav>
 )HTML";
 
 const char kIndexHtmlScript[] = R"HTML(<script>
@@ -1605,9 +1674,10 @@ gamesRender=function(){
       const m=document.createElement("div");m.className="meta";m.textContent=ver+g.tid;
       const row=document.createElement("div");row.className="row";row.style.marginTop="auto";
       const lb=document.createElement("button");lb.className="btn";lb.style.cssText="padding:5px 8px;font-size:11px;flex:1";lb.textContent="▶";lb.onclick=mkLaunch(g.tid);
+      const ab=document.createElement("button");ab.className="btn sec";ab.style.cssText="padding:5px 7px;font-size:11px";ab.textContent="🎨";ab.title="Customize Art";ab.onclick=()=>openArtModal(g.tid,title);
       const ub=document.createElement("button");ub.className="btn sec";ub.style.cssText="padding:5px 7px;font-size:11px";ub.textContent="💾";ub.title="Save→USB";ub.onclick=mkSave(g.tid,"usb");
       const sb=document.createElement("button");sb.className="btn sec";sb.style.cssText="padding:5px 7px;font-size:11px";sb.textContent="📁";sb.title="Save→Local";sb.onclick=mkSave(g.tid,"local");
-      row.append(lb,ub,sb);c.append(t,m,row);gl.appendChild(c);
+      row.append(lb,ab,ub,sb);c.append(t,m,row);gl.appendChild(c);
     }else{
       const el=document.createElement("div");el.className="item";
       const left=document.createElement("div");left.className="row";
@@ -1621,9 +1691,10 @@ gamesRender=function(){
       left.appendChild(inf);
       const act=document.createElement("div");act.className="row";
       const lb=document.createElement("button");lb.className="btn";lb.style.cssText="padding:6px 10px;font-size:11px";lb.textContent="▶️ Launch";lb.onclick=mkLaunch(g.tid);
+      const ab=document.createElement("button");ab.className="btn sec";ab.style.cssText="padding:6px 9px;font-size:11px";ab.textContent="🎨 Art";ab.onclick=()=>openArtModal(g.tid,title);
       const ub=document.createElement("button");ub.className="btn sec";ub.style.cssText="padding:6px 9px;font-size:11px";ub.textContent="💾 Save→USB";ub.onclick=mkSave(g.tid,"usb");
       const sb=document.createElement("button");sb.className="btn sec";sb.style.cssText="padding:6px 9px;font-size:11px";sb.textContent="📁 Save→Local";sb.onclick=mkSave(g.tid,"local");
-      act.append(lb,ub,sb);el.append(left,act);gl.appendChild(el);
+      act.append(lb,ab,ub,sb);el.append(left,act);gl.appendChild(el);
     }
   }
 };
@@ -1881,7 +1952,133 @@ $("qrBtn").onclick=()=>{
   $("qrModal").classList.remove("hidden");
 };
 
-applyPrefs();refresh();
+let artTid="";
+function openArtModal(tid,title){
+  artTid=tid;$("artTitle").textContent="🎨 "+title+" ("+tid+")";
+  $("artFileIn").value="";$("artModal").classList.remove("hidden");
+}
+$("artSaveBtn").onclick=async()=>{
+  const f=$("artFileIn").files[0];if(!f||!artTid)return toast("Pick a PNG image");
+  const kind=$("artKindSel").value;
+  const r=await fetch("/api/games/set_art?tid="+encodeURIComponent(artTid)+"&kind="+encodeURIComponent(kind),{method:"POST",body:f});
+  const d=await r.json();toast(d.message||(d.ok?"Updated!":"Failed"));
+  if(d.ok){$("artModal").classList.add("hidden");gamesLoad();}
+};
+
+$("spdBtn").onclick=async()=>{
+  $("spdBtn").disabled=true;$("spdRes").textContent="Testing Download (16 MB)...";
+  try{
+    const t0=performance.now();
+    const r=await fetch("/api/system/speedtest_dl?mb=16");const ab=await r.arrayBuffer();
+    const dlSec=Math.max(.05,(performance.now()-t0)/1000);
+    const dlMbps=((ab.byteLength/1048576)/dlSec).toFixed(1);
+    $("spdRes").textContent=`DL: ${dlMbps} MB/s • Testing Upload (16 MB)...`;
+    const u0=performance.now();
+    await fetch("/api/system/speedtest_ul",{method:"POST",body:new Uint8Array(16*1024*1024)});
+    const ulSec=Math.max(.05,(performance.now()-u0)/1000);
+    const ulMbps=(16/ulSec).toFixed(1);
+    $("spdRes").textContent=`⚡ DL: ${dlMbps} MB/s (${(dlMbps*8).toFixed(0)} Mbps) • UL: ${ulMbps} MB/s (${(ulMbps*8).toFixed(0)} Mbps)`;
+  }catch{toast("Speedtest failed");}
+  $("spdBtn").disabled=false;
+};
+
+async function mountsLoad(){
+  const r=await fetch("/api/system/mounts");const d=await r.json();
+  const ml=$("mountsList");ml.innerHTML="";
+  for(const m of (d.mounts||[])){
+    const used=Math.max(0,m.total-m.free),pct=m.total?Math.round(used*100/m.total):0;
+    const el=document.createElement("div");el.className="item";
+    el.innerHTML=`<div class="name">${escHtml(m.path)}</div><div class="meta">${fmtBytes(m.free)} free / ${fmtBytes(m.total)} (${pct}% used)</div>`;
+    ml.appendChild(el);
+  }
+}
+const origToolsLoad=toolsLoad;
+toolsLoad=async function(){mountsLoad();return origToolsLoad();};
+
+async function fmGlobalSearch(minMb){
+  const root=fmPanes[fmActive].cur||"/data";
+  const q=$("fmGlobalQ").value.trim();
+  if(!q&&!minMb)return toast("Enter search query or click >100MB");
+  const box=$("fmSearchRes");box.classList.remove("hidden");box.innerHTML='<div class="sub">Searching '+escHtml(root)+'...</div>';
+  const r=await fetch("/api/fs/search?root="+encodeURIComponent(root)+"&q="+encodeURIComponent(q)+(minMb?("&min_mb="+minMb):""));
+  const d=await r.json();box.innerHTML="";
+  const arr=d.items||[];
+  if(!arr.length){box.innerHTML='<div class="sub">No matches found</div>';return;}
+  for(const it of arr){
+    const row=document.createElement("div");row.className="item";row.style.padding="6px 10px";
+    row.innerHTML=`<div style="min-width:0;flex:1"><div class="name">${it.dir?"📁 ":"📄 "}${escHtml(it.name)}</div><div class="meta">${escHtml(it.path)} • ${it.dir?"Folder":fmtBytes(it.size)}</div></div>`;
+    const go=document.createElement("button");go.className="btn sec";go.style.cssText="padding:4px 8px;font-size:11px";go.textContent="Open";
+    go.onclick=()=>{const dir=it.dir?it.path:(it.path.slice(0,it.path.lastIndexOf("/"))||"/");fmLoad(fmActive,dir);box.classList.add("hidden");};
+    row.appendChild(go);box.appendChild(row);
+  }
+}
+$("fmGlobalGoBtn").onclick=()=>fmGlobalSearch(0);
+$("fmBigFilesBtn").onclick=()=>fmGlobalSearch(100);
+
+function ovPreviewUpdate(){
+  const x=Number($("cfgOvX").value||0),y=Number($("cfgOvY").value||0);
+  const bx=$("ovPreviewBox"),bd=$("ovPreviewBadge");if(!bx||!bd)return;
+  const px=Math.max(4,Math.min(bx.clientWidth-80,Math.round((bx.clientWidth/2)+(x/300)*(bx.clientWidth/2-40))));
+  const py=Math.max(4,Math.min(bx.clientHeight-22,Math.round((bx.clientHeight/2)+(y/300)*(bx.clientHeight/2-12))));
+  bd.style.left=px+"px";bd.style.top=py+"px";
+}
+function setOvPreset(x,y){$("cfgOvX").value=x;$("cfgOvY").value=y;$("ovXVal").textContent=x;$("ovYVal").textContent=y;ovPreviewUpdate();}
+$("cfgOvX").addEventListener("input",ovPreviewUpdate);
+$("cfgOvY").addEventListener("input",ovPreviewUpdate);
+
+$("feedFetchBtn").onclick=async()=>{
+  const url=$("feedUrlInput").value.trim();if(!url)return toast("Enter a http:// feed.json URL");
+  const fl=$("feedList");fl.innerHTML='<div class="sub">Loading feed...</div>';
+  const r=await fetch("/api/store/fetch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url})});
+  const d=await r.json();fl.innerHTML="";
+  const arr=Array.isArray(d)?d:(d.items||d.apps||d.packages||[]);
+  if(!arr.length){fl.innerHTML='<div class="sub">'+(escHtml(d.message||"No items in feed"))+'</div>';return;}
+  for(const it of arr){
+    const el=document.createElement("div");el.className="item";
+    const nm=it.title||it.name||"Homebrew",u=it.url||it.pkg||"";
+    el.innerHTML=`<div style="min-width:0;flex:1"><div class="name">${escHtml(nm)}</div><div class="meta">${escHtml(it.desc||it.version||u)}</div></div>`;
+    const ib=document.createElement("button");ib.className="btn";ib.style.cssText="padding:5px 9px;font-size:11px";ib.textContent="Install";
+    ib.onclick=async()=>{
+      if(!u)return;
+      toast("Fetching "+nm+"...");
+      const rr=await fetch("/api/install-url",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url:u,install:true})});
+      const dd=await rr.json();toast(dd.message||(dd.ok?"Queued!":"Failed"));
+    };
+    el.appendChild(ib);fl.appendChild(el);
+  }
+};
+
+function cmdRender(){
+  const q=($("cmdInput").value||"").toLowerCase(),cl=$("cmdList");cl.innerHTML="";
+  const cmds=[
+    {n:"📦 Go to Remote PKG",fn:()=>document.querySelector('.tab[data-tab="pkg"]').click()},
+    {n:"📂 Go to File Manager",fn:()=>document.querySelector('.tab[data-tab="fm"]').click()},
+    {n:"🕹️ Go to Installed Games",fn:()=>document.querySelector('.tab[data-tab="games"]').click()},
+    {n:"📸 Go to Media Gallery",fn:()=>document.querySelector('.tab[data-tab="media"]').click()},
+    {n:"🔌 Go to Tools & Speedtest",fn:()=>document.querySelector('.tab[data-tab="tools"]').click()},
+    {n:"⚡ Run LAN Speedtest",fn:()=>{document.querySelector('.tab[data-tab="tools"]').click();$("spdBtn").click();}},
+    {n:"🐘 Find Files >100MB",fn:()=>{document.querySelector('.tab[data-tab="fm"]').click();$("fmBigFilesBtn").click();}},
+    {n:"❄️ Fan Preset: Cool (62°C)",fn:()=>setFanPreset(62)},
+    {n:"📦 Export Diagnostics .zip",fn:()=>location.href="/api/system/diag_zip"},
+    {n:"📱 Show Mobile QR Code",fn:()=>$("qrBtn").click()}
+  ];
+  for(const c of cmds.filter(x=>!q||x.n.toLowerCase().includes(q))){
+    const el=document.createElement("div");el.className="item";el.style.cursor="pointer";
+    el.innerHTML=`<div class="name">${escHtml(c.n)}</div>`;
+    el.onclick=()=>{$("cmdModal").classList.add("hidden");c.fn();};
+    cl.appendChild(el);
+  }
+}
+function cmdOpen(){$("cmdInput").value="";cmdRender();$("cmdModal").classList.remove("hidden");$("cmdInput").focus();}
+$("cmdBtn").onclick=cmdOpen;$("cmdInput").oninput=cmdRender;
+document.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();cmdOpen();}});
+document.querySelectorAll("#mobBar button").forEach(b=>b.onclick=()=>{
+  const t=b.dataset.mt;
+  document.querySelectorAll("#mobBar button").forEach(x=>x.classList.toggle("active",x===b));
+  const btn=document.querySelector(`.tab[data-tab="${t}"]`);if(btn)btn.click();
+});
+
+applyPrefs();refresh().then(ovPreviewUpdate);
 </script>
 </body>
 </html>
@@ -4259,6 +4456,53 @@ void handle_client(int fd) {
     send_json(fd, 200, "{\"ok\":true,\"message\":\"Uploaded " + json_escape(name) + "\"}");
     return;
   }
+  if (method == "POST" && path == "/api/system/speedtest_ul") {
+    uint64_t got = 0;
+    if (req.size() > body_off) {
+      const size_t avail = req.size() - body_off;
+      got += content_len > 0 ? std::min<uint64_t>(avail, content_len) : avail;
+    }
+    std::vector<char> discard(kIoBufBytes);
+    while (content_len == 0 || got < content_len) {
+      const size_t want = content_len > 0
+                              ? static_cast<size_t>(std::min<uint64_t>(discard.size(), content_len - got))
+                              : discard.size();
+      const ssize_t n = recv(fd, discard.data(), want, 0);
+      if (n <= 0) break;
+      got += static_cast<uint64_t>(n);
+    }
+    send_json(fd, 200, "{\"ok\":true,\"bytes\":" + std::to_string(got) + "}");
+    return;
+  }
+  if (method == "POST" && path == "/api/games/set_art") {
+    const std::string tid = query_param(query, "tid");
+    const std::string kind = query_param(query, "kind");
+    if (!is_valid_tid(tid) || (kind != "icon0" && kind != "pic1")) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid tid or kind\"}");
+      return;
+    }
+    if (content_len > 16ULL * 1024ULL * 1024ULL) {
+      send_json(fd, 413, "{\"ok\":false,\"message\":\"Image too large (max 16 MB)\"}");
+      return;
+    }
+    const std::string dir = "/user/appmeta/" + tid;
+    struct stat st {};
+    if (::stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+      send_json(fd, 404, "{\"ok\":false,\"message\":\"Game appmeta not found\"}");
+      return;
+    }
+    const std::string dst = dir + "/" + kind + ".png";
+    const std::string bak = dst + ".bak";
+    if (::stat(dst.c_str(), &st) == 0 && ::stat(bak.c_str(), &st) != 0) {
+      (void)copy_recursive(dst, bak, false, false);
+    }
+    if (!stream_upload_to_file(fd, req, body_off, content_len, dst)) {
+      send_json(fd, 500, "{\"ok\":false,\"message\":\"Failed to save art\"}");
+      return;
+    }
+    send_json(fd, 200, "{\"ok\":true,\"message\":\"Updated " + kind + ".png\"}");
+    return;
+  }
   if (method == "POST" && path == "/api/upload") {
     const std::string name = sanitize_pkg_name(query_param(query, "name"));
     const bool do_install = query_param(query, "install") != "0";
@@ -5305,6 +5549,177 @@ void handle_client(int fd) {
   if (method == "POST" && path == "/api/system/shutdown_stack") {
     send_json(fd, 200, "{\"ok\":true,\"message\":\"Stopping OnionHEN stack...\"}");
     daemon_request_stack_shutdown();
+    return;
+  }
+  if (method == "GET" && path == "/api/stats.json") {
+    handle_info(fd);
+    return;
+  }
+  if (method == "GET" && path == "/metrics") {
+    int cpu_t = 0, soc_t = 0;
+    (void)sceKernelGetCpuTemperature(&cpu_t);
+    (void)sceKernelGetSocSensorTemperature(0, &soc_t);
+    std::string gtid;
+    int gappid = 0;
+    const bool has_game = get_running_app_tid(gtid, gappid);
+    OnionFpsSample fps_s{};
+    const int fps_v = (onion_fps_read(&fps_s) == 0 && fps_s.valid != 0)
+                          ? static_cast<int>(fps_s.fps + 0.5f)
+                          : 0;
+    struct statvfs sv_d {}, sv_u {};
+    const uint64_t df = (::statvfs("/data", &sv_d) == 0) ? static_cast<uint64_t>(sv_d.f_bavail) * sv_d.f_frsize : 0;
+    const uint64_t uf = (::statvfs("/user", &sv_u) == 0) ? static_cast<uint64_t>(sv_u.f_bavail) * sv_u.f_frsize : 0;
+    const long long up = g_start_time > 0 ? static_cast<long long>(std::time(nullptr) - g_start_time) : 0LL;
+    std::string out =
+        "# TYPE onionhen_cpu_temp_celsius gauge\nonionhen_cpu_temp_celsius " + std::to_string(cpu_t) + "\n"
+        "# TYPE onionhen_soc_temp_celsius gauge\nonionhen_soc_temp_celsius " + std::to_string(soc_t) + "\n"
+        "# TYPE onionhen_fps gauge\nonionhen_fps " + std::to_string(fps_v) + "\n"
+        "# TYPE onionhen_game_running gauge\nonionhen_game_running " + std::string(has_game ? "1" : "0") + "\n"
+        "# TYPE onionhen_data_free_bytes gauge\nonionhen_data_free_bytes " + std::to_string(df) + "\n"
+        "# TYPE onionhen_user_free_bytes gauge\nonionhen_user_free_bytes " + std::to_string(uf) + "\n"
+        "# TYPE onionhen_uptime_seconds counter\nonionhen_uptime_seconds " + std::to_string(up) + "\n"
+        "# TYPE onionhen_ps4mount_active gauge\nonionhen_ps4mount_active " + std::string(is_port_open_local(8770) ? "1" : "0") + "\n";
+    send_response(fd, 200, "OK", "text/plain; version=0.0.4; charset=utf-8", out.data(), out.size());
+    return;
+  }
+  if (method == "GET" && path == "/api/system/speedtest_dl") {
+    const std::string mb_s = query_param(query, "mb");
+    uint64_t mb = mb_s.empty() ? 16ULL : std::strtoull(mb_s.c_str(), nullptr, 10);
+    if (mb < 1ULL) mb = 1ULL;
+    if (mb > 64ULL) mb = 64ULL;
+    const uint64_t total = mb * 1024ULL * 1024ULL;
+    char hdr[256];
+    const int hn = std::snprintf(
+        hdr, sizeof(hdr),
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+        "Content-Length: %llu\r\nCache-Control: no-store\r\n"
+        "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
+        static_cast<unsigned long long>(total));
+    if (hn > 0 && !write_all_fd(fd, hdr, static_cast<size_t>(hn)))
+      return;
+    std::vector<char> buf(kIoBufBytes, 'O');
+    uint64_t rem = total;
+    while (rem > 0) {
+      const size_t chunk = rem > buf.size() ? buf.size() : static_cast<size_t>(rem);
+      size_t off = 0;
+      while (off < chunk) {
+        const ssize_t w = send(fd, buf.data() + off, chunk - off, 0);
+        if (w <= 0) return;
+        off += static_cast<size_t>(w);
+      }
+      rem -= chunk;
+    }
+    return;
+  }
+  if (method == "GET" && path == "/api/system/mounts") {
+    const char *cands[] = {"/", "/data", "/user", "/system", "/system_ex",
+                           "/mnt/usb0", "/mnt/usb1", "/mnt/ext0", "/mnt/ext1"};
+    struct stat st_mnt {};
+    const bool has_mnt = (::stat("/mnt", &st_mnt) == 0);
+    std::string json = "{\"ok\":true,\"mounts\":[";
+    bool first = true;
+    for (const char *mp : cands) {
+      struct stat st {};
+      if (::stat(mp, &st) != 0 || !S_ISDIR(st.st_mode))
+        continue;
+      if (std::strncmp(mp, "/mnt/", 5) == 0 && has_mnt && st.st_dev == st_mnt.st_dev)
+        continue;
+      struct statvfs sv {};
+      if (::statvfs(mp, &sv) != 0 || sv.f_blocks == 0)
+        continue;
+      const uint64_t tot = static_cast<uint64_t>(sv.f_blocks) * sv.f_frsize;
+      const uint64_t avail = static_cast<uint64_t>(sv.f_bavail) * sv.f_frsize;
+      if (!first) json += ",";
+      first = false;
+      json += "{\"path\":\"" + std::string(mp) + "\",\"total\":" +
+              std::to_string(tot) + ",\"free\":" + std::to_string(avail) + "}";
+    }
+    json += "]}";
+    send_json(fd, 200, json);
+    return;
+  }
+  if (method == "GET" && path == "/api/fs/search") {
+    const std::string root = query_param(query, "root");
+    const std::string q_raw = query_param(query, "q");
+    const std::string min_mb_s = query_param(query, "min_mb");
+    if (!is_safe_abs_path(root)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid root\"}");
+      return;
+    }
+    std::string q = q_raw;
+    for (char &c : q) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const uint64_t min_bytes = min_mb_s.empty() ? 0ULL : std::strtoull(min_mb_s.c_str(), nullptr, 10) * 1024ULL * 1024ULL;
+    std::string json = "{\"ok\":true,\"items\":[";
+    bool first = true;
+    size_t count = 0;
+    auto walk = [&](auto &self, const std::string &dir_p, int depth) -> void {
+      if (depth > 6 || count >= 150) return;
+      DIR *d = ::opendir(dir_p.c_str());
+      if (!d) return;
+      struct dirent *de = nullptr;
+      while ((de = ::readdir(d)) != nullptr && count < 150) {
+        if (std::strcmp(de->d_name, ".") == 0 || std::strcmp(de->d_name, "..") == 0)
+          continue;
+        const std::string full = (dir_p == "/" ? "/" : dir_p + "/") + de->d_name;
+        if (full == "/dev" || full == "/proc") continue;
+        struct stat st {};
+        if (::lstat(full.c_str(), &st) != 0 || S_ISLNK(st.st_mode)) continue;
+        const bool is_dir = S_ISDIR(st.st_mode);
+        const uint64_t sz = is_dir ? 0ULL : static_cast<uint64_t>(st.st_size);
+        std::string nm_l = de->d_name;
+        for (char &c : nm_l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const bool match_q = q.empty() || (nm_l.find(q) != std::string::npos);
+        const bool match_sz = (min_bytes == 0ULL) || (!is_dir && sz >= min_bytes);
+        if (match_q && match_sz && (!q.empty() || min_bytes > 0ULL)) {
+          if (!first) json += ",";
+          first = false;
+          ++count;
+          json += "{\"name\":\"" + json_escape(de->d_name) + "\",\"path\":\"" +
+                  json_escape(full) + "\",\"size\":" + std::to_string(sz) +
+                  ",\"dir\":" + (is_dir ? "true" : "false") + "}";
+        }
+        if (is_dir) self(self, full, depth + 1);
+      }
+      ::closedir(d);
+    };
+    walk(walk, root, 0);
+    json += "]}";
+    send_json(fd, 200, json);
+    return;
+  }
+  if (method == "POST" && path == "/api/store/fetch") {
+    std::string url;
+    if (!extract_json_string(body, "url", url) || url.rfind("http://", 0) != 0) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Only http:// LAN feed URLs are supported\"}");
+      return;
+    }
+    static std::atomic<uint64_t> g_feed_seq{0};
+    (void)::mkdir("/data/OnionHEN/tmp", 0777);
+    const std::string tmp_p = "/data/OnionHEN/tmp/feed_" +
+                              std::to_string(g_feed_seq.fetch_add(1, std::memory_order_relaxed)) + ".json";
+    std::string err;
+    if (!download_http_pkg(url, tmp_p, err, false)) {
+      (void)::unlink(tmp_p.c_str());
+      send_json(fd, 500, "{\"ok\":false,\"message\":\"" + json_escape(err) + "\"}");
+      return;
+    }
+    struct stat st {};
+    std::string raw;
+    if (::stat(tmp_p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= 2 * 1024 * 1024) {
+      const int ffd = ::open(tmp_p.c_str(), O_RDONLY);
+      if (ffd >= 0) {
+        raw.resize(static_cast<size_t>(st.st_size));
+        if (!raw.empty() && !read_at(ffd, 0, raw.data(), raw.size()))
+          raw.clear();
+        ::close(ffd);
+      }
+    }
+    (void)::unlink(tmp_p.c_str());
+    if (raw.empty()) {
+      send_json(fd, 500, "{\"ok\":false,\"message\":\"Feed empty or too large\"}");
+      return;
+    }
+    send_json(fd, 200, raw);
     return;
   }
 

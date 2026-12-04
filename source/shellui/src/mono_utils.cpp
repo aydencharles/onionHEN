@@ -83,93 +83,6 @@ std::string base64_decode(const std::string &encoded_string) {
   return ret;
 }
 
-int find_and_replace(unsigned char * buffer, int buffer_size,
-  const char * target,
-    const char * replacement) {
-
-  size_t target_len = strlen(target);
-  size_t replacement_len = strlen(replacement);
-
-  // Search for the target string in the buffer
-  unsigned char * found = NULL;
-  for (size_t i = 0; i <= buffer_size - target_len; i++) {
-    if (memcmp(buffer + i, target, target_len) == 0) {
-      found = buffer + i;
-      break;
-    }
-  }
-
-  if (!found) {
-    return 0; // Target string not found
-  }
-
-  // If replacement and target are same length, simple replacement
-  if (replacement_len == target_len) {
-    memcpy(found, replacement, replacement_len);
-    return 1;
-  }
-
-  // If replacement is shorter than target, need to shift data left
-  if (replacement_len < target_len) {
-    // Copy replacement
-    memcpy(found, replacement, replacement_len);
-
-    // Move remaining data left
-    size_t bytes_after = buffer_size - (found - buffer) - target_len;
-    memmove(found + replacement_len, found + target_len, bytes_after);
-
-    return 1;
-  }
-
-  // If replacement is longer than target, need to shift data right
-  // This assumes buffer has enough space allocated!
-  size_t bytes_after = buffer_size - (found - buffer) - target_len;
-  memmove(found + replacement_len, found + target_len, bytes_after);
-  memcpy(found, replacement, replacement_len);
-
-  return 1;
-}
-
-// Function to replace all occurrences
-int replace_all(unsigned char * buffer, int * buffer_size, int buffer_capacity,
-  const char * target,
-    const char * replacement) {
-
-  size_t target_len = strlen(target);
-  size_t replacement_len = strlen(replacement);
-  int count = 0;
-
-  for (size_t i = 0; i <= * buffer_size - target_len; i++) {
-    if (memcmp(buffer + i, target, target_len) == 0) {
-      // Check if we have enough space for replacement
-      size_t new_size = * buffer_size + (replacement_len - target_len);
-      if (new_size > buffer_capacity) {
-        fprintf(stderr, "Buffer too small for replacement\n");
-        return count;
-      }
-
-      // Shift data if needed
-      if (replacement_len != target_len) {
-        memmove(buffer + i + replacement_len,
-          buffer + i + target_len,
-          * buffer_size - i - target_len);
-
-        // Update buffer size
-        * buffer_size = new_size;
-      }
-
-      // Copy replacement
-      memcpy(buffer + i, replacement, replacement_len);
-
-      // Update position
-      i += replacement_len - 1;
-      count++;
-    }
-  }
-
-  return count;
-}
-
 int ItemzLaunchByUri(const char *uri)
 {
 
@@ -184,10 +97,6 @@ int ItemzLaunchByUri(const char *uri)
   return sceShellUIUtilLaunchByUri(uri, &Param);
 }
 
-void GoToHome()
-{
-  ItemzLaunchByUri("pshomeui:navigateToHome?bootCondition=psButton");
-}
 struct URIThreadData {
   std::string uri;  // Copy the string to avoid dangling pointers
 };

@@ -11,44 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/sysctl.h>
-#include <sys/user.h>
 #include <time.h>
 #include <unistd.h>
-
-int sceKernelGetProcessName(int pid, char *name);
-int sceSystemServiceGetAppIdOfRunningBigApp(void);
-int sceSystemServiceGetAppTitleId(int app_id, char *title_id);
-
-typedef struct {
-  uint32_t app_id;
-  uint64_t unknown1;
-  char title_id[14];
-  char unknown2[0x3c];
-} app_info_t;
-
-int sceKernelGetAppInfo(int pid, app_info_t *info);
-
-typedef struct {
-  uint64_t pad0;
-  char version_str[0x1C];
-  uint32_t version;
-  uint64_t pad1;
-} OrbisKernelSwVersion;
-
-int sceKernelGetProsperoSystemSwVersion(OrbisKernelSwVersion *version);
-
-/* ---- firmware ----------------------------------------------------------- */
-
-uint32_t util_system_fw_major(void) {
-  OrbisKernelSwVersion sys_ver;
-
-  memset(&sys_ver, 0, sizeof(sys_ver));
-  if (sceKernelGetProsperoSystemSwVersion(&sys_ver) != 0) {
-    return 0;
-  }
-  return sys_ver.version >> 16;
-}
 
 /* ---- file --------------------------------------------------------------- */
 
@@ -106,11 +70,6 @@ void util_game_platform_from_title_id(const char *title_id, char *out,
   } else {
     snprintf(out, out_size, "unknown");
   }
-}
-
-static int file_exists(const char *path) {
-  struct stat st;
-  return path != NULL && stat(path, &st) == 0;
 }
 
 static int extract_version_from_json(const char *json, size_t json_size,
@@ -291,7 +250,6 @@ static int resolve_game_version_body(const char *title_id, char *out,
       }
     }
   }
-  (void)file_exists;
   return -1;
 }
 
@@ -348,123 +306,4 @@ int util_resolve_game_version(const char *title_id, char *out, size_t out_size) 
   }
   atomic_store(&busy, 0);
   return rc;
-}
-
-static int read_process_table(void **buf_out, size_t *buf_size_out) {
-  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
-  size_t buf_size = 0;
-  void *buf = NULL;
-
-  if (buf_out == NULL || buf_size_out == NULL) {
-    return -1;
-  }
-  *buf_out = NULL;
-  *buf_size_out = 0;
-  if (sysctl(mib, 4, NULL, &buf_size, NULL, 0) != 0 || buf_size == 0) {
-    return -1;
-  }
-  buf = malloc(buf_size);
-  if (buf == NULL) {
-    return -1;
-  }
-  if (sysctl(mib, 4, buf, &buf_size, NULL, 0) != 0) {
-    free(buf);
-    return -1;
-  }
-  *buf_out = buf;
-  *buf_size_out = buf_size;
-  return 0;
-}
-
-int util_get_running_bigapp(game_context_t *out) {
-  int appid;
-  void *proc_buf = NULL;
-  size_t proc_buf_size = 0;
-
-  if (out == NULL) {
-    return -1;
-  }
-  memset(out, 0, sizeof(*out));
-  out->pid = -1;
-
-  appid = sceSystemServiceGetAppIdOfRunningBigApp();
-  if (appid < 0) {
-    return -1;
-  }
-  out->appid = appid;
-
-  if (sceSystemServiceGetAppTitleId(appid, out->title_id) != 0) {
-    out->title_id[0] = '\0';
-  }
-  util_game_platform_from_title_id(out->title_id, out->platform,
-                                   sizeof(out->platform));
-
-  if (read_process_table(&proc_buf, &proc_buf_size) == 0) {
-    char *ptr = (char *)proc_buf;
-    char *end = ptr + proc_buf_size;
-
-    while (ptr < end) {
-      struct kinfo_proc *ki = (struct kinfo_proc *)ptr;
-      app_info_t app_info;
-      char process_name[64];
-
-      if (ki->ki_structsize <= 0) {
-        break;
-      }
-      ptr += ki->ki_structsize;
-
-      memset(&app_info, 0, sizeof(app_info));
-      if (sceKernelGetAppInfo(ki->ki_pid, &app_info) < 0 ||
-          (int)app_info.app_id != appid) {
-        continue;
-      }
-      memset(process_name, 0, sizeof(process_name));
-      if (sceKernelGetProcessName(ki->ki_pid, process_name) < 0) {
-        continue;
-      }
-      if (strcmp(ki->ki_comm, process_name) != 0) {
-        continue;
-      }
-
-      out->pid = ki->ki_pid;
-      if (out->title_id[0] == '\0' && app_info.title_id[0] != '\0') {
-        snprintf(out->title_id, sizeof(out->title_id), "%s", app_info.title_id);
-        util_game_platform_from_title_id(out->title_id, out->platform,
-                                         sizeof(out->platform));
-      }
-      snprintf(out->process_name, sizeof(out->process_name), "%s", process_name);
-      free(proc_buf);
-      if (util_resolve_game_version(out->title_id, out->version,
-                                    sizeof(out->version)) < 0) {
-        snprintf(out->version, sizeof(out->version), "unknown");
-      }
-      return 0;
-    }
-    free(proc_buf);
-  }
-
-  /* Fallback: scan pids */
-  for (int pid = 1; pid <= 9999; ++pid) {
-    app_info_t app_info;
-    memset(&app_info, 0, sizeof(app_info));
-    if (sceKernelGetAppInfo(pid, &app_info) < 0 ||
-        (int)app_info.app_id != appid) {
-      continue;
-    }
-    out->pid = pid;
-    if (out->title_id[0] == '\0' && app_info.title_id[0] != '\0') {
-      snprintf(out->title_id, sizeof(out->title_id), "%s", app_info.title_id);
-      util_game_platform_from_title_id(out->title_id, out->platform,
-                                       sizeof(out->platform));
-    }
-    if (sceKernelGetProcessName(pid, out->process_name) < 0) {
-      out->process_name[0] = '\0';
-    }
-    if (util_resolve_game_version(out->title_id, out->version,
-                                  sizeof(out->version)) < 0) {
-      snprintf(out->version, sizeof(out->version), "unknown");
-    }
-    return 0;
-  }
-  return -1;
 }

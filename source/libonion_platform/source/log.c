@@ -458,14 +458,6 @@ void onion_log_set_max_bytes(size_t max_bytes) {
   pthread_mutex_unlock(&g_lock);
 }
 
-void onion_log_shutdown(void) {
-  pthread_mutex_lock(&g_lock);
-  close_file_locked();
-  close_crash_file_locked();
-  close_rotate_lock_locked();
-  pthread_mutex_unlock(&g_lock);
-}
-
 /**
  * Format onto the caller's stack, then hold the lock only for the writes.
  * Keeping vsnprintf and clock_gettime outside the critical section matters:

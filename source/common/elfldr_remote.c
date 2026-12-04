@@ -11,7 +11,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -246,16 +245,6 @@ static pid_t read_pid_response(int fd) {
   return (pid_t)pid;
 }
 
-static void mkdir_parent(const char *abs_path) {
-  char tmp[512];
-  snprintf(tmp, sizeof(tmp), "%s", abs_path);
-  char *slash = strrchr(tmp, '/');
-  if (!slash || slash == tmp)
-    return;
-  *slash = '\0';
-  mkdir(tmp, 0777);
-}
-
 pid_t elfldr_remote_onion_launch_file_get_pid(const char *abs_path,
                                               const char *args) {
   if (!abs_path || abs_path[0] != '/')
@@ -268,54 +257,4 @@ pid_t elfldr_remote_onion_launch_file_get_pid(const char *abs_path,
   const pid_t pid = read_pid_response(fd);
   close(fd);
   return pid;
-}
-
-pid_t elfldr_remote_onion_send_bytes_get_pid(const uint8_t *elf, size_t size) {
-  if (!elf || size < 4)
-    return -1;
-
-  int fd = connect_port(ONION_ELFLDR_PORT);
-  if (fd < 0)
-    return -1;
-
-  if (!send_all(fd, elf, size)) {
-    close(fd);
-    return -1;
-  }
-
-  const pid_t pid = read_pid_response(fd);
-  close(fd);
-  return pid;
-}
-
-pid_t elfldr_remote_onion_write_and_launch_get_pid_with_args(
-    const char *abs_path, const uint8_t *elf, size_t size, const char *args) {
-  if (!abs_path || !elf || size < 4)
-    return -1;
-
-  mkdir_parent(abs_path);
-
-  int out = open(abs_path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
-  if (out < 0)
-    return -1;
-
-  size_t off = 0;
-  while (off < size) {
-    ssize_t w = write(out, elf + off, size - off);
-    if (w <= 0) {
-      close(out);
-      return -1;
-    }
-    off += (size_t)w;
-  }
-  close(out);
-
-  return elfldr_remote_onion_launch_file_get_pid(abs_path, args);
-}
-
-pid_t elfldr_remote_onion_write_and_launch_get_pid(const char *abs_path,
-                                                   const uint8_t *elf,
-                                                   size_t size) {
-  return elfldr_remote_onion_write_and_launch_get_pid_with_args(
-      abs_path, elf, size, NULL);
 }

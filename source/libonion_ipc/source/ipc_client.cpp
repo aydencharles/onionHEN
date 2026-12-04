@@ -30,7 +30,6 @@ along with this program; see the file COPYING. If not, see
 
 namespace {
 
-OnionIpcNotifyFn g_notify = nullptr;
 thread_local int g_ui_thread_max_timeout_ms = -1;
 
 
@@ -58,15 +57,7 @@ std::string json_kv_number(const char *key, double value) {
   return json_object_str(j);
 }
 
-void maybe_notify(const char *text) {
-  if (g_notify && text) {
-    g_notify(text);
-  }
-}
-
 } // namespace
-
-void onion_ipc_set_notify(OnionIpcNotifyFn fn) { g_notify = fn; }
 
 namespace onion {
 
@@ -209,26 +200,6 @@ int IPC_Client::open_connection(const char *path) {
   return soc;
 }
 
-bool IPC_Client::ipc_open_connection() {
-  (void)ipc_close_connection();
-  const int fd = open_connection(socket_path());
-  if (fd < 0) {
-    return false;
-  }
-  checkin_socket(fd);
-  return true;
-}
-
-bool IPC_Client::ipc_open_if_not_connected() {
-  bool reused = false;
-  const int fd = checkout_socket(reused);
-  if (fd < 0) {
-    return false;
-  }
-  checkin_socket(fd);
-  return true;
-}
-
 uint32_t IPC_Client::next_request_id() noexcept {
   uint32_t id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
   if (id == 0) {
@@ -364,7 +335,6 @@ bool IPC_Client::ipc_call_raw(DaemonCommands cmd,
     lane_fd = -1;
     if (!reused_from_pool) {
       LOG_ERROR("Failed to send message to daemon");
-      maybe_notify("Failed to send message to daemon");
       return false;
     }
     lane_fd = open_connection(socket_path());
@@ -375,7 +345,6 @@ bool IPC_Client::ipc_call_raw(DaemonCommands cmd,
         close(lane_fd);
       }
       LOG_ERROR("Failed to send message to daemon after reconnect");
-      maybe_notify("Failed to send message to daemon");
       return false;
     }
     LOG_DEBUG("Reconnected %s IPC lane after stale send failure",
@@ -445,39 +414,9 @@ bool IPC_Client::ipc_send_command(DaemonCommands cmd, std::string &ipc_msg1,
   return false;
 }
 
-int IPC_Client::get_daemon_pid() {
-  std::string ipc_msg;
-  if (!ipc_send_command(util_daemon_ ? BREW_UTIL_DAEMON_PID : BREW_DAEMON_PID,
-                        ipc_msg)) {
-    LOG_ERROR("Failed to get daemon pid");
-    return -1;
-  }
-  LOG_DEBUG("Daemon pid: %s", ipc_msg.c_str());
-  return atoi(ipc_msg.c_str());
-}
-
-IPC_Ret IPC_Client::toggle_setting(DaemonCommands cmd, bool turn_on) {
-  std::string ipc_msg;
-  std::string json = json_kv_number("toggle", turn_on ? 1 : 0);
-  if (!ipc_send_command(cmd, ipc_msg, json)) {
-    LOG_ERROR("Failed to toggle setting 0x%X (%d)", cmd, cmd);
-    return IPC_Ret::OPERATION_FAILED;
-  }
-  LOG_DEBUG("Setting 0x%X (%d) toggled", cmd, cmd);
-  return IPC_Ret::NO_ERROR;
-}
-
 void IPC_Client::kill_daemon() {
   std::string ipc_msg;
   ipc_send_command(BREW_KILL_DAEMON, ipc_msg);
-}
-
-void IPC_Client::shutdown_stack() {
-  if (!require_crit("shutdown_stack")) {
-    return;
-  }
-  std::string ipc_msg;
-  ipc_send_command(BREW_SHUTDOWN_STACK, ipc_msg);
 }
 
 void IPC_Client::force_kill_pid(int pid) {
@@ -522,30 +461,6 @@ IPC_Ret IPC_Client::launch_payload(std::string payload_path, std::string tid) {
     return IPC_Ret::OPERATION_FAILED;
   }
   return IPC_Ret::NO_ERROR;
-}
-
-bool IPC_Client::game_ver_from_tid(std::string tid, std::string &out_ver) {
-  if (!require_util("game_ver_from_tid")) {
-    return false;
-  }
-  std::string json = json_kv_string("tid", tid.c_str());
-  if (!ipc_send_command(BREW_UTIL_GET_GAME_VER, out_ver, json)) {
-    LOG_ERROR("Failed to get game name from tid");
-    return false;
-  }
-  return true;
-}
-
-bool IPC_Client::remount(const char *src, const char *dest) {
-  if (!require_crit("remount")) {
-    return false;
-  }
-  std::string in = src ? src : "";
-  if (!ipc_send_command(BREW_REMOUNT_FOLDER, in, dest ? dest : "")) {
-    LOG_ERROR("Failed to remount %s to %s", src, dest);
-    return false;
-  }
-  return true;
 }
 
 bool IPC_Client::get_game_cheats(const std::string &tid, std::string &cheats,
@@ -807,12 +722,6 @@ bool IPC_Client::update_settings(
     return false;
   }
   return true;
-}
-
-bool IPC_Client::launch_elfldr() {
-  LOG_WARN("launch_elfldr: unsupported "
-              "(embedded 9020 is bootstrapper-managed)");
-  return false;
 }
 
 bool IPC_Client::set_fan_threshold(int temp, bool enabled) {

@@ -34,10 +34,6 @@ void fault_handler_set_enabled(bool enabled) {
 	onion_fault_state_set_enabled(&g_fault_state, enabled);
 }
 
-bool fault_handler_is_enabled(void) {
-	return onion_fault_state_is_enabled(&g_fault_state);
-}
-
 static void fault_handler(int sig) {
 	/* Disarm on first fault; if disabled or re-entrant, terminate immediately
 	 * instead of returning to the faulting instruction (infinite SIGSEGV loop). */

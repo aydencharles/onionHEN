@@ -107,7 +107,6 @@ void handle_ipc(clientArgs *client, std::string &input_str, DaemonCommands comma
 /* ---- shared helpers (daemon_utils.cpp) ---- */
 /* Console IP: onion_net_get_ip_address() from <onion/net.h>. */
 bool get_running_app_tid(std::string &title_id, int &big_app_id);
-bool open_utility_elf(const char *path, uint8_t **buffer);
 
 /* ---- background services (symmetric start/stop with pthread_join) ---- */
 /** Update the app-jailbreak gate and wake its runtime to rebuild. */

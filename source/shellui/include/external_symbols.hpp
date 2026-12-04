@@ -20,15 +20,6 @@ along with this program; see the file COPYING. If not, see
 #include "monodef.h"
 
 #define SCE_OK 0
-struct AppMessage {
-    static constexpr size_t PAYLOAD_SIZE = 8192;
-    uint32_t sender;
-    uint32_t msgType;
-    char payload[PAYLOAD_SIZE];
-    uint32_t payloadSize;
-    uint64_t timestamp;
-};
-
 
 typedef struct
 {
@@ -417,28 +408,6 @@ typedef struct
     uint64_t pad1;
 } OrbisKernelSwVersion;
 
-enum Flag
-{
-    Flag_None = 0,
-    SkipLaunchCheck = 1,
-    SkipResumeCheck = 1,
-    SkipSystemUpdateCheck = 2,
-    RebootPatchInstall = 4,
-    VRMode = 8,
-    NonVRMode = 16
-};
-
-typedef struct _LncAppParam
-{
-    uint32_t sz;
-    uint32_t user_id;
-    uint32_t app_opt;
-    uint64_t crash_report;
-    enum Flag check_flag;
-}
-LncAppParam;
-
-
 typedef struct app_info {
   uint32_t app_id;
   uint64_t unknown1;
@@ -447,9 +416,6 @@ typedef struct app_info {
   char     unknown2[0x3c];
 } app_info_t;
 
-typedef uint32_t(*SceLncUtilLaunchAppType)(const char* tid, const char* argv[], LncAppParam* param);
-extern SceLncUtilLaunchAppType sceLncUtilLaunchApp_dyn;
-uint32_t sceLncUtilLaunchApp(const char* tid, const char* argv[], LncAppParam* param);
 /* ====================================== Global vars ======================================================*/
 extern MonoDomain* Root_Domain;
 extern bool has_hv_bypass;
@@ -458,10 +424,6 @@ extern bool has_hv_bypass;
 extern  int (*sceSystemServiceGetAppIdOfRunningBigApp)(void);
 extern  int (*sceSystemServiceParamGetInt)(int param_id, int* value);
 extern  int (*sceSystemServiceGetAppTitleId)(int appid, char* titleid);
-
-/* ====================================== Dynamic Appmsg Symbols ===================================*/
-extern uint32_t(*sceAppMessagingSendMsg)(uint32_t appId, uint32_t msgType, const void* msg, size_t msgLength, uint32_t flags);
-extern int (*sceAppMessagingReceiveMsg)(const AppMessage* msg);
 
 /* ====================================== Dynamic libkernel_sys Symbols ===================================*/
 
@@ -545,7 +507,3 @@ extern void (*mono_raise_exception)(MonoObject *exception);
 
 extern int (*sceShellUIUtilInitialize)(void);
 extern int (*sceShellUIUtilLaunchByUri)(const char* uri, SceShellUIUtilLaunchByUriParam* Param);
-
-/* WRAPPERS */
-int sceSystemServiceGetAppId(const char * tid);
-void KillAllWithName(const char * name, int signal);

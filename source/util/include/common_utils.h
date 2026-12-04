@@ -52,12 +52,6 @@ along with this program; see the file COPYING. If not, see
 #include <ps5/net_ctl.h>
 /*================== Networking =================*/
 
-typedef struct notify_request
-{
-	char useless1[45];
-	char message[3075];
-} notify_request_t;
-
 /*================ SETTINGS ==============*/
 /* Persisted keys: onion::SettingsStore. Concurrent CMD flags stay atomic.
  * Always C++ linkage even when this header is included under extern "C". */
@@ -97,11 +91,6 @@ typedef struct
 	char uri[1024];			 // 0x42D
 	char unkstr[1024];		 // 0x82D
 } OrbisNotificationRequest;	 // Size = 0xC30
-
-
-#include <onion/lnc.h>
-
-bool copy_file(const char *source, const char *destination);
 
 int32_t sceKernelSendNotificationRequest(int32_t device, OrbisNotificationRequest *req, size_t size, int32_t blocking);
 

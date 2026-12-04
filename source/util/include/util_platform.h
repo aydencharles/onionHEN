@@ -9,18 +9,9 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#include <onion/target_module_info.h>
-
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* ---- firmware (Prospero SW version; not kern.sdk_version) --------------- */
-
-/**
- * Firmware major from sceKernelGetProsperoSystemSwVersion (value >> 16).
- */
-uint32_t util_system_fw_major(void);
 
 /* ---- file I/O ----------------------------------------------------------- */
 
@@ -38,12 +29,6 @@ void util_game_platform_from_title_id(const char *title_id, char *out,
  * Same discovery paths as BREW_UTIL_GET_GAME_VER.
  */
 int util_resolve_game_version(const char *title_id, char *out, size_t out_size);
-
-/**
- * Fill context for the current BigApp (pid/appid/title/process).
- * version is resolved when possible; otherwise "unknown".
- */
-int util_get_running_bigapp(game_context_t *out);
 
 #ifdef __cplusplus
 }

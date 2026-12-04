@@ -40,12 +40,7 @@
 
 #include <onion/payload_identity.h>
 
-void escapeXML(std::string& input);
 bool get_running_app_tid(std::string& title_id, int& big_app_id);
-
-void escapeXML(std::string& input) {
-  input = ps5ui::escape(input);
-}
 
 namespace {
 

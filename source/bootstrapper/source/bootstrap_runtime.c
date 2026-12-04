@@ -15,7 +15,6 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
-#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,7 +29,6 @@ enum {
 };
 
 static int g_logger_fd = -1;
-jmp_buf g_catch_buf;
 
 static void close_logger(void) {
   if (g_logger_fd >= 0) {
@@ -39,7 +37,7 @@ static void close_logger(void) {
   }
 }
 
-void bootstrap_runtime_cleanup(void) {
+static void bootstrap_runtime_cleanup(void) {
   close_logger();
   onion_notify_emergency(0, "notify.boot.cleaned_up");
   _exit(1);

@@ -63,9 +63,6 @@ uint64_t GetManifestResourceStream_Hook(uint64_t inst, MonoString* FileName);
 void DebugSettings_GetModel_Hook(MonoObject* instance, MonoObject* param, MonoObject* promise);
 void ReactNavigatorManager_UpdateNavigationState_Hook(MonoObject* instance, MonoObject* state);
 MonoObject* New_Mono_XML_From_String(std::string xml_doc, MonoDomain* domain);
-bool write_asset(const char* path, const void* start, uint32_t size);
-int ini_parser_load(IniParser* parser, const char* filename);
-const char* ini_parser_get(IniParser* parser, const char* key, const char* default_value);
 bool load_settings();
 /** Recompute cached OverlayLayout from live settings and current canvas size. */
 void apply_overlay_layout();
@@ -106,7 +103,6 @@ void shellui_poll_plugin_progress(void);
 void shellui_release_xml_stream_handles(void);
 
 bool SetVersionString(const char* str);
-int SendShelluiNotify();
 
 template <typename result>
 result Get_Property(MonoClass* Klass, MonoObject* Instance, const char* Property_Name)
@@ -269,20 +265,16 @@ void SettingPageStackOnPopping_Hook(MonoObject* Instance,
 MonoImage * getDLLimage(const char* dll_file);
 MonoString* CxmlUri_Hook(MonoObject* obj, MonoString* uri);
 MonoObject* InvokeByDesc(MonoClass* p_Class, const char* p_MethodDesc, void* p_Instance, void* p_Args);
-MonoString* GetString(MonoString* str);
 int ItemzLaunchByUri(const char* uri);
-void GoToHome();
 void GoToURI(const char* uri);
 bool get_running_app_tid(std::string& title_id, int& big_app_id);
 void generate_cheats_xml(std::string &new_xml, std::string& not_open_tid, bool running_as_debug_settings, bool show_while_not_open);
 #include <onion/proc_query.h>
 #include <onion/platform.h>
-int sceSystemServiceGetAppId(const char *tid);
 /** USB mass-storage index, or -1 when none mounted. */
 int usbpath();
 extern "C" int sceUserServiceGetInitialUser(int* uid);
 extern "C" int sceUserServiceGetForegroundUser(int* uid);
-int Launch_FG_Game(const char *path, const char* title_id, const char* title);
 bool uri_boot_hook(MonoString* uri, int opt, MonoString* titleIdForBootAction);
 bool uri_boot_hook_2(MonoString* uri, int opt);
 GamePadData GetData_hook(int deviceIndex);

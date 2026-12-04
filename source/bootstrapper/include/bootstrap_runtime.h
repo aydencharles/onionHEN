@@ -13,9 +13,6 @@ bool bootstrap_runtime_prepare(void);
 /** Enable the optional TCP stdout/stderr sink when its marker is present. */
 void bootstrap_runtime_enable_remote_logging(void);
 
-/** Fault-handler callback for process-owned runtime resources. */
-void bootstrap_runtime_cleanup(void);
-
 #ifdef __cplusplus
 }
 #endif

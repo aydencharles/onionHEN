@@ -378,8 +378,6 @@ extern "C" {
 		*__p = (value);	\
 	} while (0)
 
-int replace_all(unsigned char * buffer, int * buffer_size, int buffer_capacity, const char * target, const char * replacement);
-
 #ifdef __cplusplus
 }
 #endif

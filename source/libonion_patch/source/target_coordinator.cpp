@@ -287,12 +287,36 @@ void BigAppSessionCoordinator::run_pipeline(
   if (token->cancelled())
     return;
 
-  if (callbacks_.prepare_launch_patches)
-    callbacks_.prepare_launch_patches(identity);
-
   bool need_videoout = callbacks_.want_force_120hz &&
                        callbacks_.want_force_120hz(identity);
   bool need_late_120hz = false;
+
+  /* Preempt VideoOut before IPC to util (~300ms) if already mapped. */
+  if (need_videoout &&
+      (!callbacks_.is_videoout_mapped ||
+       callbacks_.is_videoout_mapped(identity.pid))) {
+    Force120HzStageResult stage_rc = Force120HzStageResult::Failed;
+    const bool locked_ok = creds_.with_exclusive_target(
+        identity.pid, identity.generation, [&] {
+          if (callbacks_.apply_force_120hz_locked)
+            stage_rc = callbacks_.apply_force_120hz_locked(identity);
+        });
+    if (!locked_ok || stage_rc == Force120HzStageResult::Failed) {
+      need_videoout = false;
+    } else if (stage_rc == Force120HzStageResult::Done) {
+      need_videoout = false;
+    } else if (stage_rc == Force120HzStageResult::WaitingForLateModule) {
+      need_videoout = false;
+      need_late_120hz = true;
+    }
+  }
+
+  if (token->cancelled())
+    return;
+
+  if (callbacks_.prepare_launch_patches)
+    callbacks_.prepare_launch_patches(identity);
+
   bool patches_done = !callbacks_.step_launch_patches;
   LaunchPatchProgress patch_progress{};
 

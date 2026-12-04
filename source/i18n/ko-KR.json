@@ -294,9 +294,9 @@
         "cheats.group.unnamed": "소스",
         "plugins.link": "플러그인",
         "plugins.link.sub": "Kstuff 및 설치된 플러그인 관리",
-        "sprx.link": "SPRX",
+        "sprx.link": "SPRX (WIP)",
         "sprx.link.sub": "게임 프로세스 SPRX 및 PRX 모듈 관리",
-        "sprx.title": "★ OnionHEN SPRX",
+        "sprx.title": "★ OnionHEN SPRX (WIP)",
         "sprx.group": "SPRX 카탈로그",
         "sprx.group.sub": "일치하는 게임이 시작될 때만 모듈을 로드합니다",
         "sprx.unavailable": "SPRX 카탈로그를 사용할 수 없습니다",
@@ -424,8 +424,10 @@
         "file_browser.action.import_cheat": "치트로 가져오기",
         "file_browser.confirm.import_cheat_fmt": "%s 파일을 치트 라이브러리로 가져올까요?",
         "file_browser.confirm.replace_cheat_fmt": "치트 라이브러리에 %s 파일이 이미 있습니다. 덮어쓸까요?",
+        "display.unlock_hfr_vrr": "HFR/VRR 속성 잠금 해제",
+        "display.unlock_hfr_vrr.sub": "앱의 고주사율(HFR) 및 VRR 속성을 잠금 해제합니다 · 원작자: illusionyy (ps-patch-system)",
         "display.force_120hz": "120Hz 출력 강제",
-        "display.force_120hz.sub": "HFR/VRR 속성을 해제하고 게임 실행 시 120Hz 출력을 강제합니다 · 원작자: illusionyy (ps-patch-system)",
+        "display.force_120hz.sub": "게임 실행 시 120Hz 출력을 강제합니다(대부분의 게임은 HFR/VRR 속성 잠금 해제도 필요) · 원작자: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "120Hz 강제 출력 (ps-patch-system) — 원작자: illusionyy (OnionHEN 독자 개발 아님) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

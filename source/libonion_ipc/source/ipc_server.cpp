@@ -34,7 +34,11 @@
 #include <unordered_map>
 
 #ifndef MSG_NOSIGNAL
+#if defined(__APPLE__)
 #define MSG_NOSIGNAL 0
+#else
+#define MSG_NOSIGNAL 0x20000
+#endif
 #endif
 
 namespace onion {
@@ -47,6 +51,7 @@ constexpr int kSendPollTimeoutMs = 5000;
 
 std::mutex g_active_request_mutex;
 std::unordered_map<int, uint32_t> g_active_request_ids;
+thread_local const IpcServerOptions *g_current_worker_opts = nullptr;
 
 void set_active_request_id(int socket_fd, uint32_t request_id) {
   std::lock_guard<std::mutex> lock(g_active_request_mutex);
@@ -165,8 +170,9 @@ struct FrameJob {
 
 class WorkerPool final {
 public:
-  WorkerPool(IpcCommandHandler handler, int wake_write_fd) noexcept
-      : handler_(handler), wake_write_fd_(wake_write_fd) {}
+  WorkerPool(const IpcServerOptions *opts, IpcCommandHandler handler,
+             int wake_write_fd) noexcept
+      : opts_(opts), handler_(handler), wake_write_fd_(wake_write_fd) {}
 
   ~WorkerPool() { stop(); }
 
@@ -187,7 +193,10 @@ public:
 
   void enqueue(FrameJob job) {
     if (threads_.empty()) {
+      const IpcServerOptions *prev_opts = g_current_worker_opts;
+      g_current_worker_opts = opts_;
       execute_job(job);
+      g_current_worker_opts = prev_opts;
       std::lock_guard<std::mutex> lock(mutex_);
       completed_.push_back(std::move(job.session));
       notify_reactor();
@@ -216,7 +225,9 @@ public:
     }
     cv_.notify_all();
     for (pthread_t thr : threads_) {
-      (void)pthread_join(thr, nullptr);
+      if (!pthread_equal(pthread_self(), thr)) {
+        (void)pthread_join(thr, nullptr);
+      }
     }
     threads_.clear();
   }
@@ -247,6 +258,13 @@ private:
   }
 
   void worker_loop() noexcept {
+    struct WorkerScope {
+      explicit WorkerScope(const IpcServerOptions *opts) noexcept {
+        g_current_worker_opts = opts;
+      }
+      ~WorkerScope() { g_current_worker_opts = nullptr; }
+    } scope(opts_);
+
     while (true) {
       FrameJob job{};
       {
@@ -269,6 +287,7 @@ private:
     }
   }
 
+  const IpcServerOptions *opts_ = nullptr;
   IpcCommandHandler handler_ = nullptr;
   int wake_write_fd_ = -1;
   std::mutex mutex_;
@@ -593,7 +612,7 @@ void *ipc_server_loop(void *options_ptr) {
     return nullptr;
   }
 
-  WorkerPool workers(opts->handler, wake_pipe[1]);
+  WorkerPool workers(opts, opts->handler, wake_pipe[1]);
   if (!workers.start(opts->worker_threads)) {
     LOG_ERROR("[%s] worker pool startup failed; falling back to inline", tag);
   }
@@ -1053,9 +1072,14 @@ void IpcServer::stop() noexcept {
   if (!started_)
     return;
   ipc_server_stop(&opts_);
-  if (!pthread_equal(pthread_self(), thread_)) {
-    (void)pthread_join(thread_, nullptr);
+  if (pthread_equal(pthread_self(), thread_) ||
+      g_current_worker_opts == &opts_) {
+    /* Never join thread_ from itself or from its own WorkerPool (which thread_
+     * joins during teardown). Keep started_ true so an external caller or
+     * ~IpcServer() still reaps thread_ cleanly. */
+    return;
   }
+  (void)pthread_join(thread_, nullptr);
   started_ = false;
 }
 

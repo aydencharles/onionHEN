@@ -532,6 +532,11 @@ int main(void) {
   signal(SIGCHLD, SIG_IGN);
   signal(SIGPIPE, SIG_IGN);
   syscall(SYS_thr_set_name, -1, "onion_elfldr.elf");
+  /* Route :9020 loader diagnostics to OnionHEN.log. Use the maximum Toolbox
+   * size tier (8 MiB) so this secondary writer never prematurely rotates a
+   * larger daemon-configured log while staying bounded if daemon is down. */
+  onion_log_configure("elfldr", "/data/OnionHEN/OnionHEN.log");
+  onion_log_set_max_bytes(8u * 1024u * 1024u);
   unlink(ONION_SYSTEM_TMP_ELFLDR_BUSY);
 
   if(chdir("/") != 0) {

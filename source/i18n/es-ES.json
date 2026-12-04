@@ -294,9 +294,9 @@
         "cheats.group.unnamed": "Origen",
         "plugins.link": "Plugins",
         "plugins.link.sub": "Gestiona Kstuff y los plugins instalados",
-        "sprx.link": "SPRX",
+        "sprx.link": "SPRX (WIP)",
         "sprx.link.sub": "Gestionar módulos SPRX y PRX del proceso del juego",
-        "sprx.title": "★ OnionHEN SPRX",
+        "sprx.title": "★ OnionHEN SPRX (WIP)",
         "sprx.group": "Catálogo SPRX",
         "sprx.group.sub": "Los módulos solo se cargan al iniciar un juego coincidente",
         "sprx.unavailable": "El catálogo SPRX no está disponible",
@@ -424,8 +424,10 @@
         "file_browser.action.import_cheat": "Importar a trucos",
         "file_browser.confirm.import_cheat_fmt": "¿Importar %s a la biblioteca de trucos?",
         "file_browser.confirm.replace_cheat_fmt": "%s ya existe en la biblioteca de trucos. ¿Reemplazar?",
+        "display.unlock_hfr_vrr": "Desbloquear atributos HFR/VRR",
+        "display.unlock_hfr_vrr.sub": "Desbloquea los atributos de aplicación HFR y VRR · Crédito: illusionyy (ps-patch-system)",
         "display.force_120hz": "Forzar salida a 120 Hz",
-        "display.force_120hz.sub": "Desbloquea atributos HFR/VRR y fuerza VideoOut a 120 Hz al iniciar juegos · Crédito: illusionyy (ps-patch-system)",
+        "display.force_120hz.sub": "Fuerza la salida de vídeo a 120 Hz al iniciar juegos (normalmente requiere «Desbloquear atributos HFR/VRR») · Crédito: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Salida forzada a 120 Hz (ps-patch-system) — por illusionyy (no es obra original de OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

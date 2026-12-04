@@ -240,6 +240,25 @@ static const SourceHomeUiProfile kSourceHomeUiProfiles[] = {
         /* strategy */ &kLegacy4xSourceStrategy,
     },
     {
+        /*
+         * 4.03 ShellUI loads the OTA /mnt/rnps bundle, which is a distinct
+         * legacy bundle from the /system_ex file above (0x152750 vs 0x152990).
+         * Same minified 4x shape, so it reuses kLegacy4xSourceStrategy.
+         */
+        /* name */ "4.03 OTA NPXS40002 legacy HomeUI",
+        /* kind */ SourceBundleKind::LegacyRnps,
+        /* payload_size */ 0x152750,
+        /* offsets */ {
+            /* title_id */ 0x6ada0,
+            /* app_error_event_trigger */ 0xa6a9e,
+            /* navigate_to_home */ 0x40359,
+            /* icon_order */ 0xa69d7,
+            /* app_error_source */ 0x102061,
+            /* export_alias */ 0x102335,
+        },
+        /* strategy */ &kLegacy4xSourceStrategy,
+    },
+    {
         /* name */ "5.00/5.02 NPXS40002 legacy HomeUI",
         /* kind */ SourceBundleKind::LegacyRnps,
         /* payload_size */ 0x17a690,

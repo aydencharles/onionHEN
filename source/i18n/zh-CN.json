@@ -294,9 +294,9 @@
         "cheats.group.unnamed": "来源",
         "plugins.link": "插件",
         "plugins.link.sub": "管理 Kstuff 和已安装插件",
-        "sprx.link": "SPRX",
+        "sprx.link": "SPRX (WIP)",
         "sprx.link.sub": "管理游戏进程 SPRX 和 PRX 模块",
-        "sprx.title": "★ OnionHEN SPRX",
+        "sprx.title": "★ OnionHEN SPRX (WIP)",
         "sprx.group": "SPRX 目录清单",
         "sprx.group.sub": "仅在匹配的游戏启动时加载模块",
         "sprx.unavailable": "暂时无法读取 SPRX 目录清单",
@@ -424,8 +424,10 @@
         "file_browser.action.import_cheat": "导入到金手指库",
         "file_browser.confirm.import_cheat_fmt": "确认将 %s 导入到金手指库吗？",
         "file_browser.confirm.replace_cheat_fmt": "金手指库中已存在 %s，要替换吗？",
+        "display.unlock_hfr_vrr": "解锁 HFR/VRR 属性",
+        "display.unlock_hfr_vrr.sub": "为游戏解锁高刷新率（HFR）与可变刷新率（VRR）属性 · 致谢原作者：illusionyy (ps-patch-system)",
         "display.force_120hz": "强制 120Hz 输出",
-        "display.force_120hz.sub": "解锁 HFR/VRR 属性并在游戏启动时强制开启 120Hz 输出 · 致谢原作者：illusionyy (ps-patch-system)",
+        "display.force_120hz.sub": "游戏启动时强制启用 120Hz 输出（非原生游戏通常需同时开启「解锁 HFR/VRR 属性」）· 致谢原作者：illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "强制 120Hz 输出 (ps-patch-system) — 原作者 illusionyy（非 OnionHEN 原创）— https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

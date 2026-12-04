@@ -294,9 +294,9 @@
         "cheats.group.unnamed": "Источник",
         "plugins.link": "Плагины",
         "plugins.link.sub": "Управление Kstuff и установленными плагинами",
-        "sprx.link": "SPRX",
+        "sprx.link": "SPRX (WIP)",
         "sprx.link.sub": "Управление модулями SPRX и PRX игрового процесса",
-        "sprx.title": "★ OnionHEN SPRX",
+        "sprx.title": "★ OnionHEN SPRX (WIP)",
         "sprx.group": "Каталог SPRX",
         "sprx.group.sub": "Модули загружаются только при запуске подходящей игры",
         "sprx.unavailable": "Каталог SPRX недоступен",
@@ -424,8 +424,10 @@
         "file_browser.action.import_cheat": "Импорт в читы",
         "file_browser.confirm.import_cheat_fmt": "Импортировать %s в библиотеку читов?",
         "file_browser.confirm.replace_cheat_fmt": "%s уже есть в библиотеке читов. Заменить?",
+        "display.unlock_hfr_vrr": "Разблокировать атрибуты HFR/VRR",
+        "display.unlock_hfr_vrr.sub": "Разблокирует атрибуты высокой частоты кадров (HFR) и VRR · Автор: illusionyy (ps-patch-system)",
         "display.force_120hz": "Принудительно 120 Гц",
-        "display.force_120hz.sub": "Разблокирует HFR/VRR и включает 120 Гц при запуске игр · Автор: illusionyy (ps-patch-system)",
+        "display.force_120hz.sub": "Включает вывод 120 Гц при запуске игр (обычно также требуется «Разблокировать атрибуты HFR/VRR») · Автор: illusionyy (ps-patch-system)",
         "about.project.ps_patch_system": "Принудительные 120 Гц (ps-patch-system) — автор illusionyy (не разработка OnionHEN) — https://github.com/illusionyy/ps-patch-system"
     },
     "notifications": {

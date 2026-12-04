@@ -374,6 +374,7 @@ struct Settings {
   // [home_screen], [game_menu], [display]
   bool display_tids = false;
   bool onionhen_game_opts = true;
+  bool unlock_hfr_vrr = false;
   bool force_120hz = false;
 
   // [cooling]

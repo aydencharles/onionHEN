@@ -11,7 +11,9 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -22,6 +24,7 @@
 
 enum {
   kLoggerPort = 9088,
+  kLoggerAcceptTimeoutMs = 3000,
   kStdoutFd = 1,
   kStderrFd = 2,
 };
@@ -44,6 +47,7 @@ void bootstrap_runtime_cleanup(void) {
 
 bool bootstrap_runtime_prepare(void) {
   signal(SIGCHLD, SIG_IGN);
+  signal(SIGPIPE, SIG_IGN);
   fault_handler_init(bootstrap_runtime_cleanup);
 
   LOG_DEBUG("Jailbreaking the bootstrapper ...");
@@ -60,6 +64,10 @@ static int redirect_standard_streams(void) {
   if (g_logger_fd < 0) {
     bootstrap_notify("notify.net.socket_create", strerror(errno));
     return -1;
+  }
+  const int fdfl = fcntl(g_logger_fd, F_GETFD, 0);
+  if (fdfl >= 0) {
+    (void)fcntl(g_logger_fd, F_SETFD, fdfl | FD_CLOEXEC);
   }
 
   int value = 1;
@@ -88,6 +96,21 @@ static int redirect_standard_streams(void) {
     return -1;
   }
 
+  struct pollfd pfd;
+  memset(&pfd, 0, sizeof(pfd));
+  pfd.fd = g_logger_fd;
+  pfd.events = POLLIN;
+  int poll_rc = 0;
+  do {
+    poll_rc = poll(&pfd, 1, kLoggerAcceptTimeoutMs);
+  } while (poll_rc < 0 && errno == EINTR);
+  if (poll_rc <= 0) {
+    LOG_WARN("Remote logger on :%d timed out waiting for client; continuing",
+             kLoggerPort);
+    close_logger();
+    return -1;
+  }
+
   struct sockaddr client_addr;
   socklen_t addr_len = sizeof(client_addr);
   const int connection = accept(g_logger_fd, &client_addr, &addr_len);
@@ -96,10 +119,14 @@ static int redirect_standard_streams(void) {
     close_logger();
     return -1;
   }
+#ifdef SO_NOSIGPIPE
+  (void)setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &value, sizeof(value));
+#endif
 
   dup2(connection, kStdoutFd);
   dup2(connection, kStderrFd);
   close(connection);
+  close_logger();
   return 0;
 }
 

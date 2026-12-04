@@ -60,7 +60,9 @@ along with this program; see the file COPYING. If not, see
 #include <onion/notify.h>
 #include <onion/ready.h>
 
+#ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0x20000 /* do not generate SIGPIPE on EOF. */
+#endif
 pthread_t cheat_thr = nullptr;
 
 #define PAD_BUTTON_OPTIONS	0x00000008
@@ -249,6 +251,7 @@ bool is_800 = false;
 int main() {
   /* Raw elfldr uploads default to "payload.elf"; publish our stable name. */
   (void)syscall(SYS_thr_set_name, -1, "onion_daemon.elf");
+  (void)signal(SIGPIPE, SIG_IGN);
 
   onion_log_configure("OnionHEN", "/data/OnionHEN/OnionHEN.log");
   onion_log_configure_crash("/data/OnionHEN/OnionHEN_crash.log");
@@ -288,7 +291,7 @@ int main() {
   const bool toolbox_only = (fw_ver >= 0x10000);
   is_800 = (fw_ver >= 0x800);
   onion::daemon::force_120hz::init(static_cast<uint32_t>(fw_ver),
-                                   g_settings.snapshot().force_120hz);
+                                   g_settings.snapshot().unlock_hfr_vrr);
 
   /* Drop any stale FPS-overlay ready flag from older builds/configs. */
   onion_ready_clear(ONION_FLAG_FPS_OVERLAY);

@@ -121,6 +121,14 @@ KNOWN_LEGACY_HOMEUI_PROFILES = [
         "sha256": "6db944372cfe8b7d50328ed4bd47c8cae6917821fb30f20004e7f85c673fe00a",
     },
     {
+        # 4.03 ShellUI loads the OTA bundle, not the /system_ex file above.
+        "name": "4.03 OTA NPXS40002 legacy HomeUI",
+        "payload_magic": LEGACY_BUNDLE_MAGIC.hex(),
+        "payload_size": 0x152750,
+        "file_size": 0x153270,
+        "sha256": "ca2deb5158e1fc0ae95b86622b777c402a3df862d53ffea91ae494a7b45ab1b6",
+    },
+    {
         # 5.00 and 5.02 NPXS40002 are byte-identical.
         "name": "5.00/5.02 NPXS40002 legacy HomeUI",
         "payload_magic": LEGACY_BUNDLE_MAGIC.hex(),

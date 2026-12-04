@@ -449,27 +449,31 @@ void on_supervisor_timer(uintptr_t, void *opaque) {
   }
 
   case SupervisorPhase::Monitor: {
+    const pid_t pid = private_loader_pid();
+    const bool busy = private_loader_busy(pid);
+    bool busy_timed_out = false;
+    if (busy) {
+      const uint64_t now = monotonic_seconds();
+      if (self->loader_busy_since == 0)
+        self->loader_busy_since = now;
+      busy_timed_out =
+          now != 0 && self->loader_busy_since != 0 &&
+          now - self->loader_busy_since >= kLoaderBusyGraceSeconds;
+    } else {
+      self->loader_busy_since = 0;
+    }
+
+    /* Check the local .busy marker BEFORE opening a TCP probe to :9020:
+     * onion_elfldr is single-threaded during synchronous ELF spawns, so probing
+     * TCP while busy stalls the shared housekeeping reactor for 2s in recv()
+     * and leaves dead ping sockets in :9020's listen backlog. */
+    if (busy && !busy_timed_out) {
+      self->loader_check_failures = 0;
+      schedule_next(self, kRetryIntervalMs);
+      return;
+    }
+
     if (!elfldr_remote_onion_available()) {
-      const pid_t pid = private_loader_pid();
-      const bool busy = private_loader_busy(pid);
-      bool busy_timed_out = false;
-      if (busy) {
-        const uint64_t now = monotonic_seconds();
-        if (self->loader_busy_since == 0)
-          self->loader_busy_since = now;
-        busy_timed_out =
-            now != 0 && self->loader_busy_since != 0 &&
-            now - self->loader_busy_since >= kLoaderBusyGraceSeconds;
-      } else {
-        self->loader_busy_since = 0;
-      }
-
-      if (busy && !busy_timed_out) {
-        self->loader_check_failures = 0;
-        schedule_next(self, kRetryIntervalMs);
-        return;
-      }
-
       if (busy_timed_out) {
         LOG_INFO("runtime supervisor: private elfldr busy for >= %llu s; forcing recovery",
                  static_cast<unsigned long long>(kLoaderBusyGraceSeconds));
@@ -519,6 +523,9 @@ void on_supervisor_timer(uintptr_t, void *opaque) {
       return;
     }
 
+    if (busy_timed_out) {
+      unlink(ONION_SYSTEM_TMP_ELFLDR_BUSY);
+    }
     self->loader_check_failures = 0;
     self->loader_recovery_failures = 0;
     self->loader_outage_notified = false;

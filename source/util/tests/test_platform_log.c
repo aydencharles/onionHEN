@@ -10,6 +10,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if defined(__APPLE__) || defined(__linux__)
+#include <sys/file.h>
+#endif
+
 /* --- helpers -------------------------------------------------------------- */
 
 static char g_path[64];
@@ -450,6 +454,41 @@ static int test_unopenable_sink_degrades(void) {
   return 0;
 }
 
+static int test_rotation_respects_active_peer_lock(void) {
+  char sidecar[80];
+  char rotated_path[80];
+  char buf[4096];
+
+  begin("PeerLock");
+  onion_log_set_max_bytes(256);
+
+  snprintf(sidecar, sizeof(sidecar), "%s.lock", g_path);
+  snprintf(rotated_path, sizeof(rotated_path), "%s.1", g_path);
+  const int peer_lock = open(sidecar, O_WRONLY | O_CREAT, 0666);
+  TEST_ASSERT_TRUE(peer_lock >= 0);
+  TEST_ASSERT_EQ_INT(0, flock(peer_lock, LOCK_EX | LOCK_NB));
+
+  /* Burst > ROT_LOCK_BUSY_LIMIT (8) records while peer holds the lock:
+   * must NOT prematurely break the lock within milliseconds. */
+  for (int i = 0; i < 20; ++i) {
+    onion_log_write(ONION_LOG_ERROR, "burst-%02d-padding-padding-padding", i);
+  }
+  TEST_ASSERT_TRUE(file_size(rotated_path) < 0);
+  read_file(g_path, buf, sizeof(buf));
+  TEST_ASSERT_TRUE(strstr(buf, "burst-00") != NULL);
+  TEST_ASSERT_TRUE(strstr(buf, "burst-19") != NULL);
+
+  TEST_ASSERT_EQ_INT(0, flock(peer_lock, LOCK_UN));
+  close(peer_lock);
+
+  onion_log_write(ONION_LOG_ERROR, "after-peer-unlock");
+  TEST_ASSERT_TRUE(file_size(rotated_path) > 0);
+  read_file(g_path, buf, sizeof(buf));
+  TEST_ASSERT_TRUE(strstr(buf, "after-peer-unlock") != NULL);
+  end();
+  return 0;
+}
+
 int test_platform_log_suite(void) {
   int failures = 0;
   failures += onion_test_run("log.file_sink", test_log_file_sink);
@@ -477,5 +516,7 @@ int test_platform_log_suite(void) {
                              test_crash_sink_caps_oversized_file);
   failures += onion_test_run("log.unopenable_sink_degrades",
                              test_unopenable_sink_degrades);
+  failures += onion_test_run("log.rotation_respects_active_peer_lock",
+                             test_rotation_respects_active_peer_lock);
   return failures;
 }

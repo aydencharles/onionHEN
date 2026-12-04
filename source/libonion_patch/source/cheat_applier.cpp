@@ -624,7 +624,9 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
   const uint64_t base = mod.sections[0].vaddr;
   if (file.master_code_id < 0 &&
       (contains_token(entry.name, "Master Code") ||
-       contains_token(entry.name, "Mastercode"))) {
+       contains_token(entry.name, "Mastercode") ||
+       std::strcmp(entry.name, "MC") == 0 ||
+       std::strcmp(entry.name, "[MC]") == 0)) {
     file.master_code_id = index;
   } else {
     fix_master_code(target, file, entry, is_ps2, base, *backend);
@@ -957,7 +959,7 @@ int CheatApplier::toggle(const game_context_t &game, onion_cheat_file_t &file,
         // The master code owns the flag bytes its cheats toggle. Overlap
         // with that entry is the dependency, including names without "MC".
         const bool master_overlap =
-            !source_key.empty() && active.source_key == source_key &&
+            active.source_key == source_key &&
             file.master_code_id >= 0 &&
             (index == file.master_code_id ||
              active.cheat_index == file.master_code_id);

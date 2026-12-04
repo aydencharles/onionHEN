@@ -36,8 +36,8 @@ public:
   BcGnmHook(const BcGnmHook &) = delete;
   BcGnmHook &operator=(const BcGnmHook &) = delete;
 
-  /* Install the flip detour into `pid`. Safe to retry after a failure. */
-  BcHookStatus install(pid_t pid);
+  /* Install the flip detour into `pid`, starting at `nid_start_idx`. Safe to retry after a failure. */
+  BcHookStatus install(pid_t pid, size_t nid_start_idx = 0);
 
   /* Tear the hook state down (the in-game patch itself stays until exit). */
   void reset();

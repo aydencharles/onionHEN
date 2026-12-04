@@ -375,6 +375,8 @@ struct FpsSamplerRuntime {
   CounterState bc_st;
   uint64_t last_bc_install_ns = 0;
   int bc_dead = 0;
+  int bc_zero_ticks = 0;
+  size_t bc_nid_idx = 0;
   CounterState ring_st;
   CounterState global_st;
   CalibrationState calibration;
@@ -404,6 +406,8 @@ struct FpsSamplerRuntime {
     bc_last_status = onion::fps::BcHookStatus::NotAttempted;
     last_bc_install_ns = 0;
     bc_dead = 0;
+    bc_zero_ticks = 0;
+    bc_nid_idx = 0;
     window_n = 0;
     window_i = 0;
     dead_ticks = 0;
@@ -585,7 +589,7 @@ void run_fps_tick(FpsSamplerRuntime *rt) {
       if (rt->last_bc_install_ns == 0 ||
           now_ns - rt->last_bc_install_ns >= 500000000ULL) {
         rt->last_bc_install_ns = now_ns;
-        bc_status = rt->bc_hook.install(rt->cached_pid);
+        bc_status = rt->bc_hook.install(rt->cached_pid, rt->bc_nid_idx);
         rt->bc_last_status = bc_status;
         LOG_DEBUG("fps-diag: bc-hook install tid=%s pid=%d status=%s "
                   "target=0x%llx counter=0x%llx len=%u",
@@ -598,6 +602,19 @@ void run_fps_tick(FpsSamplerRuntime *rt) {
     }
     if (rt->bc_hook.installed()) {
       if (rt->bc_hook.sample(&bc_count, &bc_status)) {
+        if (bc_count == 0) {
+          if (++rt->bc_zero_ticks >= 25) {
+            rt->bc_zero_ticks = 0;
+            rt->bc_nid_idx = (rt->bc_nid_idx + 1) % 4;
+            LOG_INFO("fps-diag: bc-hook counter=0 after 2.5s, rotating NID idx=%zu",
+                     rt->bc_nid_idx);
+            rt->bc_hook.reset();
+            rt->bc_st = {};
+            rt->last_bc_install_ns = 0;
+          }
+        } else {
+          rt->bc_zero_ticks = 0;
+        }
         bc_rate_diag = sample_hz(rt->bc_st, bc_count, &bc_hz);
         bc_ok = bc_rate_diag.status == RateStatus::Ok;
       }

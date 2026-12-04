@@ -388,6 +388,14 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
       <div class="switch"><span>Force 120Hz Output</span><input type="checkbox" id="cfg120"></div>
       <div class="switch"><span>Display Title IDs on Home</span><input type="checkbox" id="cfgTids"></div>
       <div class="switch"><span>Game Monitor Overlay</span><input type="checkbox" id="cfgOverlay"></div>
+      <div class="switch">
+        <span>Overlay X Offset: <b id="ovXVal">0</b> px</span>
+        <input type="range" id="cfgOvX" min="-300" max="300" step="5" value="0">
+      </div>
+      <div class="switch">
+        <span>Overlay Y Offset: <b id="ovYVal">0</b> px</span>
+        <input type="range" id="cfgOvY" min="-300" max="300" step="5" value="0">
+      </div>
       <div class="switch"><span>App Jailbreak Listener</span><input type="checkbox" id="cfgAppJb"></div>
       <div class="row" style="margin-top:14px;justify-content:flex-end">
         <button class="btn" id="saveCfgBtn">Save Settings</button>
@@ -444,6 +452,8 @@ document.querySelectorAll(".tab").forEach(btn=>btn.onclick=()=>{
 document.querySelectorAll(".swatch").forEach(s=>s.onclick=()=>{localStorage.setItem("oh_theme",s.dataset.t);applyPrefs();});
 $("densitySel").onchange=()=>{localStorage.setItem("oh_density",$("densitySel").value);applyPrefs();};
 $("cfgFanTemp").oninput=()=>$("fanVal").textContent=$("cfgFanTemp").value;
+$("cfgOvX").oninput=()=>$("ovXVal").textContent=$("cfgOvX").value;
+$("cfgOvY").oninput=()=>$("ovYVal").textContent=$("cfgOvY").value;
 
 let chosenFile=null;
 $("dropZone").onclick=()=>$("fileInput").click();
@@ -495,6 +505,8 @@ $("saveCfgBtn").onclick=async()=>{
     force_120hz:$("cfg120").checked,
     display_tids:$("cfgTids").checked,
     overlay_enabled:$("cfgOverlay").checked,
+    overlay_offset_x:Number($("cfgOvX").value),
+    overlay_offset_y:Number($("cfgOvY").value),
     app_jailbreak_enabled:$("cfgAppJb").checked
   };
   const res=await fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -526,6 +538,8 @@ async function refresh(){
     $("cfg120").checked=!!d.cfg.force_120hz;
     $("cfgTids").checked=!!d.cfg.display_tids;
     $("cfgOverlay").checked=!!d.cfg.overlay_enabled;
+    $("cfgOvX").value=d.cfg.overlay_offset_x||0;$("ovXVal").textContent=$("cfgOvX").value;
+    $("cfgOvY").value=d.cfg.overlay_offset_y||0;$("ovYVal").textContent=$("cfgOvY").value;
     $("cfgAppJb").checked=!!d.cfg.app_jailbreak_enabled;
     const list=$("pkgList");list.innerHTML="";
     pkgSel.clear();$("pkgInstallSelBtn").disabled=true;
@@ -1777,6 +1791,8 @@ void handle_info(int fd) {
           std::string(cfg.display_tids ? "true" : "false") + ",";
   json += "\"overlay_enabled\":" +
           std::string(cfg.overlay_enabled ? "true" : "false") + ",";
+  json += "\"overlay_offset_x\":" + std::to_string(cfg.overlay_offset_x) + ",";
+  json += "\"overlay_offset_y\":" + std::to_string(cfg.overlay_offset_y) + ",";
   json += "\"app_jailbreak_enabled\":" +
           std::string(cfg.app_jailbreak_enabled ? "true" : "false");
   json += "},\"pkgs\":[";
@@ -2552,6 +2568,11 @@ void handle_client(int fd) {
       kvs.push_back({"display_tids", b ? "1" : "0"});
     if (extract_json_bool(body, "overlay_enabled", b))
       kvs.push_back({"overlay_enabled", b ? "1" : "0"});
+    int iv = 0;
+    if (extract_json_int(body, "overlay_offset_x", iv))
+      kvs.push_back({"overlay.offset_x", std::to_string(iv)});
+    if (extract_json_int(body, "overlay_offset_y", iv))
+      kvs.push_back({"overlay.offset_y", std::to_string(iv)});
     if (extract_json_bool(body, "app_jailbreak_enabled", b))
       kvs.push_back({"app_jailbreak_enabled", b ? "1" : "0"});
     const bool ok = fan_ok && (kvs.empty() || update_settings_kv(kvs));

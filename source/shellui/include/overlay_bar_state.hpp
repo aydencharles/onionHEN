@@ -423,7 +423,8 @@ public:
 
       float x = onion::overlay::pack_origin(
           layout.bar_w, total,
-          onion::overlay::bar_align_from_value(cfg.overlay_align));
+          onion::overlay::bar_align_from_value(cfg.overlay_align)) +
+          static_cast<float>(cfg.overlay_offset_x);
       for (std::size_t i = 0; i < piece_count; ++i) {
         const auto slot_idx = static_cast<std::size_t>(pieces[i].slot);
         if (slot_idx < kOverlaySlotCount) {

@@ -178,6 +178,13 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
 .chip.usb{border-color:rgba(52,211,153,.45);color:#6ee7b7}
 .chip.cur{border-color:var(--accent);background:rgba(56,189,248,.16)}
 .item.sel{border-color:var(--accent);background:rgba(56,189,248,.10)}
+.crumbs{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-bottom:8px;font-size:12px}
+.crumb{
+  padding:3px 8px;border-radius:7px;background:rgba(255,255,255,.06);border:1px solid var(--border);
+  color:var(--text);cursor:pointer;font-weight:600;
+}
+.crumb:hover{border-color:var(--accent)}
+.crumb-sep{color:var(--muted);font-size:11px}
 .hidden{display:none!important}
 </style>
 </head>
@@ -248,58 +255,60 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
 
     <div class="card">
       <h2>
-        <span>PS5 File Manager <span class="sub" id="fmClipStat">Clipboard empty</span></span>
+        <span>📂 PS5 File Manager <span class="sub" id="fmClipStat">Clipboard empty</span></span>
         <span class="row">
-          <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmRefreshDrivesBtn">Refresh Drives</button>
-          <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmDualBtn">Dual Pane (USB ↔ PS5)</button>
+          <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmRefreshDrivesBtn" title="Rescan USB & internal drives">🔄 Refresh Drives</button>
+          <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmDualBtn" title="Show two folders side-by-side for easy USB transfers">⇄ Dual Pane (USB ↔ PS5)</button>
         </span>
       </h2>
       <div class="row" id="fmRoots" style="margin-bottom:10px"></div>
       <div class="row" style="margin-bottom:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--border)">
-        <label class="row" style="gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" id="fmSelAll"> All</label>
-        <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmCopySelBtn" disabled>Copy</button>
-        <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmCutSelBtn" disabled>Move (Cut)</button>
-        <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmPasteBtn" disabled>Paste Here</button>
-        <button class="btn danger" style="padding:6px 10px;font-size:12px" id="fmDelSelBtn" disabled>Delete</button>
-        <button class="btn hidden" style="padding:6px 10px;font-size:12px" id="fmCopyOtherBtn" disabled>Copy → Other</button>
-        <button class="btn sec hidden" style="padding:6px 10px;font-size:12px" id="fmMoveOtherBtn" disabled>Move → Other</button>
-        <label class="row" style="gap:6px;font-size:12px;margin-left:auto;cursor:pointer" title="Overwrite existing files when copying or moving">
-          <input type="checkbox" id="fmOverwrite"> Overwrite existing
+        <label class="row" style="gap:6px;font-size:12px;cursor:pointer" title="Select or deselect all visible items"><input type="checkbox" id="fmSelAll"> All</label>
+        <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmCopySelBtn" disabled title="Copy selected items to clipboard">📋 Copy</button>
+        <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmCutSelBtn" disabled title="Cut (move) selected items to clipboard">✂️ Move</button>
+        <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmPasteBtn" disabled title="Paste clipboard items into active folder">📌 Paste Here</button>
+        <button class="btn danger" style="padding:6px 10px;font-size:12px" id="fmDelSelBtn" disabled title="Delete selected items">🗑️ Delete</button>
+        <button class="btn hidden" style="padding:6px 10px;font-size:12px" id="fmCopyOtherBtn" disabled title="Copy selected items directly to the other pane">📋 Copy → Other</button>
+        <button class="btn sec hidden" style="padding:6px 10px;font-size:12px" id="fmMoveOtherBtn" disabled title="Move selected items directly to the other pane">✂️ Move → Other</button>
+        <label class="row" style="gap:6px;font-size:12px;margin-left:auto;cursor:pointer" title="Overwrite existing files without asking">
+          <input type="checkbox" id="fmOverwrite"> Overwrite
         </label>
-        <select id="fmSort" style="background:#0b0f17;color:#eef2ff;border:1px solid var(--border);padding:5px 8px;border-radius:8px;font-size:12px">
-          <option value="az">Name A–Z</option>
-          <option value="za">Name Z–A</option>
-          <option value="szd">Size ↓</option>
-          <option value="sza">Size ↑</option>
+        <select id="fmSort" title="Sort order" style="background:#0b0f17;color:#eef2ff;border:1px solid var(--border);padding:5px 8px;border-radius:8px;font-size:12px">
+          <option value="az">🔤 Name A–Z</option>
+          <option value="za">🔤 Name Z–A</option>
+          <option value="szd">📊 Size ↓</option>
+          <option value="sza">📊 Size ↑</option>
         </select>
       </div>
       <div class="fm-panes" id="fmPanes">
         <div class="fm-pane active" id="fmPane0">
+          <div class="crumbs" id="fmCrumbs0"></div>
           <div class="row" style="margin-bottom:8px">
-            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUp0">.. Up</button>
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUp0" title="Go to parent folder">⬆️ Up</button>
             <input id="fmPath0" type="text" value="/data" style="flex:1;min-width:140px">
-            <button class="btn" style="padding:7px 11px;font-size:12px" id="fmGo0">Go</button>
-            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmMkdir0">+ Folder</button>
-            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUpFile0">Upload</button>
+            <button class="btn" style="padding:7px 11px;font-size:12px" id="fmGo0" title="Open path">➡️ Go</button>
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmMkdir0" title="Create new folder">📁+ Folder</button>
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUpFile0" title="Upload files from PC/phone">📤 Upload</button>
             <input id="fmFileInput0" type="file" multiple class="hidden">
           </div>
           <div class="row" style="margin-bottom:8px;justify-content:space-between">
-            <input id="fmSearch0" type="text" placeholder="Filter files..." style="flex:1">
+            <input id="fmSearch0" type="text" placeholder="🔍 Filter files in folder..." style="flex:1">
             <span class="sub" id="fmDisk0">--</span>
           </div>
           <div class="list" id="fmList0" style="max-height:430px"></div>
         </div>
         <div class="fm-pane hidden" id="fmPane1">
+          <div class="crumbs" id="fmCrumbs1"></div>
           <div class="row" style="margin-bottom:8px">
-            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUp1">.. Up</button>
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUp1" title="Go to parent folder">⬆️ Up</button>
             <input id="fmPath1" type="text" value="/mnt/usb0" style="flex:1;min-width:140px">
-            <button class="btn" style="padding:7px 11px;font-size:12px" id="fmGo1">Go</button>
-            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmMkdir1">+ Folder</button>
-            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUpFile1">Upload</button>
+            <button class="btn" style="padding:7px 11px;font-size:12px" id="fmGo1" title="Open path">➡️ Go</button>
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmMkdir1" title="Create new folder">📁+ Folder</button>
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUpFile1" title="Upload files from PC/phone">📤 Upload</button>
             <input id="fmFileInput1" type="file" multiple class="hidden">
           </div>
           <div class="row" style="margin-bottom:8px;justify-content:space-between">
-            <input id="fmSearch1" type="text" placeholder="Filter files..." style="flex:1">
+            <input id="fmSearch1" type="text" placeholder="🔍 Filter files in folder..." style="flex:1">
             <span class="sub" id="fmDisk1">--</span>
           </div>
           <div class="list" id="fmList1" style="max-height:430px"></div>
@@ -517,25 +526,59 @@ function fmUpdateToolbar(){
   });
   $("fmSelAll").checked=vis.length>0&&vis.every(e=>pn.sel.has(e.name));
 }
+function fmIcon(e){
+  if(e.dir)return"📁 ";
+  const n=e.name.toLowerCase();
+  if(n.endsWith(".pkg"))return"📦 ";
+  if(/\.(ini|json|xml|cfg|yaml|yml)$/.test(n))return"⚙️ ";
+  if(/\.(txt|log|md|sh)$/.test(n))return"📝 ";
+  if(/\.(elf|prx|sprx|bin)$/.test(n))return"🧩 ";
+  if(/\.(zip|7z|rar|tar|gz)$/.test(n))return"🗜️ ";
+  if(/\.(png|jpg|jpeg|dds|webp)$/.test(n))return"🖼️ ";
+  return"📄 ";
+}
+function fmRenderCrumbs(p){
+  const box=$("fmCrumbs"+p);box.innerHTML="";
+  const cur=fmPanes[p].cur||"/";
+  const addC=(txt,target)=>{
+    const b=document.createElement("button");b.className="crumb";b.textContent=txt;
+    b.onclick=ev=>{ev.stopPropagation();fmSetActive(p);fmLoad(p,target);};
+    box.appendChild(b);
+  };
+  addC("🏠 /","/");
+  if(cur!=="/"){
+    const parts=cur.split("/").filter(Boolean);
+    let acc="";
+    for(const seg of parts){
+      acc+="/"+seg;
+      const sep=document.createElement("span");sep.className="crumb-sep";sep.textContent="›";
+      box.appendChild(sep);
+      addC(seg,acc);
+    }
+  }
+}
 function fmRenderRoots(){
   const rb=$("fmRoots");rb.innerHTML="";
   const cur=fmPanes[fmActive].cur;
   for(const rt of fmRootsInfo){
     const b=document.createElement("button");
-    const isUsb=rt.path.startsWith("/mnt/usb")||rt.path.startsWith("/mnt/ext");
-    b.className="chip"+(isUsb?" usb":"")+(cur===rt.path?" cur":"");
+    const isUsb=rt.path.startsWith("/mnt/usb");
+    const isExt=rt.path.startsWith("/mnt/ext");
+    b.className="chip"+((isUsb||isExt)?" usb":"")+(cur===rt.path?" cur":"");
+    const ico=isUsb?"🔌 ":isExt?"💿 ":rt.path==="/data"||rt.path==="/data/OnionHEN"?"💾 ":rt.path==="/user"?"🗂️ ":"🖥️ ";
     const freeTxt=rt.total_bytes?(" • "+fmtBytes(rt.free_bytes)+" free"):"";
-    b.textContent=rt.label+freeTxt;
+    b.textContent=ico+rt.label+freeTxt;
     b.onclick=()=>fmLoad(fmActive,rt.path);
     rb.appendChild(b);
   }
 }
 function fmRender(p){
+  fmRenderCrumbs(p);
   const pn=fmPanes[p];
   const q=($("fmSearch"+p).value||"").toLowerCase();
   const list=$("fmList"+p);list.innerHTML="";
   const filtered=fmSorted(pn.entries).filter(e=>!q||e.name.toLowerCase().includes(q));
-  if(!filtered.length){list.innerHTML='<div class="sub">Empty folder</div>';fmUpdateToolbar();return;}
+  if(!filtered.length){list.innerHTML='<div class="sub" style="padding:14px;text-align:center">Empty folder — drop files here to upload</div>';fmUpdateToolbar();return;}
   for(const e of filtered){
     const full=fmJoin(pn.cur,e.name);
     const el=document.createElement("div");
@@ -548,21 +591,21 @@ function fmRender(p){
       el.classList.toggle("sel",chk.checked);fmUpdateToolbar();
     };
     const left=document.createElement("div");left.style.cssText="flex:1;min-width:0;cursor:"+(e.dir?"pointer":"default");
-    const nm=document.createElement("div");nm.className="name";nm.textContent=(e.dir?"📁 ":"📄 ")+e.name;
+    const nm=document.createElement("div");nm.className="name";nm.textContent=fmIcon(e)+e.name;
     const mt=document.createElement("div");mt.className="meta";mt.textContent=e.dir?"Folder":fmtBytes(e.size);
     left.append(nm,mt);
     if(e.dir)left.onclick=()=>{fmSetActive(p);fmLoad(p,full);};
     else left.onclick=()=>fmSetActive(p);
     const act=document.createElement("div");act.className="row";
-    const mkBtn=(txt,cls,fn)=>{const b=document.createElement("button");b.className=cls;b.style.cssText="padding:5px 8px;font-size:11px";b.textContent=txt;b.onclick=ev=>{ev.stopPropagation();fmSetActive(p);fn();};return b;};
-    if(!e.dir && e.name.toLowerCase().endsWith(".pkg"))act.appendChild(mkBtn("Install","btn",()=>installPkg(full)));
+    const mkBtn=(txt,cls,title,fn)=>{const b=document.createElement("button");b.className=cls;b.style.cssText="padding:5px 8px;font-size:11px";b.textContent=txt;b.title=title;b.onclick=ev=>{ev.stopPropagation();fmSetActive(p);fn();};return b;};
+    if(!e.dir && e.name.toLowerCase().endsWith(".pkg"))act.appendChild(mkBtn("📦 Install","btn","Install PKG on PS5",()=>installPkg(full)));
     if(!e.dir){
-      act.appendChild(mkBtn("DL","btn sec",()=>location.href="/api/fs/download?path="+encodeURIComponent(full)));
-      if(e.size<=524288)act.appendChild(mkBtn("Edit","btn sec",()=>fmOpenEdit(full)));
+      act.appendChild(mkBtn("⬇️","btn sec","Download",()=>location.href="/api/fs/download?path="+encodeURIComponent(full)));
+      if(e.size<=524288)act.appendChild(mkBtn("📝","btn sec","Edit text",()=>fmOpenEdit(full)));
     }
-    act.appendChild(mkBtn("Copy","btn sec",()=>fmSetClip("copy",pn.cur,[e.name])));
-    act.appendChild(mkBtn("Cut","btn sec",()=>fmSetClip("move",pn.cur,[e.name])));
-    act.appendChild(mkBtn("Ren","btn sec",async()=>{
+    act.appendChild(mkBtn("📋","btn sec","Copy",()=>fmSetClip("copy",pn.cur,[e.name])));
+    act.appendChild(mkBtn("✂️","btn sec","Move (Cut)",()=>fmSetClip("move",pn.cur,[e.name])));
+    act.appendChild(mkBtn("✏️","btn sec","Rename",async()=>{
       const nn=prompt("Rename to:",e.name);if(!nn||nn===e.name)return;
       const ov=$("fmOverwrite").checked;
       let r=await fetch("/api/fs/rename",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({from:full,to:fmJoin(pn.cur,nn),overwrite:ov})});
@@ -571,7 +614,7 @@ function fmRender(p){
       }
       const d=await r.json();toast(d.ok?"Renamed":(d.message||"Rename failed"));fmLoad(p,pn.cur);
     }));
-    act.appendChild(mkBtn("Del","btn danger",async()=>{
+    act.appendChild(mkBtn("🗑️","btn danger","Delete",async()=>{
       if(!confirm("Delete "+e.name+"?"))return;
       const r=await fetch("/api/fs/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:full})});
       const d=await r.json();toast(d.ok?"Deleted":(d.message||"Delete failed"));fmLoad(p,pn.cur);
@@ -592,7 +635,10 @@ async function fmLoad(p,path){
   }
   fmPanes[p].cur=d.path;fmPanes[p].entries=d.entries||[];fmPanes[p].sel.clear();
   $("fmPath"+p).value=d.path;
-  $("fmDisk"+p).textContent=d.total_bytes?("Free "+fmtBytes(d.free_bytes)+" / "+fmtBytes(d.total_bytes)):"";
+  const dirs=fmPanes[p].entries.filter(x=>x.dir).length;
+  const files=fmPanes[p].entries.length-dirs;
+  const sp=d.total_bytes?(" • Free "+fmtBytes(d.free_bytes)+" / "+fmtBytes(d.total_bytes)):"";
+  $("fmDisk"+p).textContent=dirs+" folders, "+files+" files"+sp;
   fmRootsInfo=d.root_info||[];
   fmRenderRoots();
   fmRender(p);

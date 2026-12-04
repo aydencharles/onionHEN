@@ -6,8 +6,11 @@
 #include "remote_pkg_http.hpp"
 
 #include "daemon_ops.hpp"
+#include "elfldr_remote.h"
 #include "globalconf.hpp"
+#include "miniz.h"
 #include "onion_cjson.hpp"
+#include "plugin_manager_runtime.hpp"
 #include "plugin_ui_bridge_server.hpp"
 
 #include <onion/log.h>
@@ -207,6 +210,8 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
   <div class="tabs">
     <button class="tab active" data-tab="pkg">Remote PKG</button>
     <button class="tab" data-tab="fm">File Manager</button>
+    <button class="tab" data-tab="tools">Payloads &amp; Plugins</button>
+    <button class="tab" data-tab="logs">Logs</button>
     <button class="tab" data-tab="cfg">Console Settings</button>
     <button class="tab" data-tab="ui">Customize UI</button>
   </div>
@@ -216,12 +221,18 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
       <h2>Upload &amp; Install PKG</h2>
       <div class="drop" id="dropZone">
         <strong>Tap to choose .pkg or drag &amp; drop here</strong>
-        <p>Streams directly to /data/OnionHEN/pkgs on your PS5</p>
+        <p>Streams directly to your selected PS5 or USB folder</p>
         <input id="fileInput" type="file" accept=".pkg" class="hidden">
       </div>
-      <div class="row" style="margin-top:12px;justify-content:space-between">
+      <div class="row" style="margin-top:10px;justify-content:space-between">
+        <label style="font-size:12px;display:flex;align-items:center;gap:6px">
+          Save to:
+          <select id="pkgTargetDir" style="background:#0b0f17;color:#eef2ff;border:1px solid var(--border);padding:5px 8px;border-radius:8px;font-size:12px">
+            <option value="/data/OnionHEN/pkgs">/data/OnionHEN/pkgs</option>
+          </select>
+        </label>
         <label style="font-size:13px;display:flex;align-items:center;gap:6px">
-          <input type="checkbox" id="autoInstall" checked> Auto-install after upload
+          <input type="checkbox" id="autoInstall" checked> Auto-install
         </label>
         <button class="btn" id="uploadBtn" disabled>Upload PKG</button>
       </div>
@@ -236,7 +247,13 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
     </div>
 
     <div class="card">
-      <h2>Staged PKGs <button class="btn sec" style="padding:5px 10px;font-size:12px" id="refreshBtn">Refresh</button></h2>
+      <h2>
+        <span>Staged PKGs</span>
+        <span class="row">
+          <button class="btn" style="padding:5px 10px;font-size:12px" id="pkgInstallSelBtn" disabled>Install Selected</button>
+          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="refreshBtn">Refresh</button>
+        </span>
+      </h2>
       <div class="bar" style="height:7px"><i id="diskBar"></i></div>
       <div class="sub" id="diskLabel" style="margin-bottom:10px">/data storage</div>
       <div class="list" id="pkgList"></div>
@@ -257,6 +274,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
       <h2>
         <span>📂 PS5 File Manager <span class="sub" id="fmClipStat">Clipboard empty</span></span>
         <span class="row">
+          <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmBackupSavesBtn" title="Copy PS5 savedata folders to USB">💾 Backup Saves → USB</button>
           <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmRefreshDrivesBtn" title="Rescan USB & internal drives">🔄 Refresh Drives</button>
           <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmDualBtn" title="Show two folders side-by-side for easy USB transfers">⇄ Dual Pane (USB ↔ PS5)</button>
         </span>
@@ -288,6 +306,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
             <input id="fmPath0" type="text" value="/data" style="flex:1;min-width:140px">
             <button class="btn" style="padding:7px 11px;font-size:12px" id="fmGo0" title="Open path">➡️ Go</button>
             <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmMkdir0" title="Create new folder">📁+ Folder</button>
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmTouch0" title="Create new empty file">📄+ File</button>
             <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUpFile0" title="Upload files from PC/phone">📤 Upload</button>
             <input id="fmFileInput0" type="file" multiple class="hidden">
           </div>
@@ -304,6 +323,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
             <input id="fmPath1" type="text" value="/mnt/usb0" style="flex:1;min-width:140px">
             <button class="btn" style="padding:7px 11px;font-size:12px" id="fmGo1" title="Open path">➡️ Go</button>
             <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmMkdir1" title="Create new folder">📁+ Folder</button>
+            <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmTouch1" title="Create new empty file">📄+ File</button>
             <button class="btn sec" style="padding:7px 10px;font-size:12px" id="fmUpFile1" title="Upload files from PC/phone">📤 Upload</button>
             <input id="fmFileInput1" type="file" multiple class="hidden">
           </div>
@@ -322,6 +342,35 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
         <button class="btn sec" id="fmEditClose">Close</button>
         <button class="btn" id="fmEditSave">Save File</button>
       </div>
+    </div>
+  </div>
+
+  <div id="tab-tools" class="grid two hidden">
+    <div class="card">
+      <h2>Plugins <button class="btn sec" style="padding:5px 10px;font-size:12px" id="toolsRefreshBtn">Refresh</button></h2>
+      <div class="list" id="pluginList"></div>
+    </div>
+    <div class="card">
+      <h2>User Payloads (.elf)</h2>
+      <div class="list" id="payloadList"></div>
+    </div>
+  </div>
+
+  <div id="tab-logs" class="grid hidden">
+    <div class="card">
+      <h2>
+        <span>Console &amp; Daemon Logs</span>
+        <span class="row">
+          <select id="logSel" style="background:#0b0f17;color:#eef2ff;border:1px solid var(--border);padding:5px 8px;border-radius:8px;font-size:12px"></select>
+          <label class="row" style="gap:5px;font-size:12px"><input type="checkbox" id="logAuto"> Auto-refresh</label>
+          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="logRefreshBtn">Refresh</button>
+          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="logDlBtn">Download</button>
+        </span>
+      </h2>
+      <div class="row" style="margin-bottom:8px">
+        <input id="logFilter" type="text" placeholder="Filter log lines...">
+      </div>
+      <textarea id="logView" readonly style="width:100%;min-height:380px;background:#070b12;color:#cbd5e1;border:1px solid var(--border);border-radius:10px;padding:10px;font-family:monospace;font-size:11px"></textarea>
     </div>
   </div>
 
@@ -384,8 +433,13 @@ function applyPrefs(){
 }
 document.querySelectorAll(".tab").forEach(btn=>btn.onclick=()=>{
   document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b===btn));
-  ["pkg","fm","cfg","ui"].forEach(k=>$("tab-"+k).classList.toggle("hidden",btn.dataset.tab!==k));
-  if(btn.dataset.tab==="fm"){fmLoad(0,fmPanes[0].cur);if(fmDual)fmLoad(1,fmPanes[1].cur);}
+  ["pkg","fm","tools","logs","cfg","ui"].forEach(k=>$("tab-"+k).classList.toggle("hidden",btn.dataset.tab!==k));
+  if(btn.dataset.tab==="fm"){
+    fmLoad(0,fmPanes[0].cur);if(fmDual)fmLoad(1,fmPanes[1].cur);
+    fetch("/api/fs/task").then(r=>r.json()).then(t=>{if(t.active)fmStartTaskPoll();}).catch(()=>{});
+  }
+  if(btn.dataset.tab==="tools")toolsLoad();
+  if(btn.dataset.tab==="logs")logsLoadList();
 });
 document.querySelectorAll(".swatch").forEach(s=>s.onclick=()=>{localStorage.setItem("oh_theme",s.dataset.t);applyPrefs();});
 $("densitySel").onchange=()=>{localStorage.setItem("oh_density",$("densitySel").value);applyPrefs();};
@@ -402,8 +456,9 @@ $("uploadBtn").onclick=()=>{
   if(!chosenFile)return;
   const xhr=new XMLHttpRequest();
   const auto=$("autoInstall").checked?1:0;
+  const dir=$("pkgTargetDir").value||"/data/OnionHEN/pkgs";
   const t0=Date.now();
-  xhr.open("POST","/api/upload?name="+encodeURIComponent(chosenFile.name)+"&install="+auto);
+  xhr.open("POST","/api/upload?name="+encodeURIComponent(chosenFile.name)+"&dir="+encodeURIComponent(dir)+"&install="+auto);
   xhr.upload.onprogress=e=>{
     if(e.lengthComputable){
       const pct=(e.loaded*100/e.total).toFixed(1);
@@ -473,21 +528,42 @@ async function refresh(){
     $("cfgOverlay").checked=!!d.cfg.overlay_enabled;
     $("cfgAppJb").checked=!!d.cfg.app_jailbreak_enabled;
     const list=$("pkgList");list.innerHTML="";
+    pkgSel.clear();$("pkgInstallSelBtn").disabled=true;
+    fetch("/api/fs/list?path=%2Fdata").then(r=>r.json()).then(fd=>{
+      const sel=$("pkgTargetDir"),prev=sel.value;
+      sel.innerHTML='<option value="/data/OnionHEN/pkgs">/data/OnionHEN/pkgs</option>';
+      for(const rt of (fd.root_info||[])){
+        if(rt.path.startsWith("/mnt/usb")||rt.path.startsWith("/mnt/ext")){
+          const opt=document.createElement("option");opt.value=rt.path;
+          opt.textContent=rt.path+" ("+fmtBytes(rt.free_bytes)+" free)";
+          sel.appendChild(opt);
+        }
+      }
+      if([...sel.options].some(o=>o.value===prev))sel.value=prev;
+    }).catch(()=>{});
     if(!d.pkgs.length){list.innerHTML='<div class="sub">No staged .pkg files in /data/OnionHEN/pkgs</div>';return;}
     for(const p of d.pkgs){
       const el=document.createElement("div");el.className="item";
-      const info=document.createElement("div");
+      const chk=document.createElement("input");chk.type="checkbox";
+      chk.onchange=()=>{if(chk.checked)pkgSel.add(p.path);else pkgSel.delete(p.path);$("pkgInstallSelBtn").disabled=pkgSel.size===0;};
+      const info=document.createElement("div");info.style.flex="1";
       const nm=document.createElement("div");nm.className="name";nm.textContent=p.name;
       const mt=document.createElement("div");mt.className="meta";mt.textContent=fmtBytes(p.size)+" • "+p.path;
       info.append(nm,mt);
       const act=document.createElement("div");act.className="row";
       const ib=document.createElement("button");ib.className="btn";ib.style.cssText="padding:7px 11px;font-size:12px";ib.textContent="Install";ib.onclick=()=>installPkg(p.path);
       const db=document.createElement("button");db.className="btn danger";db.style.cssText="padding:7px 11px;font-size:12px";db.textContent="Del";db.onclick=()=>deletePkg(p.path);
-      act.append(ib,db);el.append(info,act);
+      act.append(ib,db);el.append(chk,info,act);
       list.appendChild(el);
     }
   }catch(e){$("bridgeState").textContent="Err";}
 }
+const pkgSel=new Set();
+$("pkgInstallSelBtn").onclick=async()=>{
+  const arr=Array.from(pkgSel);if(!arr.length)return;
+  for(const p of arr){await installPkg(p);await new Promise(r=>setTimeout(r,400));}
+  toast("Queued "+arr.length+" PKG(s)");
+};
 $("refreshBtn").onclick=refresh;
 
 const fmPanes=[{cur:"/data",entries:[],sel:new Set()},{cur:"/mnt/usb0",entries:[],sel:new Set()}];
@@ -599,6 +675,24 @@ function fmRender(p){
     const act=document.createElement("div");act.className="row";
     const mkBtn=(txt,cls,title,fn)=>{const b=document.createElement("button");b.className=cls;b.style.cssText="padding:5px 8px;font-size:11px";b.textContent=txt;b.title=title;b.onclick=ev=>{ev.stopPropagation();fmSetActive(p);fn();};return b;};
     if(!e.dir && e.name.toLowerCase().endsWith(".pkg"))act.appendChild(mkBtn("📦 Install","btn","Install PKG on PS5",()=>installPkg(full)));
+    if(!e.dir && e.name.toLowerCase().endsWith(".zip"))act.appendChild(mkBtn("📦 Unzip","btn sec","Extract ZIP here",async()=>{
+      const dest=fmJoin(pn.cur,e.name.slice(0,-4));
+      toast("Extracting "+e.name+"...");
+      const r=await fetch("/api/fs/unzip",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:full,dest})});
+      const d=await r.json();toast(d.ok?("Extracted "+d.files+" files"):(d.message||"Unzip failed"));fmLoad(p,pn.cur);
+    }));
+    act.appendChild(mkBtn("🗜️","btn sec","Compress to .zip",async()=>{
+      toast("Zipping "+e.name+"...");
+      const r=await fetch("/api/fs/zip",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:full,dest:full+".zip"})});
+      const d=await r.json();toast(d.ok?"Created "+e.name+".zip":(d.message||"Zip failed"));fmLoad(p,pn.cur);
+    }));
+    act.appendChild(mkBtn("ℹ️","btn sec","Properties & SHA-256",async()=>{
+      const wantSha=!e.dir&&confirm("Calculate SHA-256 checksum for "+e.name+"?\n(Click Cancel for quick size/info only)");
+      if(wantSha)toast("Hashing "+e.name+"...");
+      const r=await fetch("/api/fs/info?path="+encodeURIComponent(full)+(wantSha?"&sha256=1":""));
+      const d=await r.json();if(!d.ok)return toast("Info failed");
+      alert(e.name+"\nPath: "+d.path+"\nSize: "+fmtBytes(d.size)+" ("+d.size+" B)\nFiles: "+d.files+"\nMode: "+d.mode+(d.sha256?"\nSHA-256: "+d.sha256:""));
+    }));
     if(!e.dir){
       act.appendChild(mkBtn("⬇️","btn sec","Download",()=>location.href="/api/fs/download?path="+encodeURIComponent(full)));
       if(e.size<=524288)act.appendChild(mkBtn("📝","btn sec","Edit text",()=>fmOpenEdit(full)));
@@ -697,7 +791,20 @@ $("fmEditSave").onclick=async()=>{
   const res=await fetch("/api/fs/write",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:fmEditTarget,content:$("fmEditArea").value})});
   const d=await res.json();toast(d.ok?"Saved!":"Save failed");if(d.ok)fmLoad(fmActive,fmPanes[fmActive].cur);
 };
-$("fmTaskCancelBtn").onclick=async()=>{await fetch("/api/fs/task/cancel",{method:"POST"});toast("Cancelling...");};
+let fmActiveXhr=null;
+$("fmTaskCancelBtn").onclick=async()=>{
+  if(fmActiveXhr){fmActiveXhr.abort();fmActiveXhr=null;toast("Upload cancelled");$("fmTaskCard").classList.add("hidden");return;}
+  await fetch("/api/fs/task/cancel",{method:"POST"});toast("Cancelling...");
+};
+$("fmBackupSavesBtn").onclick=async()=>{
+  const usb=(fmRootsInfo.find(x=>x.path.startsWith("/mnt/usb"))||{}).path;
+  if(!usb)return toast("No USB drive detected");
+  const dest=usb+"/ps5_savedata_backup";
+  if(!confirm("Backup all /user/home/*/savedata to "+dest+"?"))return;
+  const r=await fetch("/api/fs/backup_saves",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({dest})});
+  const d=await r.json();if(!d.ok)return toast(d.message||"Backup failed");
+  fmStartTaskPoll();
+};
 $("fmRefreshDrivesBtn").onclick=()=>{fmLoad(0,fmPanes[0].cur);if(fmDual)fmLoad(1,fmPanes[1].cur);};
 $("fmDualBtn").onclick=()=>{
   fmDual=!fmDual;
@@ -757,12 +864,38 @@ for(const p of [0,1]){
     const r=await fetch("/api/fs/mkdir",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:fmJoin(fmPanes[p].cur,n)})});
     const d=await r.json();toast(d.ok?"Created":(d.message||"Failed"));fmLoad(p,fmPanes[p].cur);
   };
+  $("fmTouch"+p).onclick=async()=>{
+    fmSetActive(p);
+    const n=prompt("New file name (e.g. notes.txt):");if(!n)return;
+    const fp=fmJoin(fmPanes[p].cur,n);
+    const r=await fetch("/api/fs/write",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:fp,content:""})});
+    const d=await r.json();toast(d.ok?"Created":(d.message||"Failed"));
+    if(d.ok){await fmLoad(p,fmPanes[p].cur);fmOpenEdit(fp);}
+  };
   $("fmUpFile"+p).onclick=()=>{fmSetActive(p);$("fmFileInput"+p).click();};
   const doUpload=async(files)=>{
-    for(const f of files){
-      toast("Uploading "+f.name+" to "+fmPanes[p].cur+"...");
-      await fetch("/api/fs/upload?dir="+encodeURIComponent(fmPanes[p].cur)+"&name="+encodeURIComponent(f.name),{method:"POST",body:f});
+    $("fmTaskCard").classList.remove("hidden");
+    for(let idx=0;idx<files.length;idx++){
+      const f=files[idx];
+      await new Promise((resolve)=>{
+        const xhr=new XMLHttpRequest();fmActiveXhr=xhr;const t0=Date.now();
+        xhr.open("POST","/api/fs/upload?dir="+encodeURIComponent(fmPanes[p].cur)+"&name="+encodeURIComponent(f.name));
+        xhr.upload.onprogress=e=>{
+          if(e.lengthComputable){
+            const pct=(e.loaded*100/e.total).toFixed(1);
+            const spd=fmtBytes(e.loaded/Math.max(.1,(Date.now()-t0)/1000))+"/s";
+            $("fmTaskTitle").textContent="UPLOAD ("+(idx+1)+"/"+files.length+")";
+            $("fmTaskBar").style.width=pct+"%";
+            $("fmTaskStat").textContent=`${pct}% • ${fmtBytes(e.loaded)} / ${fmtBytes(e.total)} • ${spd} • ${f.name}`;
+          }
+        };
+        xhr.onload=()=>{fmActiveXhr=null;resolve();};
+        xhr.onerror=()=>{fmActiveXhr=null;resolve();};
+        xhr.onabort=()=>{fmActiveXhr=null;resolve();};
+        xhr.send(f);
+      });
     }
+    $("fmTaskCard").classList.add("hidden");
     toast("Upload complete");fmLoad(p,fmPanes[p].cur);
   };
   $("fmFileInput"+p).onchange=e=>doUpload(e.target.files);
@@ -770,6 +903,64 @@ for(const p of [0,1]){
   pane.ondragleave=()=>pane.classList.remove("dropover");
   pane.ondrop=e=>{e.preventDefault();pane.classList.remove("dropover");if(e.dataTransfer.files.length)doUpload(e.dataTransfer.files);};
 }
+
+async function toolsLoad(){
+  const r=await fetch("/api/tools/status");const d=await r.json();if(!d.ok)return;
+  const pl=$("pluginList");pl.innerHTML="";
+  if(!d.plugins.length)pl.innerHTML='<div class="sub">No plugins found</div>';
+  for(const x of d.plugins){
+    const el=document.createElement("div");el.className="item";
+    el.innerHTML=`<div><div class="name">🔌 ${x.name||x.id}</div><div class="meta">${x.id} • ${x.running?"Running":"Stopped"}</div></div>`;
+    const b=document.createElement("button");b.className=x.running?"btn danger":"btn";b.style.cssText="padding:6px 11px;font-size:12px";
+    b.textContent=x.running?"Stop":"Start";
+    b.onclick=async()=>{
+      const rr=await fetch("/api/tools/plugin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:x.id,action:x.running?"stop":"start"})});
+      const dd=await rr.json();toast(dd.ok?"Done":(dd.message||"Failed"));toolsLoad();
+    };
+    el.appendChild(b);pl.appendChild(el);
+  }
+  const py=$("payloadList");py.innerHTML="";
+  if(!d.payloads.length)py.innerHTML='<div class="sub">No .elf payloads in /data/OnionHEN/payloads or /data/payloads</div>';
+  for(const p of d.payloads){
+    const el=document.createElement("div");el.className="item";
+    el.innerHTML=`<div><div class="name">🚀 ${p.name}</div><div class="meta">${p.path}</div></div>`;
+    const b=document.createElement("button");b.className="btn";b.style.cssText="padding:6px 11px;font-size:12px";b.textContent="Launch";
+    b.onclick=async()=>{
+      const rr=await fetch("/api/tools/payload",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:p.path})});
+      const dd=await rr.json();toast(dd.ok?("Launched PID "+dd.pid):(dd.message||"Failed"));
+    };
+    el.appendChild(b);py.appendChild(el);
+  }
+}
+$("toolsRefreshBtn").onclick=toolsLoad;
+
+let logRaw="",logTm=null;
+function logRender(){
+  const q=($("logFilter").value||"").toLowerCase();
+  const txt=q?logRaw.split("\n").filter(l=>l.toLowerCase().includes(q)).join("\n"):logRaw;
+  $("logView").value=txt;
+  $("logView").scrollTop=$("logView").scrollHeight;
+}
+async function logsLoadTail(){
+  const p=$("logSel").value;if(!p)return;
+  const r=await fetch("/api/logs/tail?path="+encodeURIComponent(p));const d=await r.json();
+  if(d.ok){logRaw=d.content||"";logRender();}
+}
+async function logsLoadList(){
+  const r=await fetch("/api/logs/list");const d=await r.json();if(!d.ok)return;
+  const sel=$("logSel"),prev=sel.value;sel.innerHTML="";
+  for(const l of d.logs){const o=document.createElement("option");o.value=l.path;o.textContent=l.path+" ("+fmtBytes(l.size)+")";sel.appendChild(o);}
+  if(prev&&[...sel.options].some(o=>o.value===prev))sel.value=prev;
+  logsLoadTail();
+}
+$("logSel").onchange=logsLoadTail;
+$("logRefreshBtn").onclick=logsLoadTail;
+$("logFilter").oninput=logRender;
+$("logDlBtn").onclick=()=>{const p=$("logSel").value;if(p)location.href="/api/fs/download?path="+encodeURIComponent(p);};
+$("logAuto").onchange=()=>{
+  if(logTm){clearInterval(logTm);logTm=null;}
+  if($("logAuto").checked)logTm=setInterval(logsLoadTail,2000);
+};
 
 applyPrefs();refresh();
 </script>
@@ -1622,6 +1813,203 @@ void handle_info(int fd) {
   send_json(fd, 200, json);
 }
 
+// Compact self-contained SHA-256 for verifying large PKGs/files on PS5.
+struct Sha256 {
+  uint32_t s[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+                   0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
+  uint64_t total = 0;
+  uint8_t buf[64] = {};
+  size_t len = 0;
+
+  static uint32_t rotr(uint32_t x, uint32_t n) { return (x >> n) | (x << (32 - n)); }
+
+  void block(const uint8_t *p) {
+    static constexpr uint32_t K[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
+    uint32_t w[64];
+    for (int i = 0; i < 16; ++i)
+      w[i] = (uint32_t(p[i * 4]) << 24) | (uint32_t(p[i * 4 + 1]) << 16) |
+             (uint32_t(p[i * 4 + 2]) << 8) | uint32_t(p[i * 4 + 3]);
+    for (int i = 16; i < 64; ++i) {
+      const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+      const uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    uint32_t a = s[0], b = s[1], c = s[2], d = s[3], e = s[4], f = s[5], g = s[6], h = s[7];
+    for (int i = 0; i < 64; ++i) {
+      const uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const uint32_t ch = (e & f) ^ ((~e) & g);
+      const uint32_t t1 = h + S1 + ch + K[i] + w[i];
+      const uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+      const uint32_t t2 = S0 + maj;
+      h = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    }
+    s[0] += a; s[1] += b; s[2] += c; s[3] += d;
+    s[4] += e; s[5] += f; s[6] += g; s[7] += h;
+  }
+
+  void update(const uint8_t *data, size_t n) {
+    total += n;
+    while (n > 0) {
+      const size_t take = std::min(n, 64 - len);
+      std::memcpy(buf + len, data, take);
+      len += take;
+      data += take;
+      n -= take;
+      if (len == 64) {
+        block(buf);
+        len = 0;
+      }
+    }
+  }
+
+  std::string finish() {
+    const uint64_t bits = total * 8;
+    const uint8_t pad = 0x80;
+    update(&pad, 1);
+    const uint8_t zero = 0;
+    while (len != 56)
+      update(&zero, 1);
+    uint8_t lbuf[8];
+    for (int i = 0; i < 8; ++i)
+      lbuf[i] = static_cast<uint8_t>(bits >> ((7 - i) * 8));
+    update(lbuf, 8);
+    char hex[65];
+    for (int i = 0; i < 8; ++i)
+      std::snprintf(hex + i * 8, 9, "%08x", s[i]);
+    hex[64] = '\0';
+    return std::string(hex);
+  }
+};
+
+bool sha256_file_hex(const std::string &path, std::string &out_hex) {
+  const int fd = ::open(path.c_str(), O_RDONLY);
+  if (fd < 0)
+    return false;
+  (void)posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+  Sha256 ctx;
+  std::vector<uint8_t> buf(kCopyBufBytes);
+  off_t off = 0;
+  for (;;) {
+    const ssize_t n = ::read(fd, buf.data(), buf.size());
+    if (n == 0)
+      break;
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      ::close(fd);
+      return false;
+    }
+    ctx.update(buf.data(), static_cast<size_t>(n));
+    (void)posix_fadvise(fd, off, static_cast<off_t>(n), POSIX_FADV_DONTNEED);
+    off += static_cast<off_t>(n);
+  }
+  ::close(fd);
+  out_hex = ctx.finish();
+  return true;
+}
+
+void mkdirs_for_parent(const std::string &file_path) {
+  for (size_t i = 1; i < file_path.size(); ++i) {
+    if (file_path[i] == '/')
+      (void)::mkdir(file_path.substr(0, i).c_str(), 0777);
+  }
+}
+
+bool unzip_archive(const std::string &zip_path_in, const std::string &dest_dir,
+                   int &out_files, std::string &err) {
+  out_files = 0;
+  mz_zip_archive za{};
+  if (!mz_zip_reader_init_file(&za, zip_path_in.c_str(), 0)) {
+    err = "Cannot open ZIP archive";
+    return false;
+  }
+  (void)::mkdir(dest_dir.c_str(), 0777);
+  const mz_uint num = mz_zip_reader_get_num_files(&za);
+  bool ok = true;
+  for (mz_uint i = 0; i < num; ++i) {
+    mz_zip_archive_file_stat st{};
+    if (!mz_zip_reader_file_stat(&za, i, &st))
+      continue;
+    std::string rel = st.m_filename;
+    while (!rel.empty() && rel.front() == '/')
+      rel.erase(rel.begin());
+    if (rel.empty() || rel.find("..") != std::string::npos)
+      continue;
+    const std::string full =
+        (dest_dir == "/" ? "/" : dest_dir + "/") + rel;
+    if (mz_zip_reader_is_file_a_directory(&za, i)) {
+      mkdirs_for_parent(full + "/x");
+      (void)::mkdir(full.c_str(), 0777);
+      continue;
+    }
+    mkdirs_for_parent(full);
+    if (!mz_zip_reader_extract_to_file(&za, i, full.c_str(), 0)) {
+      err = "Extract failed: " + rel;
+      ok = false;
+      break;
+    }
+    out_files++;
+  }
+  mz_zip_reader_end(&za);
+  return ok;
+}
+
+bool zip_add_recursive(mz_zip_archive &za, const std::string &src,
+                       const std::string &rel_base) {
+  struct stat st {};
+  if (::lstat(src.c_str(), &st) != 0)
+    return false;
+  if (S_ISDIR(st.st_mode)) {
+    DIR *d = ::opendir(src.c_str());
+    if (!d)
+      return false;
+    bool ok = true;
+    struct dirent *de = nullptr;
+    while ((de = ::readdir(d)) != nullptr) {
+      if (std::strcmp(de->d_name, ".") == 0 || std::strcmp(de->d_name, "..") == 0)
+        continue;
+      const std::string sp = (src == "/" ? "/" : src + "/") + de->d_name;
+      const std::string rp = rel_base.empty() ? de->d_name : (rel_base + "/" + de->d_name);
+      if (!zip_add_recursive(za, sp, rp)) {
+        ok = false;
+        break;
+      }
+    }
+    ::closedir(d);
+    return ok;
+  }
+  return mz_zip_writer_add_file(&za, rel_base.c_str(), src.c_str(), nullptr, 0,
+                                MZ_DEFAULT_COMPRESSION) != 0;
+}
+
+bool zip_create_archive(const std::string &src, const std::string &dst_zip,
+                        std::string &err) {
+  mz_zip_archive za{};
+  if (!mz_zip_writer_init_file(&za, dst_zip.c_str(), 0)) {
+    err = "Cannot create ZIP file";
+    return false;
+  }
+  const size_t sl = src.find_last_of('/');
+  const std::string base = sl == std::string::npos ? src : src.substr(sl + 1);
+  const bool ok = zip_add_recursive(za, src, base) &&
+                  mz_zip_writer_finalize_archive(&za);
+  mz_zip_writer_end(&za);
+  if (!ok) {
+    (void)::unlink(dst_zip.c_str());
+    err = "ZIP compression failed";
+  }
+  return ok;
+}
+
 void handle_fs_list(int fd, std::string dir_path) {
   if (dir_path.empty())
     dir_path = "/data";
@@ -1904,6 +2292,138 @@ void handle_client(int fd) {
     handle_fs_read(fd, query_param(query, "path"));
     return;
   }
+  if (method == "GET" && path == "/api/fs/info") {
+    const std::string fpath = query_param(query, "path");
+    const bool want_sha = query_param(query, "sha256") == "1";
+    if (!is_safe_abs_path(fpath)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
+      return;
+    }
+    struct stat st {};
+    if (::lstat(fpath.c_str(), &st) != 0) {
+      send_json(fd, 404, "{\"ok\":false,\"message\":\"Not found\"}");
+      return;
+    }
+    const bool is_dir = S_ISDIR(st.st_mode);
+    uint64_t sz = is_dir ? 0 : static_cast<uint64_t>(st.st_size);
+    uint64_t files = is_dir ? 0 : 1;
+    if (is_dir)
+      scan_size_recursive(fpath, sz, files);
+    std::string sha;
+    if (want_sha && !is_dir)
+      (void)sha256_file_hex(fpath, sha);
+    char mode_buf[16];
+    std::snprintf(mode_buf, sizeof(mode_buf), "%04o",
+                  static_cast<unsigned>(st.st_mode & 07777));
+    std::string json = "{\"ok\":true,\"path\":\"" + json_escape(fpath) +
+                       "\",\"dir\":" + (is_dir ? "true" : "false") +
+                       ",\"size\":" + std::to_string(sz) +
+                       ",\"files\":" + std::to_string(files) +
+                       ",\"mtime\":" + std::to_string(static_cast<long long>(st.st_mtime)) +
+                       ",\"mode\":\"" + mode_buf +
+                       "\",\"sha256\":\"" + sha + "\"}";
+    send_json(fd, 200, json);
+    return;
+  }
+  if (method == "GET" && path == "/api/logs/list") {
+    std::vector<std::string> logs;
+    const char *dirs[] = {"/data/OnionHEN/logs", "/data/OnionHEN"};
+    for (const char *ld : dirs) {
+      DIR *d = ::opendir(ld);
+      if (!d)
+        continue;
+      struct dirent *de = nullptr;
+      while ((de = ::readdir(d)) != nullptr) {
+        const std::string n = de->d_name;
+        if (n.size() > 4 && n.rfind(".log") == n.size() - 4)
+          logs.push_back(std::string(ld) + "/" + n);
+      }
+      ::closedir(d);
+    }
+    std::sort(logs.begin(), logs.end());
+    std::string json = "{\"ok\":true,\"logs\":[";
+    for (size_t i = 0; i < logs.size(); ++i) {
+      if (i > 0)
+        json += ",";
+      struct stat st {};
+      const uint64_t sz =
+          (::stat(logs[i].c_str(), &st) == 0) ? static_cast<uint64_t>(st.st_size) : 0;
+      json += "{\"path\":\"" + json_escape(logs[i]) + "\",\"size\":" + std::to_string(sz) + "}";
+    }
+    json += "]}";
+    send_json(fd, 200, json);
+    return;
+  }
+  if (method == "GET" && path == "/api/logs/tail") {
+    const std::string lpath = query_param(query, "path");
+    if (!is_safe_abs_path(lpath)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
+      return;
+    }
+    const int lfd = ::open(lpath.c_str(), O_RDONLY);
+    if (lfd < 0) {
+      send_json(fd, 404, "{\"ok\":false,\"message\":\"Cannot open log\"}");
+      return;
+    }
+    struct stat st {};
+    uint64_t sz = (::fstat(lfd, &st) == 0) ? static_cast<uint64_t>(st.st_size) : 0;
+    const uint64_t want = 65536;
+    if (sz > want)
+      (void)::lseek(lfd, static_cast<off_t>(sz - want), SEEK_SET);
+    std::string content;
+    char lbuf[8192];
+    for (;;) {
+      const ssize_t n = ::read(lfd, lbuf, sizeof(lbuf));
+      if (n <= 0)
+        break;
+      content.append(lbuf, static_cast<size_t>(n));
+      if (content.size() >= want)
+        break;
+    }
+    ::close(lfd);
+    send_json(fd, 200,
+              "{\"ok\":true,\"size\":" + std::to_string(sz) +
+                  ",\"content\":\"" + json_escape(content) + "\"}");
+    return;
+  }
+  if (method == "GET" && path == "/api/tools/status") {
+    const auto plugins = onion::daemon::plugins::inventory();
+    std::vector<std::string> payloads;
+    const char *pdirs[] = {"/data/OnionHEN/payloads", "/data/payloads"};
+    for (const char *pd : pdirs) {
+      DIR *d = ::opendir(pd);
+      if (!d)
+        continue;
+      struct dirent *de = nullptr;
+      while ((de = ::readdir(d)) != nullptr) {
+        const std::string n = de->d_name;
+        if (n.size() > 4 && n.rfind(".elf") == n.size() - 4)
+          payloads.push_back(std::string(pd) + "/" + n);
+      }
+      ::closedir(d);
+    }
+    std::sort(payloads.begin(), payloads.end());
+    std::string json = "{\"ok\":true,\"plugins\":[";
+    for (size_t i = 0; i < plugins.size(); ++i) {
+      if (i > 0)
+        json += ",";
+      json += "{\"id\":\"" + json_escape(plugins[i].descriptor.plugin_id) +
+              "\",\"name\":\"" + json_escape(plugins[i].descriptor.name) +
+              "\",\"running\":" + (plugins[i].running() ? "true" : "false") +
+              ",\"enabled\":" + (plugins[i].auto_start() ? "true" : "false") + "}";
+    }
+    json += "],\"payloads\":[";
+    for (size_t i = 0; i < payloads.size(); ++i) {
+      if (i > 0)
+        json += ",";
+      const size_t sl = payloads[i].find_last_of('/');
+      const std::string nm = sl == std::string::npos ? payloads[i] : payloads[i].substr(sl + 1);
+      json += "{\"path\":\"" + json_escape(payloads[i]) + "\",\"name\":\"" + json_escape(nm) + "\"}";
+    }
+    json += "]}";
+    send_json(fd, 200, json);
+    return;
+  }
   if (method == "POST" && path == "/api/fs/upload") {
     std::string dir = query_param(query, "dir");
     while (dir.size() > 1 && dir.back() == '/')
@@ -1924,18 +2444,24 @@ void handle_client(int fd) {
   if (method == "POST" && path == "/api/upload") {
     const std::string name = sanitize_pkg_name(query_param(query, "name"));
     const bool do_install = query_param(query, "install") != "0";
+    std::string target_dir = query_param(query, "dir");
+    while (target_dir.size() > 1 && target_dir.back() == '/')
+      target_dir.pop_back();
+    if (target_dir.empty() || !is_safe_abs_path(target_dir))
+      target_dir = kPkgStageDir;
+    if (target_dir == kPkgStageDir)
+      (void)mkdir(kPkgStageDir, 0777);
     if (content_len > 0) {
       struct statvfs sv {};
-      if (statvfs("/data", &sv) == 0) {
+      if (statvfs(target_dir.c_str(), &sv) == 0) {
         const uint64_t avail = static_cast<uint64_t>(sv.f_bavail) * sv.f_frsize;
         if (content_len > avail) {
-          send_json(fd, 507, "{\"ok\":false,\"message\":\"Not enough free space on /data\"}");
+          send_json(fd, 507, "{\"ok\":false,\"message\":\"Not enough free space in target drive\"}");
           return;
         }
       }
     }
-    const std::string dest = std::string(kPkgStageDir) + "/" + name;
-    (void)mkdir(kPkgStageDir, 0777);
+    const std::string dest = (target_dir == "/" ? "/" : target_dir + "/") + name;
     if (!stream_upload_to_file(fd, req, body_off, content_len, dest)) {
       send_json(fd, 500, "{\"ok\":false,\"message\":\"Upload incomplete\"}");
       return;
@@ -1946,7 +2472,7 @@ void handle_client(int fd) {
     }
     send_json(fd, 200,
               installed ? "{\"ok\":true,\"message\":\"Uploaded & install started!\"}"
-                        : "{\"ok\":true,\"message\":\"Uploaded to /data/OnionHEN/pkgs\"}");
+                        : ("{\"ok\":true,\"message\":\"Uploaded to " + json_escape(target_dir) + "\"}"));
     return;
   }
 
@@ -2248,6 +2774,122 @@ void handle_client(int fd) {
     }
     const bool ok = remove_recursive(fpath);
     send_json(fd, ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
+    return;
+  }
+  if (method == "POST" && path == "/api/fs/unzip") {
+    std::string zpath, dest;
+    if (!extract_json_string(body, "path", zpath) ||
+        !extract_json_string(body, "dest", dest) ||
+        !is_safe_abs_path(zpath) || !is_safe_abs_path(dest)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
+      return;
+    }
+    int count = 0;
+    std::string err;
+    const bool ok = unzip_archive(zpath, dest, count, err);
+    send_json(fd, ok ? 200 : 500,
+              ok ? ("{\"ok\":true,\"files\":" + std::to_string(count) + "}")
+                 : ("{\"ok\":false,\"message\":\"" + json_escape(err) + "\"}"));
+    return;
+  }
+  if (method == "POST" && path == "/api/fs/zip") {
+    std::string spath, dzip;
+    if (!extract_json_string(body, "path", spath) ||
+        !extract_json_string(body, "dest", dzip) ||
+        !is_safe_abs_path(spath) || !is_safe_abs_path(dzip)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
+      return;
+    }
+    std::string err;
+    const bool ok = zip_create_archive(spath, dzip, err);
+    send_json(fd, ok ? 200 : 500,
+              ok ? "{\"ok\":true}"
+                 : ("{\"ok\":false,\"message\":\"" + json_escape(err) + "\"}"));
+    return;
+  }
+  if (method == "POST" && path == "/api/fs/backup_saves") {
+    std::string dest_root;
+    if (!extract_json_string(body, "dest", dest_root) || !is_safe_abs_path(dest_root))
+      dest_root = "/mnt/usb0/ps5_savedata_backup";
+    std::vector<FsTaskItem> items;
+    DIR *hd = ::opendir("/user/home");
+    if (hd) {
+      struct dirent *de = nullptr;
+      while ((de = ::readdir(hd)) != nullptr) {
+        if (de->d_name[0] == '.')
+          continue;
+        const std::string sd = std::string("/user/home/") + de->d_name + "/savedata";
+        struct stat st {};
+        if (::stat(sd.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+          const std::string ud = dest_root + "/" + de->d_name;
+          mkdirs_for_parent(ud + "/x");
+          (void)::mkdir(ud.c_str(), 0777);
+          items.push_back({sd, ud + "/savedata"});
+        }
+      }
+      ::closedir(hd);
+    }
+    if (items.empty()) {
+      send_json(fd, 404, "{\"ok\":false,\"message\":\"No savedata folders found\"}");
+      return;
+    }
+    pthread_mutex_lock(&g_fs_task.mu);
+    if (g_fs_task.active) {
+      pthread_mutex_unlock(&g_fs_task.mu);
+      send_json(fd, 409, "{\"ok\":false,\"message\":\"Another transfer is already running\"}");
+      return;
+    }
+    g_fs_task.active = true;
+    g_fs_task.cancel.store(false, std::memory_order_release);
+    g_fs_task.op = "copy";
+    g_fs_task.overwrite = true;
+    g_fs_task.items = std::move(items);
+    g_fs_task.total_bytes = 0;
+    g_fs_task.done_bytes = 0;
+    g_fs_task.total_files = 0;
+    g_fs_task.done_files = 0;
+    g_fs_task.current_file.clear();
+    g_fs_task.error.clear();
+    g_fs_task.ok = true;
+    g_fs_task.start_ns = 0;
+    pthread_mutex_unlock(&g_fs_task.mu);
+    pthread_t wt{};
+    if (pthread_create(&wt, nullptr, fs_task_worker, nullptr) != 0) {
+      pthread_mutex_lock(&g_fs_task.mu);
+      g_fs_task.active = false;
+      pthread_mutex_unlock(&g_fs_task.mu);
+      send_json(fd, 500, "{\"ok\":false,\"message\":\"Failed to start backup\"}");
+      return;
+    }
+    pthread_detach(wt);
+    send_json(fd, 200, "{\"ok\":true,\"dest\":\"" + json_escape(dest_root) + "\"}");
+    return;
+  }
+  if (method == "POST" && path == "/api/tools/plugin") {
+    std::string pid_str, action;
+    if (!extract_json_string(body, "id", pid_str) ||
+        !extract_json_string(body, "action", action)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Missing id or action\"}");
+      return;
+    }
+    const auto res = (action == "stop")
+                         ? onion::daemon::plugins::stop_plugin(pid_str)
+                         : onion::daemon::plugins::start_plugin(pid_str);
+    send_json(fd, res.success ? 200 : 500,
+              res.success ? "{\"ok\":true}"
+                          : ("{\"ok\":false,\"message\":\"" + json_escape(res.error) + "\"}"));
+    return;
+  }
+  if (method == "POST" && path == "/api/tools/payload") {
+    std::string ppath;
+    if (!extract_json_string(body, "path", ppath) || !is_safe_abs_path(ppath)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid payload path\"}");
+      return;
+    }
+    const pid_t pid = elfldr_remote_onion_launch_file_get_pid(ppath.c_str(), nullptr);
+    send_json(fd, pid > 0 ? 200 : 500,
+              pid > 0 ? ("{\"ok\":true,\"pid\":" + std::to_string(pid) + "}")
+                      : "{\"ok\":false,\"message\":\"Failed to launch payload\"}");
     return;
   }
 

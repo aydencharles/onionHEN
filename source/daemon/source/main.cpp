@@ -54,6 +54,7 @@ along with this program; see the file COPYING. If not, see
 #include "sprx_plugin_manager_runtime.hpp"
 #include "startup_navigation.hpp"
 #include "welcome_toast.hpp"
+#include <onion/net.h>
 #include <onion/debug_settings_route_policy.hpp>
 #include <onion/fault_frame.h>
 #include <onion/fault_policy.h>
@@ -347,6 +348,12 @@ int main() {
   onion_notify_try_rich(welcome_toast_json.c_str(), "notify.boot.welcome");
   if (boot_settings.show_boot_thanks) {
     onion_notify_debug(/*show_watermark=*/1, "notify.boot.thanks");
+  }
+  {
+    char ip_buf[ONION_NET_IP_ADDRESS_SIZE] = {};
+    if (onion_net_get_ip_address(ip_buf, sizeof(ip_buf)) == ONION_NET_IP_OK) {
+      onion_notify(1, "Web UI & Remote PKG: http://%s:9080/", ip_buf);
+    }
   }
   LOG_INFO("StartUp thread created!! - welcome to OnionHEN");
 

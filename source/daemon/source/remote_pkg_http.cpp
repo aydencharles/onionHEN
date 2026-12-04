@@ -48,6 +48,24 @@
 
 extern "C" int sceKernelGetCpuTemperature(int *cputemp);
 extern "C" int sceKernelGetSocSensorTemperature(int sensorId, int *soctime);
+extern "C" int sceUserServiceGetForegroundUser(int *userId);
+struct WebUiLncAppParam {
+  uint32_t sz;
+  int user_id;
+  uint32_t app_opt;
+  uint64_t crash_report;
+  uint32_t check_flag;
+};
+extern "C" int sceLncUtilLaunchApp(const char *tid, const char *argv[],
+                                   WebUiLncAppParam *param);
+
+int launch_app_by_tid(const char *tid) {
+  int uid = 0;
+  if (sceUserServiceGetForegroundUser(&uid) != 0)
+    return -1;
+  WebUiLncAppParam param{sizeof(WebUiLncAppParam), uid, 0, 0, 0};
+  return sceLncUtilLaunchApp(tid, nullptr, &param);
+}
 
 namespace onion::daemon::remote_pkg_http {
 namespace {
@@ -497,7 +515,15 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
     </div>
     <div class="card">
       <h2>XML Game Patches</h2>
-      <div class="list" id="patchList"></div>
+      <div class="list" id="patchList" style="margin-bottom:14px"></div>
+      <h2>
+        <span>📁 Local Cheat Files <span class="sub">(/data/OnionHEN/cheats)</span></span>
+        <span class="row">
+          <button class="btn sec" style="padding:4px 9px;font-size:11px" id="cheatFileUpBtn">📤 Upload</button>
+          <input id="cheatFileUpIn" type="file" accept=".json,.shn,.mc4,.zip" multiple class="hidden">
+        </span>
+      </h2>
+      <div class="list" id="cheatFilesList" style="max-height:220px"></div>
     </div>
   </div>
 
@@ -591,6 +617,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
         <input type="range" id="cfgFanTemp" min="45" max="85" value="65">
       </div>
       <div class="switch"><span>Force 120Hz Output</span><input type="checkbox" id="cfg120"></div>
+      <div class="switch"><span>Unlock HFR / VRR Attributes</span><input type="checkbox" id="cfgHfrVrr"></div>
       <div class="switch"><span>Display Title IDs on Home</span><input type="checkbox" id="cfgTids"></div>
       <div class="switch"><span>Game Monitor Overlay</span><input type="checkbox" id="cfgOverlay"></div>
       <div class="switch">
@@ -862,6 +889,7 @@ $("saveCfgBtn").onclick=async()=>{
     enable_fan_speed:$("cfgFanEn").checked,
     fan_threshold:Number($("cfgFanTemp").value),
     force_120hz:$("cfg120").checked,
+    unlock_hfr_vrr:$("cfgHfrVrr").checked,
     display_tids:$("cfgTids").checked,
     overlay_enabled:$("cfgOverlay").checked,
     overlay_offset_x:Number($("cfgOvX").value),
@@ -921,6 +949,7 @@ async function refresh(){
     $("cfgFanTemp").value=d.cfg.fan_threshold||65;
     $("fanVal").textContent=$("cfgFanTemp").value;
     $("cfg120").checked=!!d.cfg.force_120hz;
+    $("cfgHfrVrr").checked=!!d.cfg.unlock_hfr_vrr;
     $("cfgTids").checked=!!d.cfg.display_tids;
     $("cfgOverlay").checked=!!d.cfg.overlay_enabled;
     $("cfgOvX").value=d.cfg.overlay_offset_x||0;$("ovXVal").textContent=$("cfgOvX").value;
@@ -2093,6 +2122,38 @@ document.querySelectorAll("#mobBar button").forEach(b=>b.onclick=()=>{
   const btn=document.querySelector(`.tab[data-tab="${t}"]`);if(btn)btn.click();
 });
 
+const origCheatsLoad=cheatsLoad;
+cheatsLoad=async function(){
+  await origCheatsLoad();
+  try{
+    const r=await fetch("/api/cheats/list");const d=await r.json();
+    const fl=$("cheatFilesList");fl.innerHTML="";
+    const arr=d.files||[];
+    if(!arr.length){fl.innerHTML='<div class="sub">No files in /data/OnionHEN/cheats</div>';return;}
+    for(const f of arr){
+      const el=document.createElement("div");el.className="item";el.style.padding="6px 10px";
+      el.innerHTML=`<div style="min-width:0;flex:1"><div class="name">${escHtml(f.name)}</div><div class="meta">${fmtBytes(f.size)}</div></div>`;
+      const act=document.createElement("div");act.className="row";
+      const hb=document.createElement("button");hb.className="btn sec";hb.style.cssText="padding:4px 8px;font-size:11px";hb.textContent="🔍";hb.onclick=()=>openHex(f.path,f.name);
+      const db=document.createElement("button");db.className="btn danger";db.style.cssText="padding:4px 8px;font-size:11px";db.textContent="🗑️";
+      db.onclick=async()=>{if(!confirm("Delete "+f.name+"?"))return;await fetch("/api/fs/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:f.path})});cheatsLoad();};
+      act.append(hb,db);el.append(act);fl.appendChild(el);
+    }
+  }catch{}
+};
+$("cheatRefreshBtn").onclick=cheatsLoad;
+$("cheatFileUpBtn").onclick=()=>$("cheatFileUpIn").click();
+$("cheatFileUpIn").onchange=async e=>{
+  const files=e.target.files;if(!files||!files.length)return;
+  for(const f of files){
+    await fetch("/api/fs/upload?dir="+encodeURIComponent("/data/OnionHEN/cheats")+"&name="+encodeURIComponent(f.name),{method:"POST",body:f});
+    if(f.name.toLowerCase().endsWith(".zip")){
+      await fetch("/api/cheats/import_file",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:"/data/OnionHEN/cheats/"+f.name})});
+    }
+  }
+  $("cheatFileUpIn").value="";toast("Uploaded "+files.length+" cheat file(s)");cheatsLoad();
+};
+
 applyPrefs();refresh().then(ovPreviewUpdate);
 </script>
 </body>
@@ -3072,6 +3133,8 @@ void handle_info(int fd) {
   json += "\"fan_threshold\":" + std::to_string(cfg.fan_threshold) + ",";
   json +=
       "\"force_120hz\":" + std::string(cfg.force_120hz ? "true" : "false") + ",";
+  json +=
+      "\"unlock_hfr_vrr\":" + std::string(cfg.unlock_hfr_vrr ? "true" : "false") + ",";
   json += "\"display_tids\":" +
           std::string(cfg.display_tids ? "true" : "false") + ",";
   json += "\"overlay_enabled\":" +
@@ -4382,10 +4445,29 @@ void handle_client(int fd) {
     return;
   }
   if (method == "GET" && path == "/api/cheats/list") {
+    std::string files_json = "[";
+    bool ffirst = true;
+    DIR *cd = ::opendir("/data/OnionHEN/cheats");
+    if (cd) {
+      struct dirent *cde = nullptr;
+      while ((cde = ::readdir(cd)) != nullptr) {
+        if (cde->d_name[0] == '.') continue;
+        const std::string fp = std::string("/data/OnionHEN/cheats/") + cde->d_name;
+        struct stat st {};
+        if (::stat(fp.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (!ffirst) files_json += ",";
+        ffirst = false;
+        files_json += "{\"name\":\"" + json_escape(cde->d_name) +
+                      "\",\"path\":\"" + json_escape(fp) +
+                      "\",\"size\":" + std::to_string(static_cast<uint64_t>(st.st_size)) + "}";
+      }
+      ::closedir(cd);
+    }
+    files_json += "]";
     std::string tid;
     int app_id = 0;
     if (!get_running_app_tid(tid, app_id)) {
-      send_json(fd, 200, "{\"ok\":true,\"running\":false}");
+      send_json(fd, 200, "{\"ok\":true,\"running\":false,\"files\":" + files_json + "}");
       return;
     }
     const int pid = get_game_pid();
@@ -4401,7 +4483,7 @@ void handle_client(int fd) {
               "{\"ok\":true,\"running\":true,\"tid\":\"" + json_escape(tid) +
                   "\",\"pid\":" + std::to_string(pid) + ",\"appid\":" +
                   std::to_string(app_id) + ",\"cheats\":" + cheats_json +
-                  ",\"patches\":" + patches_json + "}");
+                  ",\"patches\":" + patches_json + ",\"files\":" + files_json + "}");
     return;
   }
   if (method == "GET" && path == "/api/tools/status") {
@@ -4632,6 +4714,8 @@ void handle_client(int fd) {
     bool b = false;
     if (extract_json_bool(body, "force_120hz", b))
       kvs.push_back({"force_120hz", b ? "1" : "0"});
+    if (extract_json_bool(body, "unlock_hfr_vrr", b))
+      kvs.push_back({"unlock_hfr_vrr", b ? "1" : "0"});
     if (extract_json_bool(body, "display_tids", b))
       kvs.push_back({"display_tids", b ? "1" : "0"});
     if (extract_json_bool(body, "overlay_enabled", b))
@@ -5049,7 +5133,7 @@ void handle_client(int fd) {
       send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid Title ID\"}");
       return;
     }
-    const int rc = launch_app(tid.c_str());
+    const int rc = launch_app_by_tid(tid.c_str());
     send_json(fd, rc >= 0 ? 200 : 500,
               rc >= 0 ? "{\"ok\":true,\"message\":\"Launched\"}"
                       : "{\"ok\":false,\"message\":\"Launch failed\"}");

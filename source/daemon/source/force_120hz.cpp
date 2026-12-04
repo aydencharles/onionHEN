@@ -582,8 +582,6 @@ public:
     text_alloc_ = onion::rtld::SectionTailAllocator(mod.find_text_section());
   }
 
-  uintptr_t eh_base() const { return eh_base_; }
-
   uintptr_t allocate(size_t bytes) {
     const size_t aligned = (bytes + 15u) & ~15u;
     if (eh_avail_ >= aligned) {

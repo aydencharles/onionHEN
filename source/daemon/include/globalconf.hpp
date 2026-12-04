@@ -25,5 +25,3 @@ along with this program; see the file COPYING. If not, see
 // Thread-safe process store (same schema as util / shellui).
 // Readers: g_settings.snapshot().  Writers: g_settings.store / update.
 extern onion::SettingsStore g_settings;
-
-int launch_app(const char *title_id);

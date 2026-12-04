@@ -42,28 +42,11 @@ int sceSystemServiceLoadExec(const char *path, const char *arg);
 #include <sys/stat.h>
 #include <fstream>
 #include <memory>
-#include <sfo.hpp>
 #include <sstream>
 #include <onion/platform.h>
 
-// pop -Winfinite-recursion error for this func for clang
-#define MB(x) ((size_t)(x) << 20)
-#define READ_SIZE 0x1024
-
-extern int shellui_pid_for_comp;
-extern uintptr_t code_addr;
-
-
-extern "C" int launch_app(const char *title_id);
-
 void reply(int sender_socket, bool error, std::string out_var = {}) {
   onion::ipc_reply(sender_socket, BREW_UTIL_RETURN_VALUE, error, out_var);
-}
-
-// Callback function to write received data
-size_t write_callback(void *contents, size_t size, size_t nmemb, void *userp) {
-  FILE *fp = (FILE *)userp;
-  return fwrite(contents, size, nmemb, fp);
 }
 
 /* handle_ipc → ipc_handle.cpp */
@@ -82,7 +65,5 @@ static onion::IpcServer g_util_ipc_server(UTIL_IPC_SOC, handle_ipc_adapt,
 bool start_util_ipc_server() { return g_util_ipc_server.start(); }
 
 void restart_util_ipc_server() { g_util_ipc_server.restart(); }
-
-void stop_util_ipc_server() { g_util_ipc_server.stop(); }
 
 bool util_ipc_is_listening() { return g_util_ipc_server.is_listening(); }

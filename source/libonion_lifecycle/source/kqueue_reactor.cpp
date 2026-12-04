@@ -147,11 +147,6 @@ void KqueueReactor::stop() noexcept {
   started_ = false;
 }
 
-bool KqueueReactor::on_reactor_thread() const noexcept {
-  return thread_id_valid_.load(std::memory_order_acquire) &&
-         pthread_equal(pthread_self(), thread_);
-}
-
 void KqueueReactor::wake() noexcept {
   std::lock_guard<std::mutex> lock(state_mutex_);
   if (wake_write_ >= 0) {
@@ -257,25 +252,6 @@ bool KqueueReactor::set_read_watch(int fd, ReadCallback callback,
     return false;
   }
   reads_[fd] = ReadEntry{callback, context, true};
-  return true;
-}
-
-bool KqueueReactor::set_read_watch_enabled(int fd, bool enabled) noexcept {
-  std::lock_guard<std::mutex> lock(state_mutex_);
-  if (kq_ < 0) {
-    return false;
-  }
-  const auto it = reads_.find(fd);
-  if (it == reads_.end()) {
-    return false;
-  }
-  struct kevent ev {};
-  EV_SET(&ev, static_cast<uintptr_t>(fd), EVFILT_READ,
-         enabled ? EV_ENABLE : EV_DISABLE, 0, 0, nullptr);
-  if (kevent(kq_, &ev, 1, nullptr, 0, nullptr) != 0) {
-    return false;
-  }
-  it->second.enabled = enabled;
   return true;
 }
 

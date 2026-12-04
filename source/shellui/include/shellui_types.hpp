@@ -11,13 +11,6 @@
 #include <onion/settings.hpp>
 #include <onion/payload_config.h>
 
-#define MAX_LINE 256
-#define MAX_PAIRS 100
-
-#define SCE_LNC_UTIL_ERROR_ALREADY_RUNNING 0x8094000c
-#define SCE_LNC_UTIL_ERROR_ALREADY_RUNNING_KILL_NEEDED 0x80940010
-#define SCE_LNC_UTIL_ERROR_ALREADY_RUNNING_SUSPEND_NEEDED 0x80940011
-
 #define SCE_REGMGR_ENT_KEY_DEVENV_TOOL_SHELLUI_disp_titleid 2013448470
 #define SCE_REGMGR_INT_SIZE 4
 #define SCE_REGMGR_ERROR_PRM_REGID 0x800D0203
@@ -60,16 +53,6 @@ struct GamePadData {
   float AnalogRightY = 0.0f;
 };
 
-typedef struct {
-    char key[MAX_LINE];
-    char value[MAX_LINE];
-} KeyValue;
-
-typedef struct IniParser_t {
-    KeyValue pairs[MAX_PAIRS];
-    int count = 0;
-} IniParser;
-
 enum RemoveWidget {
     REMOVE_GPU_OVERLAY,
     REMOVE_CPU_OVERLAY,
@@ -78,16 +61,6 @@ enum RemoveWidget {
     REMOVE_FAN_OVERLAY,
     REMOVE_FPS_OVERLAY,
     REMOVE_ALL_OVERLAYS,
-};
-
-enum CreateWidget {
-    CREATE_GPU_OVERLAY,
-    CREATE_CPU_OVERLAY,
-    CREATE_RAM_OVERLAY,
-    CREATE_IP_OVERLAY,
-    CREATE_FAN_OVERLAY,
-    CREATE_FPS_OVERLAY,
-    CREATE_ALL_OVERLAYS,
 };
 
 struct WidgetConfig {
@@ -99,7 +72,6 @@ struct WidgetConfig {
 };
 
 void RemoveGameWidget(RemoveWidget widget);
-bool CreateGameWidget(CreateWidget widget);
 
 struct LaunchAppParam
 {

@@ -60,9 +60,6 @@ int ipc_network_accept(int socket_fd);
 /** Connect to an AF_UNIX socket at @path. Returns fd >= 0, or -1. */
 int ipc_unix_connect(const char *path);
 
-/** Single recv (may be short). Prefer ipc_network_recv_full for frames. */
-int ipc_network_recv(int socket_fd, void *buffer, int32_t size);
-
 /**
  * Read exactly `size` bytes (loop on short reads / EINTR).
  * Returns size on success, 0 on clean EOF before any data, 0 < n < size on
@@ -73,7 +70,6 @@ int ipc_network_recv_full(int socket_fd, void *buffer, int32_t size);
 /** Send exactly `size` bytes (loop on short writes / EINTR). */
 int ipc_network_send_full(int socket_fd, const void *buffer, int32_t size);
 
-int ipc_network_send(int socket_fd, void *buffer, int32_t size);
 int ipc_network_close(int socket_fd);
 
 /** Send a 24-byte unified wire header followed by `payload` bytes. */

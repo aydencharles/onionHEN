@@ -46,7 +46,6 @@ along with this program; see the file COPYING. If not, see
 #include "daemon_housekeeping.hpp"
 #include "globalconf.hpp"
 #include "force_120hz.hpp"
-#include "launcher.hpp"
 #include "ipc.hpp"
 #include "plugin_ipc_server.hpp"
 #include "plugin_manager_runtime.hpp"
@@ -60,13 +59,6 @@ along with this program; see the file COPYING. If not, see
 #include <onion/fault_policy.h>
 #include <onion/notify.h>
 #include <onion/ready.h>
-
-#ifndef MSG_NOSIGNAL
-#define MSG_NOSIGNAL 0x20000 /* do not generate SIGPIPE on EOF. */
-#endif
-pthread_t cheat_thr = nullptr;
-
-#define PAD_BUTTON_OPTIONS	0x00000008
 
 // Structure definitions
 typedef struct {
@@ -100,48 +92,22 @@ extern "C" {
     int sceKernelSendNotificationRequest(int32_t device,
         OrbisNotificationRequest *req,
         size_t size, int32_t blocking);
-    int sceUserServiceGetUserName(const int userId, char *userName, const size_t size);
-    uint64_t sceKernelGetProcessTime();
-    int sceSystemServiceGetAppId(const char *title_id);
     int sceSystemServiceGetAppIdOfRunningBigApp(void);
-    int scePadSetProcessPrivilege(int priv);
-
-    int sceUserServiceGetForegroundUser(int *userId);
-    int sceLncUtilLaunchApp(const char *tid, const char *argv[], LncAppParam *param);
-    uint32_t _sceApplicationGetAppId(int pid, uint32_t *appId);
-    uint32_t sceLncUtilKillApp(uint32_t appId);
-    int sceSysmoduleLoadModuleInternal(int id);
     int sceNetCtlInit();
     int sceUserServiceInitialize(const int *);
-    int sceKernelDlsym(uint32_t lib, const char *name, void **fun);
-    int scePadClose(int handle);
-    int sceSystemStateMgrEnterStandby(void);
     int sceKernelMprotect(void *addr, size_t len, int prot);
-    ssize_t _read(int, void *, size_t);
     int sceKernelGetProcessName(int pid, char *name);
     int sceKernelGetAppInfo(int pid, app_info_t *info);
-    void free(void *);
-
 
     // PayloadAPI definitions
     #include <ps5/payload.h>
-    
-    int sceNotificationSend(int userId, bool isLogged, const char* payload);
 
+    int sceNotificationSend(int userId, bool isLogged, const char* payload);
 }
 
-// Global variables
-uint64_t p_syscall = 0;
-char _end[1] = {};
-int fd = -1;
 static constexpr auto DEFAULT_PRIORITY = 256;
 
-// Function declarations
-int launch_app(const char *title_id);
-void sig_handler(int signo);
-int elfldr_raise_privileges(pid_t pid);
-extern void makenewapp();
-// fifo_and_dumper_thread / get_ip_address / ipc_loop / is_handler_enabled: daemon_ops.hpp
+static void sig_handler(int signo);
 
 namespace {
 
@@ -195,44 +161,7 @@ bool start_daemon_services() {
 
 } // namespace
 
-int launch_app(const char *titleId) {
-    int id = 0;
-
-    uint32_t res = sceUserServiceGetForegroundUser(&id);
-    if (res != 0) {
-        LOG_ERROR("sceUserServiceGetForegroundUser failed: 0x%x", res);
-        return res;
-    }
-    LOG_DEBUG("[LA] user id %u", id);
-
-    // the thread will clean this up
-    Flag flag = Flag_None;
-    LncAppParam param{sizeof(LncAppParam), id, 0, 0, flag};
-
-    LOG_DEBUG("calling sceLncUtilLaunchApp");
-    int err = sceLncUtilLaunchApp(titleId, nullptr, &param);
-    LOG_DEBUG("sceLncUtilLaunchApp returned 0x%x", (uint32_t)err);
-    if (err >= 0) {
-        return err;
-    }
-    
-    switch ((uint32_t)err) {
-    case SCE_LNC_UTIL_ERROR_ALREADY_RUNNING:
-        LOG_WARN("app %s is already running", titleId);
-        break;
-    case SCE_LNC_ERROR_APP_NOT_FOUND:
-        LOG_ERROR("app %s not found", titleId);
-        onion_notify(true, "notify.app.not_found", titleId);
-        break;
-    default:
-        LOG_ERROR("[LA] unknown error 0x%x", (uint32_t)err);
-        // onion_notify(true, "unknown error 0x%llx", (uint32_t)err);
-        break;
-    }
-    return err;
-}
-
-void sig_handler(int signo) {
+static void sig_handler(int signo) {
     /* Disarm immediately so disabled or re-entrant faults never return to the
      * faulting instruction (which would spin forever on SIGSEGV/SIGBUS/SIGILL). */
     if (!is_handler_enabled.exchange(false, std::memory_order_acq_rel)) {
@@ -245,8 +174,6 @@ void sig_handler(int signo) {
     onion_notify_emergency(1, "notify.crash.main");
     _exit(onion_fault_exit_code(signo));
 }
-
-bool is_800 = false;
 
 /** Initializes the daemon, starts its workers, and publishes readiness. */
 int main() {
@@ -290,7 +217,6 @@ int main() {
   LOG_INFO("=========== starting OnionHEN (0x%X) ... ===========", fw_ver);
   (void)sceKernelMprotect(&buz[0], 100, 0x7); // probe mprotect / kstuff state
   const bool toolbox_only = (fw_ver >= 0x10000);
-  is_800 = (fw_ver >= 0x800);
   onion::daemon::force_120hz::init(static_cast<uint32_t>(fw_ver),
                                    g_settings.snapshot().unlock_hfr_vrr);
 

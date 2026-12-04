@@ -132,25 +132,6 @@ bool compare_exchange_patch(uintptr_t address,
 
 } // namespace
 
-void ReadMemory(uint64_t address, void *buffer, int length) {
-  memcpy(buffer, reinterpret_cast<void *>(address), length);
-}
-
-void WriteMemory(uint64_t address, void *buffer, int length) {
-  memcpy(reinterpret_cast<void *>(address), buffer, length);
-}
-
-void PatchInJump(uint64_t address, void *destination) {
-  if (!address || !destination) {
-    return;
-  }
-  (void)DetourFunction(address, destination);
-}
-
-bool PrepareDetour(uint64_t address, void *destination, DetourHandle *handle) {
-  return PrepareDetour(address, destination, handle, true);
-}
-
 bool PrepareDetour(uint64_t address, void *destination, DetourHandle *handle,
                    bool log_failure) {
   if (!address || !destination || !handle) {
@@ -228,10 +209,6 @@ bool PrepareDetour(uint64_t address, void *destination, DetourHandle *handle,
   return true;
 }
 
-bool CommitDetour(DetourHandle *handle) {
-  return CommitDetour(handle, true);
-}
-
 bool CommitDetour(DetourHandle *handle, bool log_failure) {
   if (!handle || !handle->prepared || handle->committed) {
     return false;
@@ -299,18 +276,6 @@ bool RevertDetour(DetourHandle *handle, bool log_failure) {
   return true;
 }
 
-bool InstallDetour(uint64_t address, void *destination,
-                   void **original_storage) {
-  return InstallDetourWithHandle(address, destination, original_storage,
-                                 nullptr, true);
-}
-
-bool InstallDetour(uint64_t address, void *destination,
-                   void **original_storage, bool log_failure) {
-  return InstallDetourWithHandle(address, destination, original_storage,
-                                 nullptr, log_failure);
-}
-
 bool InstallDetourWithHandle(uint64_t address, void *destination,
                              void **original_storage, DetourHandle *out_handle,
                              bool log_failure) {
@@ -338,14 +303,6 @@ bool InstallDetourWithHandle(uint64_t address, void *destination,
     *out_handle = handle;
   }
   return true;
-}
-
-void *DetourFunction(uint64_t address, void *destination) {
-  return DetourFunctionWithHandle(address, destination, nullptr, true);
-}
-
-void *DetourFunction(uint64_t address, void *destination, bool log_failure) {
-  return DetourFunctionWithHandle(address, destination, nullptr, log_failure);
 }
 
 void *DetourFunctionWithHandle(uint64_t address, void *destination,

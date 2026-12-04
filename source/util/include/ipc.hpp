@@ -22,7 +22,6 @@ along with this program; see the file COPYING. If not, see
 extern bool show_notification;
 bool start_util_ipc_server();
 void restart_util_ipc_server();
-void stop_util_ipc_server();
 bool util_ipc_is_listening();
 #ifdef __cplusplus
 #define restrict // Define restrict as empty for C++

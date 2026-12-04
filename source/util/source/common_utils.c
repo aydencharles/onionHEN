@@ -15,30 +15,7 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include "common_utils.h"
-#include <signal.h>
-#include <unistd.h>
-#include <sys/signal.h>
-#include <sys/stat.h>
-#include <libgen.h>
-#include <ps5/klog.h>
-#include <onion/platform.h>
-#include <onion/proc_query.h>
 #include <onion/payload.h>
-
-typedef struct app_info {
-  uint32_t app_id;
-  uint64_t unknown1;
-  uint32_t app_type;
-  char     title_id[10];
-  char     unknown2[0x3c];
-} app_info_t;
-
-int launch_app(const char *titleId);
-int sceSystemServiceGetAppId(const char *title_id);
-void free(void *ptr);
-void *malloc(size_t size);
-int sceKernelGetProcessName(int pid, char *name);
-int sceKernelGetAppInfo(int pid, app_info_t *title);
 
 /*
  * Thin wrapper over the shared helper; returns 0 when the console has a
@@ -50,46 +27,6 @@ int get_ip_address(char *ip_address, size_t size)
 	return status == ONION_NET_IP_OK ? 0 : -1;
 }
 
-
-
-
-
-bool copy_file(const char *source, const char *destination)
-{
-
-    FILE *src = fopen(source, "rb");
-    if (src == NULL)
-    {
-        onion_notify(false, "notify.fs.copy_file", source);
-        LOG_ERROR("copy_file failed for %s", source);
-        return false;
-    }
-
-    FILE *dest = fopen(destination, "wb");
-    if (dest == NULL)
-    {
-        onion_notify(false, "notify.fs.copy_file", destination);
-        LOG_ERROR("copy_file failed for %s", destination);
-        fclose(src);
-        return false;
-    }
-
-    char buffer[1024];
-    size_t bytes = 0;
-
-    while ((bytes = fread(buffer, 1, sizeof(buffer), src)) > 0)
-    {
-        fwrite(buffer, 1, bytes, dest);
-    }
-
-    fclose(src);
-    fclose(dest);
-
-    return true;
-}
-
-
-
 bool load_payload(const char *path) {
   /* Payload .elf only — .plugin packages removed. */
   return onion_payload_load(path, /*filename=*/NULL);
@@ -97,48 +34,4 @@ bool load_payload(const char *path) {
 
 bool load_payload_with_key(const char *path, const char *key) {
   return onion_payload_load_with_key(path, /*filename=*/NULL, key);
-}
-
-int launch_app(const char *titleId)
-{
-	int id = 0;
-
-	uint32_t res = sceUserServiceGetForegroundUser(&id);
-	if (res != 0)
-	{
-		LOG_ERROR("sceUserServiceGetForegroundUser failed: 0x%x", res);
-		return res;
-	}
-	LOG_DEBUG("[LA] user id %u", id);
-
-    LncAppParam param;
-	param.sz = sizeof(LncAppParam);
-	param.user_id = id;
-	param.app_opt = 0;
-	param.crash_report = 0;
-	param.check_flag = Flag_None;
-
-
-	LOG_DEBUG("calling sceLncUtilLaunchApp");
-	int err = sceLncUtilLaunchApp(titleId, NULL, &param);
-	LOG_DEBUG("sceLncUtilLaunchApp returned 0x%x", (uint32_t)err);
-	if (err >= 0)
-	{
-		return err;
-	}
-	switch ((uint32_t)err)
-	{
-	case SCE_LNC_UTIL_ERROR_ALREADY_RUNNING:
-		LOG_WARN("app %s is already running", titleId);
-		break;
-	case SCE_LNC_ERROR_APP_NOT_FOUND:
-		LOG_ERROR("app %s not found", titleId);
-		onion_notify(true, "notify.app.not_found", titleId);
-		break;
-	default:
-		LOG_ERROR("[LA] unknown error 0x%x", (uint32_t)err);
-		// onion_notify(true, "unknown error 0x%llx", (uint32_t)err);
-		break;
-	}
-	return err;
 }

@@ -384,12 +384,6 @@ int ipc_unix_connect(const char *path) {
   return soc;
 }
 
-int ipc_network_recv(int socket_fd, void *buffer, int32_t size) {
-  int n = static_cast<int>(recv(socket_fd, buffer, static_cast<size_t>(size), 0));
-  LOG_DEBUG("got %i bytes", n);
-  return n;
-}
-
 int ipc_network_recv_full(int socket_fd, void *buffer, int32_t size) {
   if (!buffer || size <= 0) {
     return -1;
@@ -414,11 +408,6 @@ int ipc_network_recv_full(int socket_fd, void *buffer, int32_t size) {
   }
   LOG_TRACE("got %i bytes (full frame)", got);
   return got;
-}
-
-int ipc_network_send(int socket_fd, void *buffer, int32_t size) {
-  return static_cast<int>(
-      send(socket_fd, buffer, static_cast<size_t>(size), MSG_NOSIGNAL));
 }
 
 int ipc_network_send_full(int socket_fd, const void *buffer, int32_t size) {

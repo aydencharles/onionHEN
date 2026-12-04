@@ -55,8 +55,6 @@ public:
     return running_.load(std::memory_order_acquire);
   }
 
-  bool on_reactor_thread() const noexcept;
-
   /** Enqueue an async callback to run on the reactor thread and wake kevent. */
   bool post(TaskCallback callback, void *context = nullptr) noexcept;
 
@@ -76,9 +74,6 @@ public:
   /** Register or update an EVFILT_READ watch on an open descriptor. */
   bool set_read_watch(int fd, ReadCallback callback,
                       void *context = nullptr) noexcept;
-
-  /** Enable or disable an existing EVFILT_READ watch without removing it. */
-  bool set_read_watch_enabled(int fd, bool enabled) noexcept;
 
   /** Remove an EVFILT_READ watch (caller retains ownership of `fd`). */
   void remove_read_watch(int fd) noexcept;

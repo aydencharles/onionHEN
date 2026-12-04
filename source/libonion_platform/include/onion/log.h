@@ -170,9 +170,6 @@ void onion_log_write(onion_log_level level, const char *fmt, ...)
 void onion_log_emergency(const char *fmt, ...)
     __attribute__((format(printf, 1, 2)));
 
-/** Close the file sink. */
-void onion_log_shutdown(void);
-
 /*
  * The compile-time test comes first and is a constant expression, so for a
  * disabled level the whole statement — including the arguments — is discarded

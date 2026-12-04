@@ -41,10 +41,6 @@ along with this program; see the file COPYING. If not, see
 
 // Logging: the shared LOG_* macros from <onion/log.h>, included above.
 
-// Optional: host may install a notify sink (e.g. shellui bubble). Default: none.
-using OnionIpcNotifyFn = void (*)(const char *text);
-void onion_ipc_set_notify(OnionIpcNotifyFn fn);
-
 namespace onion {
 
 /** Hard upper bound for any synchronous RPC issued from the ShellUI UI thread. */
@@ -118,8 +114,6 @@ public:
 
   // Low-level transport
   int open_connection(const char *path);
-  bool ipc_open_connection();
-  bool ipc_open_if_not_connected();
   int ipc_close_connection();
   // recv_timeout_ms < 0 keeps the connection default. A non-negative value
   // applies only to this exchange.
@@ -130,16 +124,10 @@ public:
                         std::string ipc_msg2 = "", int recv_timeout_ms = -1);
 
   // High-level commands
-  int get_daemon_pid();
-  IPC_Ret toggle_setting(DaemonCommands cmd, bool turn_on);
   void kill_daemon();
-  /** Crit Unix IPC: util → restart ShellUI → daemon exit (BREW_SHUTDOWN_STACK). */
-  void shutdown_stack();
   void force_kill_pid(int pid);
   IPC_Ret copy_file(std::string src, std::string dest);
   IPC_Ret launch_payload(std::string payload_path, std::string tid);
-  bool game_ver_from_tid(std::string tid, std::string &out_ver);
-  bool remount(const char *src, const char *dest);
   bool get_game_cheats(const std::string &tid, std::string &out_json,
                        const std::string &mode, int pid = 0, int appid = 0,
                        const std::string &process = {}, uint64_t generation = 0);
@@ -169,7 +157,6 @@ public:
   void reload_daemon_settings();
   bool update_settings(
       const std::vector<std::pair<std::string, std::string>> &changes);
-  bool launch_elfldr();
   bool set_fan_threshold(int temp, bool enabled);
   /** Crit: inject ShellUI toolbox (BREW_ENABLE_TOOLBOX). */
   bool enable_toolbox();

@@ -17,6 +17,7 @@
 #include <onion/fps_sample.h>
 #include <onion/ipc_client.hpp>
 #include <onion/log.h>
+#include <onion/notify.h>
 #include <onion/settings.hpp>
 #include <onion/version.h>
 
@@ -343,6 +344,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
         <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmCutSelBtn" disabled title="Cut (move) selected items to clipboard">✂️ Move</button>
         <button class="btn sec" style="padding:6px 10px;font-size:12px" id="fmPasteBtn" disabled title="Paste clipboard items into active folder">📌 Paste Here</button>
         <button class="btn danger" style="padding:6px 10px;font-size:12px" id="fmDelSelBtn" disabled title="Delete selected items">🗑️ Delete</button>
+        <button class="btn hidden" style="padding:6px 10px;font-size:12px" id="fmInstallPkgsBtn" title="Install selected .pkg files">📦 Install PKGs</button>
         <button class="btn hidden" style="padding:6px 10px;font-size:12px" id="fmCopyOtherBtn" disabled title="Copy selected items directly to the other pane">📋 Copy → Other</button>
         <button class="btn sec hidden" style="padding:6px 10px;font-size:12px" id="fmMoveOtherBtn" disabled title="Move selected items directly to the other pane">✂️ Move → Other</button>
         <label class="row" style="gap:6px;font-size:12px;margin-left:auto;cursor:pointer" title="Overwrite existing files without asking">
@@ -444,7 +446,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
         </span>
       </h2>
       <div class="row" style="margin-bottom:8px">
-        <input id="cheatImportUrl" type="url" placeholder="https://.../cheats.zip or .json">
+        <input id="cheatImportUrl" type="url" placeholder="http://192.168.x.x:8000/cheats.zip (LAN HTTP)">
         <button class="btn sec" id="cheatImportBtn">Import URL</button>
       </div>
       <div class="list" id="cheatList"></div>
@@ -478,10 +480,16 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
       </h2>
       <svg id="tempSvg" viewBox="0 0 300 54" style="width:100%;height:54px;background:var(--panel2);border:1px solid var(--border);border-radius:10px;margin-bottom:8px"></svg>
       <div class="sub" id="procMetaLine" style="margin-bottom:10px">Active Game: --</div>
-      <div class="row" style="margin-bottom:14px">
+      <div class="row" style="margin-bottom:10px">
         <button class="btn sec" style="font-size:11px" onclick="backupDb('usb')">🛡️ Backup DB→USB</button>
         <button class="btn sec" style="font-size:11px" onclick="backupDb('local')">🛡️ Backup DB→Local</button>
+        <button class="btn sec" style="font-size:11px" onclick="restoreDb()">♻️ Restore DB</button>
+        <button class="btn sec" style="font-size:11px" onclick="cleanTmp()">🧹 Clean Temp</button>
         <button class="btn" style="font-size:11px" onclick="location.href='/api/system/diag_zip'">📦 Export Diag .zip</button>
+      </div>
+      <div class="row" style="margin-bottom:14px">
+        <input id="notifyMsgInput" type="text" placeholder="Send PS5 on-screen notification..." style="padding:6px 10px;font-size:12px">
+        <button class="btn sec" style="font-size:12px" id="notifySendBtn">🔔 Notify TV</button>
       </div>
       <h2>User Payloads (.elf)</h2>
       <div class="list" id="payloadList"></div>
@@ -817,6 +825,8 @@ function fmUpdateToolbar(){
   $("fmCopySelBtn").disabled=n===0;
   $("fmCutSelBtn").disabled=n===0;
   $("fmDelSelBtn").disabled=n===0;
+  const selPkgs=Array.from(pn.sel).filter(x=>x.toLowerCase().endsWith(".pkg"));
+  $("fmInstallPkgsBtn").classList.toggle("hidden",selPkgs.length===0);
   $("fmCopyOtherBtn").disabled=n===0||!fmDual;
   $("fmMoveOtherBtn").disabled=n===0||!fmDual;
   $("fmPasteBtn").disabled=!fmClip||!fmClip.items.length;
@@ -907,6 +917,12 @@ function fmRender(p){
         if(!confirm("Inject payload "+e.name+"?"))return;
         const r=await fetch("/api/tools/payload",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:full})});
         const d=await r.json();toast(d.message||(d.ok?"Injected":"Inject failed"));
+      }));
+    }
+    if(!e.dir && /\.(json|mc4|shn|zip)$/i.test(e.name)){
+      act.appendChild(mkBtn("🎮","btn sec","Import to Cheats",async()=>{
+        const r=await fetch("/api/cheats/import_file",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:full})});
+        const d=await r.json();toast(d.ok?("Imported to cheats"+(d.extracted?" ("+d.extracted+")":"")):(d.message||"Import failed"));
       }));
     }
     if(!e.dir && e.name.toLowerCase().endsWith(".zip"))act.appendChild(mkBtn("📦 Unzip","btn sec","Extract ZIP here",async()=>{
@@ -1338,11 +1354,19 @@ async function ps4mGamesLoad(){
     const el=document.createElement("div");el.className="item";
     const inf=document.createElement("div");inf.innerHTML=`<div class="name">${nmStr}</div><div class="meta">${tid} • ${mounted?"Mounted":"Unmounted"}</div>`;
     const act=document.createElement("div");act.className="row";
+    if(mounted){
+      const lb=document.createElement("button");lb.className="btn";lb.style.cssText="padding:5px 8px;font-size:11px";lb.textContent="▶️ Launch";
+      lb.onclick=async()=>{
+        const r=await fetch("/api/ps4mount/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:"/api/launch?title_id="+encodeURIComponent(tid)})});
+        const dd=await r.json();toast(dd.msg||dd.message||(dd.ok?"Launched":"Launch failed"));
+      };
+      act.append(lb);
+    }
     const mb=document.createElement("button");mb.className=mounted?"btn sec":"btn";mb.style.cssText="padding:5px 8px;font-size:11px";mb.textContent=mounted?"Unmount":"Mount";
     mb.onclick=async()=>{
-      const ep=(mounted?"/api/unmount?id=":"/api/mount?id=")+encodeURIComponent(tid);
-      await fetch("/api/ps4mount/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:ep})});
-      toast((mounted?"Unmounted ":"Mounted ")+tid);setTimeout(ps4mGamesLoad,400);
+      const ep=(mounted?"/api/unmount?title_id=":"/api/mount?title_id=")+encodeURIComponent(tid);
+      const r=await fetch("/api/ps4mount/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:ep})});
+      const dd=await r.json();toast(dd.msg||dd.message||((mounted?"Unmounted ":"Mounted ")+tid));setTimeout(ps4mGamesLoad,400);
     };
     act.append(mb);el.append(inf,act);gl.appendChild(el);
   }
@@ -1358,6 +1382,29 @@ async function backupDb(where){
   const d=await r.json();if(!d.ok)return toast(d.message||"DB backup failed");
   document.querySelector('.tab[data-tab="fm"]').click();fmStartTaskPoll();
 }
+async function restoreDb(){
+  const usb=(fmRootsInfo.find(x=>x.path.startsWith("/mnt/usb"))||{}).path||"/mnt/usb0";
+  const useUsb=confirm("Restore PS5 DB from USB ("+usb+"/OnionHEN/backups/db)?\nClick Cancel to restore from Local (/data/OnionHEN/backups/db).");
+  const src=useUsb?(usb+"/OnionHEN/backups/db"):"/data/OnionHEN/backups/db";
+  const r=await fetch("/api/system/restore_db",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({src})});
+  const d=await r.json();if(!d.ok)return toast(d.message||"DB restore failed");
+  document.querySelector('.tab[data-tab="fm"]').click();fmStartTaskPoll();
+}
+async function cleanTmp(){
+  const r=await fetch("/api/system/clean_tmp",{method:"POST"});const d=await r.json();
+  toast(d.ok?("Cleaned "+fmtBytes(d.freed||0)):"Clean failed");refresh();
+}
+$("notifySendBtn").onclick=async()=>{
+  const m=$("notifyMsgInput").value.trim();if(!m)return;
+  const r=await fetch("/api/tools/notify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:m})});
+  const d=await r.json();toast(d.ok?"Notification sent!":(d.message||"Failed"));if(d.ok)$("notifyMsgInput").value="";
+};
+$("fmInstallPkgsBtn").onclick=async()=>{
+  const pn=fmPanes[fmActive];const pkgs=Array.from(pn.sel).filter(x=>x.toLowerCase().endsWith(".pkg"));
+  if(!pkgs.length)return;
+  for(const n of pkgs){await installPkg(fmJoin(pn.cur,n));await new Promise(r=>setTimeout(r,400));}
+  toast("Queued "+pkgs.length+" PKG(s) from File Manager");
+};
 $("cheatImportBtn").onclick=async()=>{
   const url=$("cheatImportUrl").value.trim();if(!url)return toast("Enter a URL");
   toast("Importing cheat pack...");
@@ -1413,7 +1460,7 @@ async function pkgPreview(p){
   $("pkgPrevIcon").style.display=d.has_icon?"block":"none";
   if(d.has_icon)$("pkgPrevIcon").src="/api/pkg/icon?path="+encodeURIComponent(p);
   $("pkgPrevMountBtn").classList.toggle("hidden",!window._ps4mActive||!d.title_id);
-  $("pkgPrevMountBtn").onclick=async()=>{await fetch("/api/ps4mount/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:"/api/mount?id="+encodeURIComponent(d.title_id)})});toast("Mount requested via ps4mount");};
+  $("pkgPrevMountBtn").onclick=async()=>{const rr=await fetch("/api/ps4mount/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:"/api/mount?title_id="+encodeURIComponent(d.title_id)})});const dd=await rr.json();toast(dd.msg||dd.message||"Mount requested via ps4mount");};
   $("pkgPrevInstallBtn").onclick=()=>{$("pkgModal").classList.add("hidden");installPkg(p);};
   $("pkgModal").classList.remove("hidden");
 }
@@ -4251,9 +4298,8 @@ void handle_client(int fd) {
   }
   if (method == "POST" && path == "/api/cheats/import_url") {
     std::string url;
-    if (!extract_json_string(body, "url", url) ||
-        (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0)) {
-      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid URL\"}");
+    if (!extract_json_string(body, "url", url) || url.rfind("http://", 0) != 0) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Only http:// LAN URLs are supported\"}");
       return;
     }
     const size_t sl = url.find_last_of('/');
@@ -4282,6 +4328,92 @@ void handle_client(int fd) {
       return;
     }
     send_json(fd, 200, "{\"ok\":true,\"saved\":\"" + json_escape(dl_path) + "\"}");
+    return;
+  }
+  if (method == "POST" && path == "/api/cheats/import_file") {
+    std::string src_path;
+    if (!extract_json_string(body, "path", src_path) || !is_safe_abs_path(src_path)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
+      return;
+    }
+    (void)::mkdir("/data/OnionHEN/cheats", 0777);
+    const bool is_zip = (src_path.size() > 4 && src_path.substr(src_path.size() - 4) == ".zip");
+    std::string err;
+    if (is_zip) {
+      int cnt = 0;
+      if (!unzip_archive(src_path, "/data/OnionHEN/cheats", cnt, err, false)) {
+        send_json(fd, 500, "{\"ok\":false,\"message\":\"" + json_escape(err) + "\"}");
+        return;
+      }
+      send_json(fd, 200, "{\"ok\":true,\"extracted\":" + std::to_string(cnt) + "}");
+      return;
+    }
+    const size_t sl = src_path.find_last_of('/');
+    const std::string fname = (sl == std::string::npos) ? "cheat.json" : src_path.substr(sl + 1);
+    const std::string dst = "/data/OnionHEN/cheats/" + fname;
+    if (!copy_recursive(src_path, dst, true, false)) {
+      send_json(fd, 500, "{\"ok\":false,\"message\":\"Failed to copy cheat file\"}");
+      return;
+    }
+    send_json(fd, 200, "{\"ok\":true,\"saved\":\"" + json_escape(dst) + "\"}");
+    return;
+  }
+  if (method == "POST" && path == "/api/system/restore_db") {
+    std::string src_dir;
+    if (!extract_json_string(body, "src", src_dir) || !is_safe_abs_path(src_dir))
+      src_dir = "/data/OnionHEN/backups/db";
+    std::vector<FsTaskItem> items;
+    const char *dbs[] = {"app.db", "addcont.db"};
+    for (const char *name : dbs) {
+      const std::string sp = src_dir + "/" + name;
+      struct stat st {};
+      if (::stat(sp.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
+        items.push_back({sp, std::string("/system_data/priv/mms/") + name});
+      }
+    }
+    if (items.empty()) {
+      send_json(fd, 404, "{\"ok\":false,\"message\":\"No DB backup found in " + json_escape(src_dir) + "\"}");
+      return;
+    }
+    int st_code = 200;
+    std::string err;
+    if (!start_fs_task("copy", true, std::move(items), false, st_code, err)) {
+      send_json(fd, st_code, "{\"ok\":false,\"message\":\"" + json_escape(err) + "\"}");
+      return;
+    }
+    send_json(fd, 200, "{\"ok\":true}");
+    return;
+  }
+  if (method == "POST" && path == "/api/system/clean_tmp") {
+    uint64_t freed = 0;
+    const char *dirs[] = {"/data/OnionHEN/tmp"};
+    for (const char *dpath : dirs) {
+      DIR *d = ::opendir(dpath);
+      if (!d) continue;
+      struct dirent *de = nullptr;
+      while ((de = ::readdir(d)) != nullptr) {
+        if (std::strcmp(de->d_name, ".") == 0 || std::strcmp(de->d_name, "..") == 0)
+          continue;
+        const std::string fp = std::string(dpath) + "/" + de->d_name;
+        struct stat st {};
+        if (::lstat(fp.c_str(), &st) == 0) {
+          freed += static_cast<uint64_t>(st.st_size);
+          (void)remove_recursive(fp, false);
+        }
+      }
+      ::closedir(d);
+    }
+    send_json(fd, 200, "{\"ok\":true,\"freed\":" + std::to_string(freed) + "}");
+    return;
+  }
+  if (method == "POST" && path == "/api/tools/notify") {
+    std::string msg;
+    if (!extract_json_string(body, "message", msg) || msg.empty()) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Missing message\"}");
+      return;
+    }
+    onion_notify(true, "%s", msg.c_str());
+    send_json(fd, 200, "{\"ok\":true}");
     return;
   }
 

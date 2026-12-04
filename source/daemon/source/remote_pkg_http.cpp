@@ -953,6 +953,88 @@ void scan_size_recursive(const std::string &path, uint64_t &bytes,
 
 bool write_all_fd(int fd, const void *buf, size_t len);
 
+struct PipeRing {
+  static constexpr int kSlots = 4;
+  int in_fd = -1;
+  bool track_task = false;
+  std::vector<std::vector<char>> bufs;
+  size_t len[kSlots] = {};
+  int head = 0;
+  int tail = 0;
+  int count = 0;
+  bool eof = false;
+  bool read_err = false;
+  pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+  pthread_cond_t not_full = PTHREAD_COND_INITIALIZER;
+  pthread_cond_t not_empty = PTHREAD_COND_INITIALIZER;
+};
+
+void *copy_reader_thread(void *arg) {
+  auto *r = static_cast<PipeRing *>(arg);
+  off_t read_off = 0;
+  for (;;) {
+    pthread_mutex_lock(&r->mu);
+    while (r->count == PipeRing::kSlots && !r->read_err &&
+           !(r->track_task && g_fs_task.cancel.load(std::memory_order_acquire))) {
+      pthread_cond_wait(&r->not_full, &r->mu);
+    }
+    if (r->read_err ||
+        (r->track_task && g_fs_task.cancel.load(std::memory_order_acquire))) {
+      r->eof = true;
+      pthread_cond_signal(&r->not_empty);
+      pthread_mutex_unlock(&r->mu);
+      break;
+    }
+    const int slot = r->head;
+    pthread_mutex_unlock(&r->mu);
+
+    char *dst_buf = r->bufs[static_cast<size_t>(slot)].data();
+    size_t got = 0;
+    bool hit_eof = false;
+    bool err = false;
+    while (got < kCopyBufBytes) {
+      if (r->track_task && g_fs_task.cancel.load(std::memory_order_acquire)) {
+        err = true;
+        break;
+      }
+      const ssize_t n =
+          ::read(r->in_fd, dst_buf + got, kCopyBufBytes - got);
+      if (n == 0) {
+        hit_eof = true;
+        break;
+      }
+      if (n < 0) {
+        if (errno == EINTR)
+          continue;
+        err = true;
+        break;
+      }
+      got += static_cast<size_t>(n);
+    }
+    if (got > 0) {
+      (void)posix_fadvise(r->in_fd, read_off, static_cast<off_t>(got),
+                          POSIX_FADV_DONTNEED);
+      read_off += static_cast<off_t>(got);
+    }
+
+    pthread_mutex_lock(&r->mu);
+    if (got > 0) {
+      r->len[slot] = got;
+      r->head = (r->head + 1) % PipeRing::kSlots;
+      r->count++;
+    }
+    if (err)
+      r->read_err = true;
+    if (hit_eof || err)
+      r->eof = true;
+    pthread_cond_signal(&r->not_empty);
+    pthread_mutex_unlock(&r->mu);
+    if (hit_eof || err)
+      break;
+  }
+  return nullptr;
+}
+
 bool copy_file_buf(const std::string &src, const std::string &dst,
                    bool overwrite = true, bool track_task = false) {
   if (!overwrite && path_exists(dst))
@@ -960,38 +1042,124 @@ bool copy_file_buf(const std::string &src, const std::string &dst,
   const int in_fd = ::open(src.c_str(), O_RDONLY);
   if (in_fd < 0)
     return false;
+  struct stat src_st {};
+  const off_t src_size = (::fstat(in_fd, &src_st) == 0) ? src_st.st_size : 0;
+  (void)posix_fadvise(in_fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+
   const int out_fd = ::open(dst.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
   if (out_fd < 0) {
     ::close(in_fd);
     return false;
   }
+  if (src_size > 0)
+    (void)posix_fallocate(out_fd, 0, src_size);
+
   if (track_task) {
     const size_t sl = src.find_last_of('/');
     fs_task_set_file(sl == std::string::npos ? src : src.substr(sl + 1));
   }
-  std::vector<char> buf(kCopyBufBytes);
+
   bool ok = true;
-  for (;;) {
-    if (track_task && g_fs_task.cancel.load(std::memory_order_acquire)) {
-      ok = false;
-      break;
+  if (src_size < static_cast<off_t>(kCopyBufBytes)) {
+    std::vector<char> buf(
+        src_size > 0 ? static_cast<size_t>(src_size) : 65536);
+    for (;;) {
+      if (track_task && g_fs_task.cancel.load(std::memory_order_acquire)) {
+        ok = false;
+        break;
+      }
+      const ssize_t n = ::read(in_fd, buf.data(), buf.size());
+      if (n == 0)
+        break;
+      if (n < 0) {
+        if (errno == EINTR)
+          continue;
+        ok = false;
+        break;
+      }
+      if (!write_all_fd(out_fd, buf.data(), static_cast<size_t>(n))) {
+        ok = false;
+        break;
+      }
+      if (track_task)
+        fs_task_add_progress(static_cast<uint64_t>(n), 0);
     }
-    const ssize_t n = ::read(in_fd, buf.data(), buf.size());
-    if (n == 0)
-      break;
-    if (n < 0) {
-      if (errno == EINTR)
-        continue;
-      ok = false;
-      break;
+  } else {
+    constexpr off_t kSyncWindowBytes = 32 * 1024 * 1024;
+    PipeRing ring;
+    ring.in_fd = in_fd;
+    ring.track_task = track_task;
+    ring.bufs.resize(PipeRing::kSlots);
+    for (int i = 0; i < PipeRing::kSlots; ++i)
+      ring.bufs[static_cast<size_t>(i)].resize(kCopyBufBytes);
+
+    pthread_t rt{};
+    if (pthread_create(&rt, nullptr, copy_reader_thread, &ring) != 0) {
+      ::close(out_fd);
+      ::close(in_fd);
+      (void)::unlink(dst.c_str());
+      return false;
     }
-    if (!write_all_fd(out_fd, buf.data(), static_cast<size_t>(n))) {
-      ok = false;
-      break;
+
+    off_t sync_off = 0;
+    off_t since_sync = 0;
+    for (;;) {
+      pthread_mutex_lock(&ring.mu);
+      while (ring.count == 0 && !ring.eof)
+        pthread_cond_wait(&ring.not_empty, &ring.mu);
+      if (ring.count == 0 && ring.eof) {
+        if (ring.read_err)
+          ok = false;
+        pthread_mutex_unlock(&ring.mu);
+        break;
+      }
+      const int slot = ring.tail;
+      const size_t n = ring.len[slot];
+      pthread_mutex_unlock(&ring.mu);
+
+      if (track_task && g_fs_task.cancel.load(std::memory_order_acquire)) {
+        ok = false;
+        pthread_mutex_lock(&ring.mu);
+        ring.read_err = true;
+        pthread_cond_signal(&ring.not_full);
+        pthread_mutex_unlock(&ring.mu);
+        break;
+      }
+
+      if (!write_all_fd(out_fd, ring.bufs[static_cast<size_t>(slot)].data(),
+                        n)) {
+        ok = false;
+        pthread_mutex_lock(&ring.mu);
+        ring.read_err = true;
+        pthread_cond_signal(&ring.not_full);
+        pthread_mutex_unlock(&ring.mu);
+        break;
+      }
+
+      pthread_mutex_lock(&ring.mu);
+      ring.tail = (ring.tail + 1) % PipeRing::kSlots;
+      ring.count--;
+      pthread_cond_signal(&ring.not_full);
+      pthread_mutex_unlock(&ring.mu);
+
+      if (track_task)
+        fs_task_add_progress(static_cast<uint64_t>(n), 0);
+
+      since_sync += static_cast<off_t>(n);
+      if (since_sync >= kSyncWindowBytes) {
+        (void)fdatasync(out_fd);
+        (void)posix_fadvise(out_fd, sync_off, since_sync, POSIX_FADV_DONTNEED);
+        sync_off += since_sync;
+        since_sync = 0;
+      }
     }
-    if (track_task)
-      fs_task_add_progress(static_cast<uint64_t>(n), 0);
+    pthread_join(rt, nullptr);
+    if (ok && since_sync > 0) {
+      (void)fdatasync(out_fd);
+      (void)posix_fadvise(out_fd, sync_off, since_sync, POSIX_FADV_DONTNEED);
+    }
   }
+
   ::close(out_fd);
   ::close(in_fd);
   if (!ok) {

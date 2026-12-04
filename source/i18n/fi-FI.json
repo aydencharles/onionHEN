@@ -435,7 +435,11 @@
         "pkg.remote_webui.step1": "1. Open the URL above in any browser on the same Wi-Fi / LAN",
         "pkg.remote_webui.step2": "2. Drag & drop a .pkg file to upload and auto-install, or paste an HTTP PKG URL",
         "pkg.remote_webui.step3": "3. Also includes the PS5 File Manager, Cheat Sync, and live config.ini editor",
-        "pkg.remote_webui.cli_fmt": "CLI upload: curl -F \"file=@game.pkg\" %supload"
+        "pkg.remote_webui.cli_fmt": "CLI upload: curl -F \"file=@game.pkg\" %supload",
+        "overlay.offset_x": "Horizontal Offset",
+        "overlay.offset_x.sub": "Shift the overlay bar left or right (fine-tune in Web UI :9080)",
+        "overlay.offset_y": "Vertical Offset",
+        "overlay.offset_y.sub": "Shift the overlay bar up or down (fine-tune in Web UI :9080)"
     },
     "notifications": {
         "notify.payload.config_invalid": "Anna kokonaisluku väliltä 0–%d.",

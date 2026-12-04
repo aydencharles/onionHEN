@@ -953,6 +953,32 @@ void append_toolbox_display_group(ps5ui::Group& g) {
                    },
                    toolbox_i18n::tr("overlay.font.sub"),
                    toolbox_val("id_overlay_font_size"))
+             .list("id_overlay_offset_x", toolbox_i18n::tr("overlay.offset_x"),
+                   [](ps5ui::ListBuilder& L) {
+                     L.item("id_ovx_m150", "-150 px", "-150")
+                         .item("id_ovx_m100", "-100 px", "-100")
+                         .item("id_ovx_m50", "-50 px", "-50")
+                         .item("id_ovx_m20", "-20 px", "-20")
+                         .item("id_ovx_0", "0 px", "0")
+                         .item("id_ovx_p20", "+20 px", "20")
+                         .item("id_ovx_p50", "+50 px", "50")
+                         .item("id_ovx_p100", "+100 px", "100")
+                         .item("id_ovx_p150", "+150 px", "150");
+                   },
+                   toolbox_i18n::tr("overlay.offset_x.sub"),
+                   toolbox_val("id_overlay_offset_x"))
+             .list("id_overlay_offset_y", toolbox_i18n::tr("overlay.offset_y"),
+                   [](ps5ui::ListBuilder& L) {
+                     L.item("id_ovy_m100", "-100 px", "-100")
+                         .item("id_ovy_m50", "-50 px", "-50")
+                         .item("id_ovy_m20", "-20 px", "-20")
+                         .item("id_ovy_0", "0 px", "0")
+                         .item("id_ovy_p20", "+20 px", "20")
+                         .item("id_ovy_p50", "+50 px", "50")
+                         .item("id_ovy_p100", "+100 px", "100");
+                   },
+                   toolbox_i18n::tr("overlay.offset_y.sub"),
+                   toolbox_val("id_overlay_offset_y"))
              .link("id_overlay_items", toolbox_i18n::tr("overlay.items"),
                    "overlay_metrics.xml",
                    toolbox_i18n::tr("overlay.items.sub"));

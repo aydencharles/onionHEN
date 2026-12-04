@@ -13,6 +13,8 @@
 #include "plugin_manager_runtime.hpp"
 #include "plugin_ui_bridge_server.hpp"
 
+#include <onion/fps_sample.h>
+#include <onion/ipc_client.hpp>
 #include <onion/log.h>
 #include <onion/settings.hpp>
 #include <onion/version.h>
@@ -202,6 +204,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
       </div>
     </div>
     <div class="pills">
+      <div class="pill">Game <b id="gameState">None</b></div>
       <div class="pill">Free <b id="freeSpace">--</b></div>
       <div class="pill">ShellUI <b id="bridgeState">--</b></div>
     </div>
@@ -210,6 +213,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
   <div class="tabs">
     <button class="tab active" data-tab="pkg">Remote PKG</button>
     <button class="tab" data-tab="fm">File Manager</button>
+    <button class="tab" data-tab="cheats">Cheats &amp; Patches</button>
     <button class="tab" data-tab="tools">Payloads &amp; Plugins</button>
     <button class="tab" data-tab="logs">Logs</button>
     <button class="tab" data-tab="cfg">Console Settings</button>
@@ -345,9 +349,33 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent)}
     </div>
   </div>
 
+  <div id="tab-cheats" class="grid two hidden">
+    <div class="card">
+      <h2>
+        <span>Running Game Cheats <span class="sub" id="cheatTidSub">--</span></span>
+        <span class="row">
+          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="cheatSyncBtn">Sync Cheats Repo</button>
+          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="cheatRefreshBtn">Refresh</button>
+        </span>
+      </h2>
+      <div class="list" id="cheatList"></div>
+    </div>
+    <div class="card">
+      <h2>XML Game Patches</h2>
+      <div class="list" id="patchList"></div>
+    </div>
+  </div>
+
   <div id="tab-tools" class="grid two hidden">
     <div class="card">
-      <h2>Plugins <button class="btn sec" style="padding:5px 10px;font-size:12px" id="toolsRefreshBtn">Refresh</button></h2>
+      <h2>
+        <span>Plugins</span>
+        <span class="row">
+          <button class="btn danger" style="padding:5px 10px;font-size:12px" id="killGameBtn">Kill Game</button>
+          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="restartUiBtn">Restart ShellUI</button>
+          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="toolsRefreshBtn">Refresh</button>
+        </span>
+      </h2>
       <div class="list" id="pluginList"></div>
     </div>
     <div class="card">
@@ -441,11 +469,12 @@ function applyPrefs(){
 }
 document.querySelectorAll(".tab").forEach(btn=>btn.onclick=()=>{
   document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b===btn));
-  ["pkg","fm","tools","logs","cfg","ui"].forEach(k=>$("tab-"+k).classList.toggle("hidden",btn.dataset.tab!==k));
+  ["pkg","fm","cheats","tools","logs","cfg","ui"].forEach(k=>$("tab-"+k).classList.toggle("hidden",btn.dataset.tab!==k));
   if(btn.dataset.tab==="fm"){
     fmLoad(0,fmPanes[0].cur);if(fmDual)fmLoad(1,fmPanes[1].cur);
     fetch("/api/fs/task").then(r=>r.json()).then(t=>{if(t.active)fmStartTaskPoll();}).catch(()=>{});
   }
+  if(btn.dataset.tab==="cheats")cheatsLoad();
   if(btn.dataset.tab==="tools")toolsLoad();
   if(btn.dataset.tab==="logs")logsLoadList();
 });
@@ -493,7 +522,17 @@ $("urlBtn").onclick=async()=>{
   $("urlBtn").disabled=true;
   try{
     const res=await fetch("/api/install-url",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url,install:true})});
-    const d=await res.json();toast(d.message||(d.ok?"Started":"Failed"));refresh();
+    const d=await res.json();toast(d.message||(d.ok?"Started":"Failed"));
+    if(d.async){
+      const tm=setInterval(async()=>{
+        const tr=await fetch("/api/fs/task");const t=await tr.json();
+        const pct=t.total_bytes>0?Math.min(100,(t.done_bytes*100/t.total_bytes)):(t.active?0:100);
+        $("upBar").style.width=pct.toFixed(1)+"%";
+        const spd=t.speed_bps>0?(" ("+fmtBytes(t.speed_bps)+"/s)"):"";
+        $("upStat").textContent=t.active?(`URL Download ${pct.toFixed(1)}% • ${fmtBytes(t.done_bytes)}${t.total_bytes?" / "+fmtBytes(t.total_bytes):""}${spd}`):(t.ok?"Downloaded & install started!":(t.error||"Failed"));
+        if(!t.active){clearInterval(tm);refresh();}
+      },400);
+    }else{refresh();}
   }catch{toast("Request failed");}
   $("urlBtn").disabled=false;
 };
@@ -526,6 +565,7 @@ async function refresh(){
   try{
     const res=await fetch("/api/info");const d=await res.json();
     $("subInfo").textContent=`OnionHEN ${d.version} • FW ${d.fw}`;
+    $("gameState").textContent=d.gameTid?(d.gameTid+(d.fpsValid?` • ${d.fps} FPS`:"")):"Home";
     $("freeSpace").textContent=fmtBytes(d.diskFree);
     $("bridgeState").textContent=d.shelluiConnected?"Ready":"Offline";
     const used=Math.max(0,d.diskTotal-d.diskFree);
@@ -691,14 +731,14 @@ function fmRender(p){
     if(!e.dir && e.name.toLowerCase().endsWith(".pkg"))act.appendChild(mkBtn("📦 Install","btn","Install PKG on PS5",()=>installPkg(full)));
     if(!e.dir && e.name.toLowerCase().endsWith(".zip"))act.appendChild(mkBtn("📦 Unzip","btn sec","Extract ZIP here",async()=>{
       const dest=fmJoin(pn.cur,e.name.slice(0,-4));
-      toast("Extracting "+e.name+"...");
       const r=await fetch("/api/fs/unzip",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:full,dest})});
-      const d=await r.json();toast(d.ok?("Extracted "+d.files+" files"):(d.message||"Unzip failed"));fmLoad(p,pn.cur);
+      const d=await r.json();if(!d.ok)return toast(d.message||"Unzip failed");
+      fmStartTaskPoll();
     }));
     act.appendChild(mkBtn("🗜️","btn sec","Compress to .zip",async()=>{
-      toast("Zipping "+e.name+"...");
       const r=await fetch("/api/fs/zip",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:full,dest:full+".zip"})});
-      const d=await r.json();toast(d.ok?"Created "+e.name+".zip":(d.message||"Zip failed"));fmLoad(p,pn.cur);
+      const d=await r.json();if(!d.ok)return toast(d.message||"Zip failed");
+      fmStartTaskPoll();
     }));
     act.appendChild(mkBtn("ℹ️","btn sec","Properties & SHA-256",async()=>{
       const wantSha=!e.dir&&confirm("Calculate SHA-256 checksum for "+e.name+"?\n(Click Cancel for quick size/info only)");
@@ -976,6 +1016,55 @@ $("logAuto").onchange=()=>{
   if($("logAuto").checked)logTm=setInterval(logsLoadTail,2000);
 };
 
+async function cheatsLoad(){
+  const r=await fetch("/api/cheats/list");const d=await r.json();
+  const cl=$("cheatList"),pl=$("patchList");cl.innerHTML="";pl.innerHTML="";
+  if(!d.running){$("cheatTidSub").textContent="No game running";cl.innerHTML='<div class="sub">Launch a game first</div>';pl.innerHTML='<div class="sub">Launch a game first</div>';return;}
+  $("cheatTidSub").textContent=d.tid+" (PID "+d.pid+")";
+  const cObj=d.cheats||{};const sid=cObj.sessionId||cObj.session_id||"";
+  const cheats=cObj.cheats||cObj.entries||[];
+  if(!cheats.length)cl.innerHTML='<div class="sub">No cheats found for '+d.tid+'</div>';
+  for(const c of cheats){
+    const el=document.createElement("div");el.className="item";
+    const key=c.key||c.cheatKey||c.name;
+    const nm=document.createElement("div");nm.innerHTML=`<div class="name">${c.name||key}</div><div class="meta">${c.author||""}</div>`;
+    const cb=document.createElement("input");cb.type="checkbox";cb.checked=!!c.enabled;
+    cb.onchange=async()=>{
+      const rr=await fetch("/api/cheats/toggle",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session_id:sid,cheat_key:key,enabled:cb.checked})});
+      const dd=await rr.json();toast(dd.message||(dd.ok?"Toggled":"Failed"));if(!dd.ok)cb.checked=!cb.checked;
+    };
+    el.append(nm,cb);cl.appendChild(el);
+  }
+  const pObj=d.patches||{};const patches=pObj.patches||pObj.entries||[];
+  if(!patches.length)pl.innerHTML='<div class="sub">No XML patches found for '+d.tid+'</div>';
+  for(const p of patches){
+    const el=document.createElement("div");el.className="item";
+    const key=p.key||p.patchKey||p.name;
+    const nm=document.createElement("div");nm.innerHTML=`<div class="name">${p.name||key}</div><div class="meta">${p.author||""}</div>`;
+    const cb=document.createElement("input");cb.type="checkbox";cb.checked=!!p.enabled;
+    cb.onchange=async()=>{
+      const rr=await fetch("/api/patches/toggle",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tid:d.tid,patch_key:key,enabled:cb.checked})});
+      const dd=await rr.json();toast(dd.message||(dd.ok?"Toggled":"Failed"));if(!dd.ok)cb.checked=!cb.checked;
+    };
+    el.append(nm,cb);pl.appendChild(el);
+  }
+}
+$("cheatRefreshBtn").onclick=cheatsLoad;
+$("cheatSyncBtn").onclick=async()=>{
+  const r=await fetch("/api/cheats/sync",{method:"POST"});const d=await r.json();
+  toast(d.message||(d.ok?"Sync started":"Failed"));
+};
+$("killGameBtn").onclick=async()=>{
+  if(!confirm("Force kill the currently running game?"))return;
+  const r=await fetch("/api/tools/kill_game",{method:"POST"});const d=await r.json();
+  toast(d.ok?("Killed PID "+d.pid):(d.message||"Failed"));refresh();
+};
+$("restartUiBtn").onclick=async()=>{
+  if(!confirm("Restart SceShellUI?"))return;
+  await fetch("/api/tools/restart_shellui",{method:"POST"});
+  toast("ShellUI restarting...");
+};
+
 applyPrefs();refresh();
 </script>
 </body>
@@ -1152,6 +1241,7 @@ struct FsTaskState {
   std::atomic<bool> cancel{false};
   std::string op;
   bool overwrite = false;
+  bool auto_install = false;
   std::vector<FsTaskItem> items;
   uint64_t total_bytes = 0;
   uint64_t done_bytes = 0;
@@ -1164,6 +1254,47 @@ struct FsTaskState {
 };
 
 FsTaskState g_fs_task;
+
+void *fs_task_worker(void *);
+
+bool start_fs_task(const std::string &op, bool overwrite,
+                   std::vector<FsTaskItem> items, bool auto_install,
+                   int &http_status, std::string &err_out) {
+  pthread_mutex_lock(&g_fs_task.mu);
+  if (g_fs_task.active) {
+    pthread_mutex_unlock(&g_fs_task.mu);
+    http_status = 409;
+    err_out = "Another transfer is already running";
+    return false;
+  }
+  g_fs_task.active = true;
+  g_fs_task.cancel.store(false, std::memory_order_release);
+  g_fs_task.op = op;
+  g_fs_task.overwrite = overwrite;
+  g_fs_task.auto_install = auto_install;
+  g_fs_task.items = std::move(items);
+  g_fs_task.total_bytes = 0;
+  g_fs_task.done_bytes = 0;
+  g_fs_task.total_files = 0;
+  g_fs_task.done_files = 0;
+  g_fs_task.current_file.clear();
+  g_fs_task.error.clear();
+  g_fs_task.ok = true;
+  g_fs_task.start_ns = 0;
+  pthread_mutex_unlock(&g_fs_task.mu);
+
+  pthread_t wt{};
+  if (pthread_create(&wt, nullptr, fs_task_worker, nullptr) != 0) {
+    pthread_mutex_lock(&g_fs_task.mu);
+    g_fs_task.active = false;
+    pthread_mutex_unlock(&g_fs_task.mu);
+    http_status = 500;
+    err_out = "Failed to start worker";
+    return false;
+  }
+  pthread_detach(wt);
+  return true;
+}
 
 void fs_task_set_file(const std::string &name) {
   pthread_mutex_lock(&g_fs_task.mu);
@@ -1491,16 +1622,26 @@ bool remove_recursive(const std::string &path, bool track_task = false) {
   return ok;
 }
 
+bool unzip_archive(const std::string &zip_path_in, const std::string &dest_dir,
+                   int &out_files, std::string &err, bool track_task = false);
+bool zip_create_archive(const std::string &src, const std::string &dst_zip,
+                        std::string &err, bool track_task = false);
+bool download_http_pkg(const std::string &url, const std::string &dest_path,
+                       std::string &err_out, bool track_task = false);
+
 void *fs_task_worker(void *) {
   pthread_mutex_lock(&g_fs_task.mu);
   const std::string op = g_fs_task.op;
   const bool overwrite = g_fs_task.overwrite;
+  const bool auto_install = g_fs_task.auto_install;
   const std::vector<FsTaskItem> items = g_fs_task.items;
   pthread_mutex_unlock(&g_fs_task.mu);
 
   uint64_t tot_b = 0, tot_f = 0;
-  for (const auto &it : items)
-    scan_size_recursive(it.from, tot_b, tot_f);
+  if (op == "copy" || op == "move" || op == "delete" || op == "zip") {
+    for (const auto &it : items)
+      scan_size_recursive(it.from, tot_b, tot_f);
+  }
 
   pthread_mutex_lock(&g_fs_task.mu);
   g_fs_task.total_bytes = tot_b;
@@ -1556,6 +1697,26 @@ void *fs_task_worker(void *) {
         err = "Move failed: " + it.from;
         break;
       }
+    } else if (op == "unzip") {
+      int cnt = 0;
+      if (!unzip_archive(it.from, it.to, cnt, err, true)) {
+        ok = false;
+        break;
+      }
+    } else if (op == "zip") {
+      if (!zip_create_archive(it.from, it.to, err, true)) {
+        ok = false;
+        break;
+      }
+    } else if (op == "url_dl") {
+      fs_task_set_file(it.to);
+      if (!download_http_pkg(it.from, it.to, err, true)) {
+        ok = false;
+        break;
+      }
+      fs_task_add_progress(0, 1);
+      if (auto_install)
+        (void)plugin_ui_bridge::install_pkg(it.to);
     }
   }
 
@@ -1658,7 +1819,7 @@ bool extract_json_int(std::string_view json, std::string_view key, int &out) {
 }
 
 bool download_http_pkg(const std::string &url, const std::string &dest_path,
-                       std::string &err_out) {
+                       std::string &err_out, bool track_task) {
   if (url.rfind("http://", 0) != 0) {
     err_out = "Only http:// local network URLs are supported";
     return false;
@@ -1731,6 +1892,16 @@ bool download_http_pkg(const std::string &url, const std::string &dest_path,
     return false;
   }
   const size_t body_off = body_start + 4;
+  if (track_task) {
+    uint64_t cl = 0;
+    const size_t cl_pos = hdr.find("Content-Length:");
+    if (cl_pos != std::string::npos)
+      cl = std::strtoull(hdr.c_str() + cl_pos + 15, nullptr, 10);
+    pthread_mutex_lock(&g_fs_task.mu);
+    g_fs_task.total_bytes = cl;
+    g_fs_task.total_files = 1;
+    pthread_mutex_unlock(&g_fs_task.mu);
+  }
   (void)mkdir(kPkgStageDir, 0777);
   const int fd =
       ::open(dest_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
@@ -1741,9 +1912,17 @@ bool download_http_pkg(const std::string &url, const std::string &dest_path,
   }
   bool ok = true;
   if (hdr.size() > body_off) {
-    ok = write_all_fd(fd, hdr.data() + body_off, hdr.size() - body_off);
+    const size_t init_len = hdr.size() - body_off;
+    ok = write_all_fd(fd, hdr.data() + body_off, init_len);
+    if (ok && track_task)
+      fs_task_add_progress(static_cast<uint64_t>(init_len), 0);
   }
   while (ok) {
+    if (track_task && g_fs_task.cancel.load(std::memory_order_acquire)) {
+      ok = false;
+      err_out = "Cancelled";
+      break;
+    }
     const ssize_t n = recv(s, buf.data(), buf.size(), 0);
     if (n == 0)
       break;
@@ -1754,6 +1933,8 @@ bool download_http_pkg(const std::string &url, const std::string &dest_path,
       break;
     }
     ok = write_all_fd(fd, buf.data(), static_cast<size_t>(n));
+    if (ok && track_task)
+      fs_task_add_progress(static_cast<uint64_t>(n), 0);
   }
   close(fd);
   close(s);
@@ -1781,6 +1962,16 @@ void handle_info(int fd) {
   json += "\"diskTotal\":" + std::to_string(disk_total) + ",";
   json += std::string("\"shelluiConnected\":") +
           (plugin_ui_bridge::is_client_connected() ? "true" : "false") + ",";
+  std::string gtid;
+  int gappid = 0;
+  const bool has_game = get_running_app_tid(gtid, gappid);
+  const int gpid = has_game ? get_game_pid() : -1;
+  OnionFpsSample fps_s{};
+  const bool fps_ok = (onion_fps_read(&fps_s) == 0 && fps_s.valid != 0);
+  json += "\"gameTid\":\"" + json_escape(gtid) + "\",";
+  json += "\"gamePid\":" + std::to_string(gpid) + ",";
+  json += "\"fpsValid\":" + std::string(fps_ok ? "true" : "false") + ",";
+  json += "\"fps\":" + std::to_string(fps_ok ? static_cast<int>(fps_s.fps + 0.5f) : 0) + ",";
   json += "\"cfg\":{";
   json += "\"enable_fan_speed\":" +
           std::string(cfg.enable_fan_speed ? "true" : "false") + ",";
@@ -1941,7 +2132,7 @@ void mkdirs_for_parent(const std::string &file_path) {
 }
 
 bool unzip_archive(const std::string &zip_path_in, const std::string &dest_dir,
-                   int &out_files, std::string &err) {
+                   int &out_files, std::string &err, bool track_task) {
   out_files = 0;
   mz_zip_archive za{};
   if (!mz_zip_reader_init_file(&za, zip_path_in.c_str(), 0)) {
@@ -1950,8 +2141,25 @@ bool unzip_archive(const std::string &zip_path_in, const std::string &dest_dir,
   }
   (void)::mkdir(dest_dir.c_str(), 0777);
   const mz_uint num = mz_zip_reader_get_num_files(&za);
+  if (track_task) {
+    uint64_t tot_b = 0;
+    for (mz_uint i = 0; i < num; ++i) {
+      mz_zip_archive_file_stat st{};
+      if (mz_zip_reader_file_stat(&za, i, &st) && !mz_zip_reader_is_file_a_directory(&za, i))
+        tot_b += st.m_uncomp_size;
+    }
+    pthread_mutex_lock(&g_fs_task.mu);
+    g_fs_task.total_bytes = tot_b;
+    g_fs_task.total_files = num;
+    pthread_mutex_unlock(&g_fs_task.mu);
+  }
   bool ok = true;
   for (mz_uint i = 0; i < num; ++i) {
+    if (track_task && g_fs_task.cancel.load(std::memory_order_acquire)) {
+      err = "Cancelled";
+      ok = false;
+      break;
+    }
     mz_zip_archive_file_stat st{};
     if (!mz_zip_reader_file_stat(&za, i, &st))
       continue;
@@ -1965,14 +2173,20 @@ bool unzip_archive(const std::string &zip_path_in, const std::string &dest_dir,
     if (mz_zip_reader_is_file_a_directory(&za, i)) {
       mkdirs_for_parent(full + "/x");
       (void)::mkdir(full.c_str(), 0777);
+      if (track_task)
+        fs_task_add_progress(0, 1);
       continue;
     }
+    if (track_task)
+      fs_task_set_file(rel);
     mkdirs_for_parent(full);
     if (!mz_zip_reader_extract_to_file(&za, i, full.c_str(), 0)) {
       err = "Extract failed: " + rel;
       ok = false;
       break;
     }
+    if (track_task)
+      fs_task_add_progress(st.m_uncomp_size, 1);
     out_files++;
   }
   mz_zip_reader_end(&za);
@@ -1980,7 +2194,9 @@ bool unzip_archive(const std::string &zip_path_in, const std::string &dest_dir,
 }
 
 bool zip_add_recursive(mz_zip_archive &za, const std::string &src,
-                       const std::string &rel_base) {
+                       const std::string &rel_base, bool track_task) {
+  if (track_task && g_fs_task.cancel.load(std::memory_order_acquire))
+    return false;
   struct stat st {};
   if (::lstat(src.c_str(), &st) != 0)
     return false;
@@ -1995,7 +2211,7 @@ bool zip_add_recursive(mz_zip_archive &za, const std::string &src,
         continue;
       const std::string sp = (src == "/" ? "/" : src + "/") + de->d_name;
       const std::string rp = rel_base.empty() ? de->d_name : (rel_base + "/" + de->d_name);
-      if (!zip_add_recursive(za, sp, rp)) {
+      if (!zip_add_recursive(za, sp, rp, track_task)) {
         ok = false;
         break;
       }
@@ -2003,12 +2219,17 @@ bool zip_add_recursive(mz_zip_archive &za, const std::string &src,
     ::closedir(d);
     return ok;
   }
-  return mz_zip_writer_add_file(&za, rel_base.c_str(), src.c_str(), nullptr, 0,
-                                MZ_DEFAULT_COMPRESSION) != 0;
+  if (track_task)
+    fs_task_set_file(rel_base);
+  const bool ok = mz_zip_writer_add_file(&za, rel_base.c_str(), src.c_str(), nullptr, 0,
+                                         MZ_DEFAULT_COMPRESSION) != 0;
+  if (ok && track_task)
+    fs_task_add_progress(static_cast<uint64_t>(st.st_size), 1);
+  return ok;
 }
 
 bool zip_create_archive(const std::string &src, const std::string &dst_zip,
-                        std::string &err) {
+                        std::string &err, bool track_task) {
   mz_zip_archive za{};
   if (!mz_zip_writer_init_file(&za, dst_zip.c_str(), 0)) {
     err = "Cannot create ZIP file";
@@ -2016,12 +2237,14 @@ bool zip_create_archive(const std::string &src, const std::string &dst_zip,
   }
   const size_t sl = src.find_last_of('/');
   const std::string base = sl == std::string::npos ? src : src.substr(sl + 1);
-  const bool ok = zip_add_recursive(za, src, base) &&
+  const bool ok = zip_add_recursive(za, src, base, track_task) &&
                   mz_zip_writer_finalize_archive(&za);
   mz_zip_writer_end(&za);
   if (!ok) {
     (void)::unlink(dst_zip.c_str());
-    err = "ZIP compression failed";
+    err = (track_task && g_fs_task.cancel.load(std::memory_order_acquire))
+              ? "Cancelled"
+              : "ZIP compression failed";
   }
   return ok;
 }
@@ -2402,6 +2625,29 @@ void handle_client(int fd) {
                   ",\"content\":\"" + json_escape(content) + "\"}");
     return;
   }
+  if (method == "GET" && path == "/api/cheats/list") {
+    std::string tid;
+    int app_id = 0;
+    if (!get_running_app_tid(tid, app_id)) {
+      send_json(fd, 200, "{\"ok\":true,\"running\":false}");
+      return;
+    }
+    const int pid = get_game_pid();
+    std::string cheats_json = "{}", patches_json = "{}";
+    auto &ipc = IPC_Client::get_instance(true);
+    (void)ipc.get_game_cheats(tid, cheats_json, "runtime", pid, app_id);
+    (void)ipc.get_game_patches(tid, patches_json, "runtime", pid, app_id);
+    if (cheats_json.empty())
+      cheats_json = "{}";
+    if (patches_json.empty())
+      patches_json = "{}";
+    send_json(fd, 200,
+              "{\"ok\":true,\"running\":true,\"tid\":\"" + json_escape(tid) +
+                  "\",\"pid\":" + std::to_string(pid) + ",\"appid\":" +
+                  std::to_string(app_id) + ",\"cheats\":" + cheats_json +
+                  ",\"patches\":" + patches_json + "}");
+    return;
+  }
   if (method == "GET" && path == "/api/tools/status") {
     const auto plugins = onion::daemon::plugins::inventory();
     std::vector<std::string> payloads;
@@ -2509,19 +2755,24 @@ void handle_client(int fd) {
       send_json(fd, 400, "{\"ok\":false,\"message\":\"Missing url\"}");
       return;
     }
+    if (url.rfind("http://", 0) != 0) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Only http:// local network URLs are supported\"}");
+      return;
+    }
     const size_t sl = url.find_last_of('/');
     const std::string name = sanitize_pkg_name(
         sl == std::string::npos ? "remote.pkg" : url.substr(sl + 1));
     const std::string dest = std::string(kPkgStageDir) + "/" + name;
+    (void)mkdir(kPkgStageDir, 0777);
+    bool do_install = true;
+    (void)extract_json_bool(body, "install", do_install);
+    int st_code = 200;
     std::string err;
-    if (!download_http_pkg(url, dest, err)) {
-      send_json(fd, 400, "{\"ok\":false,\"message\":\"" + json_escape(err) + "\"}");
+    if (!start_fs_task("url_dl", true, {{url, dest}}, do_install, st_code, err)) {
+      send_json(fd, st_code, "{\"ok\":false,\"message\":\"" + json_escape(err) + "\"}");
       return;
     }
-    const bool ok = plugin_ui_bridge::install_pkg(dest);
-    send_json(fd, 200,
-              ok ? "{\"ok\":true,\"message\":\"Downloaded & install started!\"}"
-                 : "{\"ok\":true,\"message\":\"Downloaded to /data/OnionHEN/pkgs\"}");
+    send_json(fd, 200, "{\"ok\":true,\"async\":true,\"message\":\"Downloading in background\"}");
     return;
   }
 
@@ -2805,12 +3056,13 @@ void handle_client(int fd) {
       send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
       return;
     }
-    int count = 0;
+    int st_code = 200;
     std::string err;
-    const bool ok = unzip_archive(zpath, dest, count, err);
-    send_json(fd, ok ? 200 : 500,
-              ok ? ("{\"ok\":true,\"files\":" + std::to_string(count) + "}")
-                 : ("{\"ok\":false,\"message\":\"" + json_escape(err) + "\"}"));
+    if (!start_fs_task("unzip", true, {{zpath, dest}}, false, st_code, err)) {
+      send_json(fd, st_code, "{\"ok\":false,\"message\":\"" + json_escape(err) + "\"}");
+      return;
+    }
+    send_json(fd, 200, "{\"ok\":true,\"async\":true}");
     return;
   }
   if (method == "POST" && path == "/api/fs/zip") {
@@ -2821,11 +3073,13 @@ void handle_client(int fd) {
       send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid path\"}");
       return;
     }
+    int st_code = 200;
     std::string err;
-    const bool ok = zip_create_archive(spath, dzip, err);
-    send_json(fd, ok ? 200 : 500,
-              ok ? "{\"ok\":true}"
-                 : ("{\"ok\":false,\"message\":\"" + json_escape(err) + "\"}"));
+    if (!start_fs_task("zip", true, {{spath, dzip}}, false, st_code, err)) {
+      send_json(fd, st_code, "{\"ok\":false,\"message\":\"" + json_escape(err) + "\"}");
+      return;
+    }
+    send_json(fd, 200, "{\"ok\":true,\"async\":true}");
     return;
   }
   if (method == "POST" && path == "/api/fs/backup_saves") {
@@ -2854,35 +3108,12 @@ void handle_client(int fd) {
       send_json(fd, 404, "{\"ok\":false,\"message\":\"No savedata folders found\"}");
       return;
     }
-    pthread_mutex_lock(&g_fs_task.mu);
-    if (g_fs_task.active) {
-      pthread_mutex_unlock(&g_fs_task.mu);
-      send_json(fd, 409, "{\"ok\":false,\"message\":\"Another transfer is already running\"}");
+    int st_code = 200;
+    std::string err;
+    if (!start_fs_task("copy", true, std::move(items), false, st_code, err)) {
+      send_json(fd, st_code, "{\"ok\":false,\"message\":\"" + json_escape(err) + "\"}");
       return;
     }
-    g_fs_task.active = true;
-    g_fs_task.cancel.store(false, std::memory_order_release);
-    g_fs_task.op = "copy";
-    g_fs_task.overwrite = true;
-    g_fs_task.items = std::move(items);
-    g_fs_task.total_bytes = 0;
-    g_fs_task.done_bytes = 0;
-    g_fs_task.total_files = 0;
-    g_fs_task.done_files = 0;
-    g_fs_task.current_file.clear();
-    g_fs_task.error.clear();
-    g_fs_task.ok = true;
-    g_fs_task.start_ns = 0;
-    pthread_mutex_unlock(&g_fs_task.mu);
-    pthread_t wt{};
-    if (pthread_create(&wt, nullptr, fs_task_worker, nullptr) != 0) {
-      pthread_mutex_lock(&g_fs_task.mu);
-      g_fs_task.active = false;
-      pthread_mutex_unlock(&g_fs_task.mu);
-      send_json(fd, 500, "{\"ok\":false,\"message\":\"Failed to start backup\"}");
-      return;
-    }
-    pthread_detach(wt);
     send_json(fd, 200, "{\"ok\":true,\"dest\":\"" + json_escape(dest_root) + "\"}");
     return;
   }
@@ -2911,6 +3142,67 @@ void handle_client(int fd) {
     send_json(fd, pid > 0 ? 200 : 500,
               pid > 0 ? ("{\"ok\":true,\"pid\":" + std::to_string(pid) + "}")
                       : "{\"ok\":false,\"message\":\"Failed to launch payload\"}");
+    return;
+  }
+  if (method == "POST" && path == "/api/tools/kill_game") {
+    const int pid = get_game_pid();
+    if (pid <= 1) {
+      send_json(fd, 404, "{\"ok\":false,\"message\":\"No running game\"}");
+      return;
+    }
+    force_kill_proc(pid);
+    send_json(fd, 200, "{\"ok\":true,\"pid\":" + std::to_string(pid) + "}");
+    return;
+  }
+  if (method == "POST" && path == "/api/tools/restart_shellui") {
+    const int pid = get_shellui_pid();
+    if (pid > 1)
+      force_kill_proc(pid);
+    send_json(fd, 200, "{\"ok\":true}");
+    return;
+  }
+  if (method == "POST" && path == "/api/cheats/toggle") {
+    std::string sid, key;
+    bool en = false;
+    if (!extract_json_string(body, "session_id", sid) ||
+        !extract_json_string(body, "cheat_key", key) ||
+        !extract_json_bool(body, "enabled", en)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid cheat toggle\"}");
+      return;
+    }
+    std::string st;
+    const bool ok = IPC_Client::get_instance(true).toggle_game_cheat(sid, key, en, st);
+    send_json(fd, ok ? 200 : 500,
+              ok ? ("{\"ok\":true,\"message\":\"" + json_escape(st) + "\"}")
+                 : ("{\"ok\":false,\"message\":\"" + json_escape(st) + "\"}"));
+    return;
+  }
+  if (method == "POST" && path == "/api/patches/toggle") {
+    std::string tid, key;
+    bool en = false;
+    if (!extract_json_string(body, "tid", tid) ||
+        !extract_json_string(body, "patch_key", key) ||
+        !extract_json_bool(body, "enabled", en)) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid patch toggle\"}");
+      return;
+    }
+    int app_id = 0;
+    std::string rtid;
+    (void)get_running_app_tid(rtid, app_id);
+    const int pid = get_game_pid();
+    std::string st;
+    const bool ok = IPC_Client::get_instance(true).set_game_patch(tid, key, en, st, pid, app_id);
+    send_json(fd, ok ? 200 : 500,
+              ok ? ("{\"ok\":true,\"message\":\"" + json_escape(st) + "\"}")
+                 : ("{\"ok\":false,\"message\":\"" + json_escape(st) + "\"}"));
+    return;
+  }
+  if (method == "POST" && path == "/api/cheats/sync") {
+    std::string out;
+    const bool ok = IPC_Client::get_instance(true).download_cheats(nullptr, nullptr, out);
+    send_json(fd, ok ? 200 : 500,
+              ok ? "{\"ok\":true,\"message\":\"Cheat sync started\"}"
+                 : "{\"ok\":false,\"message\":\"Cheat sync failed\"}");
     return;
   }
 

@@ -97,6 +97,26 @@ static OnPressResult id_overlay_align(OnPressContext &ctx) {
   return OnPressResult::Handled;
 }
 
+static OnPressResult id_overlay_offset_x(OnPressContext &ctx) {
+  const int off = atoi(ctx.value.c_str());
+  if (off == ctx.pending.overlay_offset_x) {
+    return OnPressResult::EarlyReturn;
+  }
+  ctx.pending.overlay_offset_x = off;
+  ctx.rebuild_overlay = true;
+  return OnPressResult::Handled;
+}
+
+static OnPressResult id_overlay_offset_y(OnPressContext &ctx) {
+  const int off = atoi(ctx.value.c_str());
+  if (off == ctx.pending.overlay_offset_y) {
+    return OnPressResult::EarlyReturn;
+  }
+  ctx.pending.overlay_offset_y = off;
+  ctx.rebuild_overlay = true;
+  return OnPressResult::Handled;
+}
+
 static OnPressResult id_overlay_font_size(OnPressContext &ctx) {
   const int size = atoi(ctx.value.c_str());
   if (size == ctx.pending.overlay_font_size) {
@@ -162,6 +182,8 @@ static const OnPressExactEntry kExact[] = {
     {"id_all_cpu_usage", id_all_cpu_usage},
     {"id_overlay_change_pos", id_overlay_change_pos},
     {"id_overlay_align", id_overlay_align},
+    {"id_overlay_offset_x", id_overlay_offset_x},
+    {"id_overlay_offset_y", id_overlay_offset_y},
     {"id_overlay_font_size", id_overlay_font_size},
     {"id_overlay_fps_order", id_overlay_fps_order},
     {"id_overlay_cpu_order", id_overlay_cpu_order},

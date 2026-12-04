@@ -435,7 +435,11 @@
         "display.unlock_hfr_vrr.sub": "Unlock high frame rate (HFR) and VRR app attributes · Credit: illusionyy (ps-patch-system)",
         "display.force_120hz": "Force 120Hz output",
         "display.force_120hz.sub": "Force 120Hz VideoOut on game launch (most games also require Unlock HFR/VRR attributes) · Credit: illusionyy (ps-patch-system)",
-        "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system"
+        "about.project.ps_patch_system": "Forced 120Hz output (ps-patch-system) — by illusionyy (not original to OnionHEN) — https://github.com/illusionyy/ps-patch-system",
+        "overlay.offset_x": "Horizontal Offset",
+        "overlay.offset_x.sub": "Shift the overlay bar left or right (fine-tune in Web UI :9080)",
+        "overlay.offset_y": "Vertical Offset",
+        "overlay.offset_y.sub": "Shift the overlay bar up or down (fine-tune in Web UI :9080)"
     },
     "notifications": {
         "notify.pkg.install_started": "The system installer accepted the package request. Follow progress in Notifications.",

@@ -69,6 +69,9 @@ bool g_thread_started = false;
 void tune_socket(int s) {
   int yes = 1;
   (void)setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
+#ifdef SO_NOSIGPIPE
+  (void)setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
+#endif
   int buf_sz = static_cast<int>(kIoBufBytes);
   (void)setsockopt(s, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof(buf_sz));
   (void)setsockopt(s, SOL_SOCKET, SO_SNDBUF, &buf_sz, sizeof(buf_sz));
@@ -1457,6 +1460,7 @@ async function pkgPreview(p){
   const d=await r.json();if(!d.ok)return toast(d.message||"Cannot read PKG");
   $("pkgPrevTitle").textContent=d.title||d.title_id||p.split("/").pop();
   $("pkgPrevMeta").innerHTML=`<b>Title ID:</b> ${d.title_id||"--"}<br><b>Content ID:</b> ${d.content_id||"--"}<br><b>Type:</b> ${d.category||"--"} • <b>Ver:</b> ${d.version||"--"}<br><b>Size:</b> ${fmtBytes(d.size)}`;
+  $("pkgPrevIcon").src="";
   $("pkgPrevIcon").style.display=d.has_icon?"block":"none";
   if(d.has_icon)$("pkgPrevIcon").src="/api/pkg/icon?path="+encodeURIComponent(p);
   $("pkgPrevMountBtn").classList.toggle("hidden",!window._ps4mActive||!d.title_id);
@@ -3058,15 +3062,41 @@ void handle_pkg_icon(int fd, const std::string &file_path) {
     send_response(fd, 500, "Internal Server Error", "text/plain", "Open failed", 11);
     return;
   }
-  std::vector<uint8_t> png(m.icon_size);
-  const bool ok = read_at(in_fd, m.icon_off, png.data(), png.size());
-  ::close(in_fd);
-  if (!ok) {
-    send_response(fd, 500, "Internal Server Error", "text/plain", "Read failed", 11);
+  if (::lseek(in_fd, static_cast<off_t>(m.icon_off), SEEK_SET) < 0) {
+    ::close(in_fd);
+    send_response(fd, 500, "Internal Server Error", "text/plain", "Seek failed", 11);
     return;
   }
-  send_response(fd, 200, "OK", "image/png",
-                reinterpret_cast<const char *>(png.data()), png.size());
+  char hdr[512];
+  const int hn = std::snprintf(
+      hdr, sizeof(hdr),
+      "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n"
+      "Content-Length: %u\r\nCache-Control: public, max-age=300\r\n"
+      "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
+      m.icon_size);
+  if (hn <= 0 || !write_all_fd(fd, hdr, static_cast<size_t>(hn))) {
+    ::close(in_fd);
+    return;
+  }
+  std::vector<uint8_t> buf(65536);
+  uint32_t rem = m.icon_size;
+  while (rem > 0) {
+    const size_t to_read = rem > buf.size() ? buf.size() : static_cast<size_t>(rem);
+    const ssize_t n = ::read(in_fd, buf.data(), to_read);
+    if (n <= 0)
+      break;
+    size_t off = 0;
+    while (off < static_cast<size_t>(n)) {
+      const ssize_t w = send(fd, buf.data() + off, static_cast<size_t>(n) - off, 0);
+      if (w <= 0) {
+        ::close(in_fd);
+        return;
+      }
+      off += static_cast<size_t>(w);
+    }
+    rem -= static_cast<uint32_t>(n);
+  }
+  ::close(in_fd);
 }
 
 void handle_fs_read(int fd, const std::string &file_path) {
@@ -3199,8 +3229,10 @@ bool proxy_local_http(uint16_t port, const std::string &method,
 }
 
 void handle_system_diag_zip(int fd) {
+  static std::atomic<uint64_t> g_diag_seq{0};
   (void)::mkdir("/data/OnionHEN/tmp", 0777);
-  const std::string zip_path = "/data/OnionHEN/tmp/onionhen_diag.zip";
+  const std::string zip_path = "/data/OnionHEN/tmp/onionhen_diag_" +
+                               std::to_string(g_diag_seq.fetch_add(1, std::memory_order_relaxed)) + ".zip";
   (void)::unlink(zip_path.c_str());
 
   mz_zip_archive za{};

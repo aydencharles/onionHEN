@@ -743,9 +743,9 @@ void setup_proc_hooks() {
                    : -1;
       },
       []() -> int {
-        return sceSystemServiceGetAppIdOfRunningBigApp
-                   ? sceSystemServiceGetAppIdOfRunningBigApp()
-                   : -1;
+        std::string tid;
+        int appid = -1;
+        return get_running_app_tid(tid, appid) ? appid : -1;
       });
 }
 

@@ -109,8 +109,9 @@ void fill_file_browser_root_page(ps5ui::Page &page,
                                  const std::vector<RootLocation> &roots,
                                  const ChildLinkBuilder &link_for_root);
 
-void fill_file_browser_dir_page(ps5ui::Page &page, std::uint64_t page_token,
-                                const BrowserListing &listing,
-                                const ChildLinkBuilder &link_for_dir);
+void fill_file_browser_dir_page(
+    ps5ui::Page &page, std::uint64_t page_token, const BrowserListing &listing,
+    const ChildLinkBuilder &link_for_dir, bool select_mode = false,
+    const std::function<bool(const BrowserEntry &)> &is_selected = {});
 
 } // namespace onion::shellui::file_browser

@@ -506,9 +506,10 @@ void fill_file_browser_root_page(ps5ui::Page &page,
   }
 }
 
-void fill_file_browser_dir_page(ps5ui::Page &page, std::uint64_t page_token,
-                                const BrowserListing &listing,
-                                const ChildLinkBuilder &link_for_dir) {
+void fill_file_browser_dir_page(
+    ps5ui::Page &page, std::uint64_t page_token, const BrowserListing &listing,
+    const ChildLinkBuilder &link_for_dir, bool select_mode,
+    const std::function<bool(const BrowserEntry &)> &is_selected) {
   if (!listing.accessible) {
     page.label("id_fb_inaccessible",
                toolbox_i18n::tr("file_browser.inaccessible"));
@@ -521,22 +522,40 @@ void fill_file_browser_dir_page(ps5ui::Page &page, std::uint64_t page_token,
 
   for (std::size_t i = 0; i < listing.entries.size(); ++i) {
     const BrowserEntry &entry = listing.entries[i];
+    const bool selected = is_selected ? is_selected(entry) : false;
+    const std::string badge =
+        selected ? "[✓] " : (select_mode ? "[ ] " : "");
     if (entry.kind == FileKind::Directory) {
-      const std::string target_xml =
-          link_for_dir ? link_for_dir(i, entry.name) : std::string();
-      page.link(std::string(kDirPrefix) + std::to_string(page_token) + "_" +
-                    std::to_string(i),
-                entry.name + "/", target_xml,
-                toolbox_i18n::tr("file_browser.folder_tag"),
-                icon_for_entry(entry));
+      const std::string dir_id =
+          std::string(kDirPrefix) + std::to_string(page_token) + "_" +
+          std::to_string(i);
+      if (select_mode) {
+        page.button(dir_id, badge + entry.name + "/",
+                    selected ? "SELECTED • Tap to unselect"
+                             : "Folder • Tap to select",
+                    std::nullopt, icon_for_entry(entry));
+      } else {
+        const std::string target_xml =
+            link_for_dir ? link_for_dir(i, entry.name) : std::string();
+        page.link(dir_id, badge + entry.name + "/", target_xml,
+                  toolbox_i18n::tr("file_browser.folder_tag"),
+                  icon_for_entry(entry));
+      }
     } else {
-      const ConfirmSpec confirm = confirm_spec_for(entry);
-      page.button(
+      const std::string file_id =
           std::string(kFilePrefix) + std::to_string(page_token) + "_" +
-              std::to_string(i),
-          entry.name, format_file_subtitle(entry), std::nullopt,
-          icon_for_entry(entry), ps5ui::Style::None, confirm.message,
-          confirm.phrase);
+          std::to_string(i);
+      if (select_mode) {
+        page.button(file_id, badge + entry.name,
+                    selected ? "SELECTED • " + format_file_subtitle(entry)
+                             : format_file_subtitle(entry),
+                    std::nullopt, icon_for_entry(entry));
+      } else {
+        const ConfirmSpec confirm = confirm_spec_for(entry);
+        page.button(file_id, badge + entry.name, format_file_subtitle(entry),
+                    std::nullopt, icon_for_entry(entry), ps5ui::Style::None,
+                    confirm.message, confirm.phrase);
+      }
     }
   }
   if (listing.truncated) {

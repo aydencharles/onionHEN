@@ -1,11 +1,14 @@
 /* Copyright (C) 2026 OnionHEN / LightningMods
  *
- * Remote Music Player: links libSceAudioOut directly in daemon and plays
- * 48kHz stereo S16 PCM chunks on the MAIN audio port without writing to disk.
+ * Remote Music Player: links libSceAudioOut directly in daemon, attaches to
+ * the foreground ShellUI/game PID so audio is unmuted by PS5 focus policy,
+ * and plays 48kHz stereo S16 PCM chunks without writing to disk.
  */
 #include "remote_audio.hpp"
+#include "daemon_ops.hpp"
 
 #include <onion/log.h>
+#include <onion/proc_query.h>
 
 #include <algorithm>
 #include <chrono>
@@ -20,6 +23,8 @@
 
 extern "C" {
 int sceAudioOutInit(void);
+int sceAudioOutAttachToApplicationByPid(int pid);
+int sceAudioOutDetachFromApplicationByPid(int pid);
 int sceAudioOutOpen(int userId, int type, int index, uint32_t len,
                     uint32_t freq, uint32_t param);
 int sceAudioOutOutput(int handle, const void *ptr);
@@ -52,6 +57,8 @@ std::string g_title;
 bool g_thread_started = false;
 bool g_audio_inited = false;
 int g_port_handle = -1;
+int g_attached_pid = -1;
+bool g_logged_out = false;
 std::string g_error;
 
 int open_port_locked() {
@@ -62,11 +69,22 @@ int open_port_locked() {
     g_audio_inited = true;
   }
 
+  int target_pid = get_game_pid();
+  if (target_pid <= 0)
+    target_pid = static_cast<int>(onion_find_pid("SceShellUI"));
+  if (target_pid > 0 && g_attached_pid != target_pid) {
+    if (g_attached_pid > 0)
+      (void)sceAudioOutDetachFromApplicationByPid(g_attached_pid);
+    const int arc = sceAudioOutAttachToApplicationByPid(target_pid);
+    LOG_INFO("remote_audio: attach pid=%d rc=0x%08x", target_pid,
+             static_cast<unsigned>(arc));
+    g_attached_pid = (arc == 0) ? target_pid : -1;
+  }
+
   int32_t fg_user = 0xff;
   if (sceUserServiceGetForegroundUser(&fg_user) != 0 || fg_user < 0)
     fg_user = 0xff;
 
-  // Try MAIN (0) first with foreground user, then system user (0xff), then BGM (1).
   const struct {
     int uid;
     int type;
@@ -81,6 +99,7 @@ int open_port_locked() {
     const int h = sceAudioOutOpen(a.uid, a.type, 0, kFrameSamples, kSampleRate, 1);
     if (h >= 0) {
       g_port_handle = h;
+      g_logged_out = false;
       int vol[8] = {32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768};
       (void)sceAudioOutSetVolume(h, 0x3, vol);
       g_error.clear();
@@ -102,6 +121,10 @@ void close_port_locked() {
   if (g_port_handle >= 0) {
     (void)sceAudioOutClose(g_port_handle);
     g_port_handle = -1;
+  }
+  if (g_attached_pid > 0) {
+    (void)sceAudioOutDetachFromApplicationByPid(g_attached_pid);
+    g_attached_pid = -1;
   }
 }
 
@@ -157,7 +180,12 @@ void audio_worker() {
       }
     }
 
-    (void)sceAudioOutOutput(handle, frame.data());
+    const int orc = sceAudioOutOutput(handle, frame.data());
+    if (have_audio && !g_logged_out) {
+      g_logged_out = true;
+      LOG_INFO("remote_audio: first sceAudioOutOutput rc=0x%08x",
+               static_cast<unsigned>(orc));
+    }
   }
 }
 

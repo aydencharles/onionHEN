@@ -12,6 +12,7 @@
 #include "onion_cjson.hpp"
 #include "plugin_manager_runtime.hpp"
 #include "plugin_ui_bridge_server.hpp"
+#include "remote_audio.hpp"
 #include "sprx_plugin_manager_runtime.hpp"
 
 #include <onion/fps_sample.h>
@@ -303,6 +304,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
     <button class="tab" data-tab="fm">📂 File Manager</button>
     <button class="tab" data-tab="games">🕹️ Games</button>
     <button class="tab" data-tab="media">📸 Media</button>
+    <button class="tab" data-tab="music">🎵 Remote Music</button>
     <button class="tab" data-tab="cheats">🎮 Cheats &amp; Patches</button>
     <button class="tab" data-tab="tools">🔌 Payloads &amp; Plugins</button>
     <button class="tab" data-tab="logs">📜 Logs</button>
@@ -524,6 +526,52 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
         </span>
       </h2>
       <div class="list" id="cheatFilesList" style="max-height:220px"></div>
+    </div>
+  </div>
+
+  <div id="tab-music" class="grid two hidden">
+    <div class="card">
+      <h2>
+        <span>🎵 Remote Music Player (Zero Copy)</span>
+        <span class="sub" id="rmState">Idle</span>
+      </h2>
+      <div class="drop" id="rmDrop" style="padding:18px;margin-bottom:12px">
+        <div style="font-size:22px">🎧</div>
+        <div><b>Tap to Pick Music from Phone / PC</b> or drop audio files here</div>
+        <div class="sub">MP3, M4A/AAC, FLAC, OGG, WAV, OPUS — streams live to PS5 speakers without copying</div>
+        <input id="rmFileIn" type="file" accept="audio/*" multiple class="hidden">
+      </div>
+      <div style="padding:12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--border);margin-bottom:12px">
+        <div style="font-weight:700;font-size:15px;margin-bottom:4px" id="rmTitle">No track selected</div>
+        <div class="row" style="justify-content:space-between;margin-bottom:6px">
+          <span class="sub" id="rmTime">0:00 / 0:00</span>
+          <span class="sub" id="rmBuf">Buffer: 0.0s</span>
+        </div>
+        <input id="rmSeek" type="range" min="0" max="1000" value="0" style="width:100%;margin-bottom:10px">
+        <div class="row" style="justify-content:center;gap:8px;margin-bottom:10px">
+          <button class="btn sec" id="rmPrevBtn">⏮️ Prev</button>
+          <button class="btn" id="rmPlayBtn">▶️ Play</button>
+          <button class="btn sec" id="rmStopBtn">⏹️ Stop</button>
+          <button class="btn sec" id="rmNextBtn">⏭️ Next</button>
+          <button class="btn sec" id="rmLoopBtn" title="Repeat">🔁 Off</button>
+          <button class="btn sec" id="rmShufBtn" title="Shuffle">🔀 Off</button>
+        </div>
+        <div class="row" style="gap:10px">
+          <span class="sub">🔊 PS5 Volume</span>
+          <input id="rmVol" type="range" min="0" max="100" value="85" style="flex:1">
+          <span class="sub" id="rmVolTxt">85%</span>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>
+        <span>🎼 Playlist Queue <span class="sub" id="rmCount">(0)</span></span>
+        <span class="row">
+          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="rmAddBtn">+ Add Songs</button>
+          <button class="btn danger" style="padding:5px 10px;font-size:12px" id="rmClrBtn">Clear</button>
+        </span>
+      </h2>
+      <div class="list" id="rmQueue" style="max-height:420px"></div>
     </div>
   </div>
 
@@ -2000,6 +2048,126 @@ $("shutdownStackBtn").onclick=async()=>{
   const r=await fetch("/api/system/shutdown_stack",{method:"POST"});const d=await r.json();
   toast(d.message||"Shutting down...");
 };
+
+/* Remote Music Player (Web Audio -> 48kHz S16 PCM -> PS5 sceAudioOut) */
+let rmQueue=[],rmIdx=-1,rmGen=0,rmPaused=false,rmLoop=0,rmShuf=false,rmCtx=null,rmPcmL=null,rmPcmR=null,rmTotal=0,rmSent=0,rmBaseFrame=0,rmPumpTmr=null,rmBusy=false;
+function rmFmtTime(sec){sec=Math.max(0,Math.floor(sec));const m=Math.floor(sec/60),s=sec%60;return m+":"+(s<10?"0":"")+s;}
+function rmRenderQueue(){
+  const ql=$("rmQueue");ql.innerHTML="";$("rmCount").textContent=`(${rmQueue.length})`;
+  if(!rmQueue.length){ql.innerHTML='<div class="sub" style="padding:14px;text-align:center">No songs yet — tap "+ Add Songs" to pick music from your phone or PC</div>';return;}
+  rmQueue.forEach((f,i)=>{
+    const el=document.createElement("div");el.className="item"+(i===rmIdx?" sel":"");
+    const left=document.createElement("div");left.style.cssText="flex:1;min-width:0;cursor:pointer";
+    const nm=document.createElement("div");nm.className="name";nm.textContent=(i===rmIdx?"🔊 ":"🎵 ")+f.name;
+    const mt=document.createElement("div");mt.className="meta";mt.textContent=fmtBytes(f.size);
+    left.append(nm,mt);left.onclick=()=>rmPlayIdx(i);
+    const rm=document.createElement("button");rm.className="btn danger";rm.style.cssText="padding:4px 8px;font-size:11px";rm.textContent="✕";
+    rm.onclick=ev=>{ev.stopPropagation();rmQueue.splice(i,1);if(i===rmIdx)rmStop();else if(i<rmIdx)rmIdx--;rmRenderQueue();};
+    el.append(left,rm);ql.appendChild(el);
+  });
+}
+function rmAddFiles(files){
+  const startEmpty=rmQueue.length===0;
+  for(const f of files){if(f.type.startsWith("audio/")||/\.(mp3|m4a|aac|flac|ogg|wav|opus|webm|mp4)$/i.test(f.name))rmQueue.push(f);}
+  rmRenderQueue();
+  if(startEmpty&&rmQueue.length>0)rmPlayIdx(0);
+}
+function rmDecodeTo48k(ab){
+  if(!rmCtx)rmCtx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:48000});
+  return rmCtx.decodeAudioData(ab).then(buf=>{
+    const sr=buf.sampleRate,len=buf.length,c0=buf.getChannelData(0),c1=buf.numberOfChannels>1?buf.getChannelData(1):c0;
+    if(sr===48000)return {l:c0,r:c1,len};
+    const outLen=Math.floor(len*48000/sr),ol=new Float32Array(outLen),or=new Float32Array(outLen);
+    for(let i=0;i<outLen;i++){const p=i*sr/48000,i0=Math.floor(p),i1=Math.min(i0+1,len-1),t=p-i0;ol[i]=c0[i0]*(1-t)+c0[i1]*t;or[i]=c1[i0]*(1-t)+c1[i1]*t;}
+    return {l:ol,r:or,len:outLen};
+  });
+}
+async function rmPlayIdx(i){
+  if(i<0||i>=rmQueue.length)return;
+  rmIdx=i;rmGen++;const myGen=rmGen;rmPaused=false;rmRenderQueue();
+  const f=rmQueue[i];$("rmTitle").textContent=f.name;$("rmState").textContent="Decoding...";
+  try{
+    const dec=await rmDecodeTo48k(await f.arrayBuffer());
+    if(myGen!==rmGen)return;
+    rmPcmL=dec.l;rmPcmR=dec.r;rmTotal=dec.len;rmSent=0;rmBaseFrame=0;
+    const r=await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:"start",gen:myGen,title:f.name})});
+    const d=await r.json();if(!d.ok){$("rmState").textContent="Audio Error";return toast(d.error||"PS5 AudioOut failed");}
+    $("rmPlayBtn").textContent="⏸️ Pause";$("rmState").textContent="Streaming";
+    if(!rmPumpTmr)rmPumpTmr=setInterval(rmPump,180);
+    rmPump();
+  }catch(e){$("rmState").textContent="Decode failed";toast("Cannot decode "+f.name);}
+}
+async function rmPump(){
+  if(rmBusy||!rmPcmL||rmIdx<0)return;
+  rmBusy=true;
+  try{
+    const r=await fetch("/api/audio/status");const st=await r.json();
+    if(!st.ok||!st.playing||st.gen!==rmGen){rmBusy=false;return;}
+    const curSec=(rmBaseFrame/48000)+(st.played_ms/1000),totSec=rmTotal/48000;
+    $("rmTime").textContent=rmFmtTime(curSec)+" / "+rmFmtTime(totSec);
+    $("rmBuf").textContent="Buffer: "+(st.buffered_ms/1000).toFixed(1)+"s";
+    $("rmSeek").value=totSec>0?Math.min(1000,Math.floor(curSec*1000/totSec)):0;
+    $("rmState").textContent=st.paused?"Paused":(st.error?"Error: "+st.error:"Playing on PS5");
+    if(!st.paused&&st.buffered_ms<2500&&rmSent<rmTotal){
+      const frames=Math.min(24000,rmTotal-rmSent); // 0.5s @ 48kHz
+      const buf=new Int16Array(frames*2);
+      for(let k=0;k<frames;k++){
+        const l=Math.max(-1,Math.min(1,rmPcmL[rmSent+k])),rr=Math.max(-1,Math.min(1,rmPcmR[rmSent+k]));
+        buf[k*2]=l<0?l*32768:l*32767;buf[k*2+1]=rr<0?rr*32768:rr*32767;
+      }
+      const pr=await fetch("/api/audio/push?gen="+rmGen,{method:"POST",body:buf.buffer});
+      const pd=await pr.json();
+      if(pd.ok)rmSent+=frames;
+    }else if(rmSent>=rmTotal&&st.buffered_ms===0&&!st.paused){
+      if(rmLoop===2)rmPlayIdx(rmIdx);
+      else rmNext(true);
+    }
+  }catch(_){}
+  rmBusy=false;
+}
+function rmNext(auto){
+  if(!rmQueue.length)return;
+  if(rmShuf&&rmQueue.length>1){let n=rmIdx;while(n===rmIdx)n=Math.floor(Math.random()*rmQueue.length);rmPlayIdx(n);}
+  else if(rmIdx+1<rmQueue.length)rmPlayIdx(rmIdx+1);
+  else if(rmLoop===1||!auto)rmPlayIdx(0);
+  else rmStop();
+}
+async function rmStop(){
+  rmGen++;rmPcmL=rmPcmR=null;rmTotal=rmSent=0;
+  if(rmPumpTmr){clearInterval(rmPumpTmr);rmPumpTmr=null;}
+  await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:"stop"})}).catch(()=>{});
+  $("rmState").textContent="Stopped";$("rmPlayBtn").textContent="▶️ Play";$("rmSeek").value=0;$("rmTime").textContent="0:00 / 0:00";$("rmBuf").textContent="Buffer: 0.0s";
+}
+$("rmDrop").onclick=()=>$("rmFileIn").click();
+$("rmAddBtn").onclick=()=>$("rmFileIn").click();
+$("rmFileIn").onchange=e=>{if(e.target.files.length)rmAddFiles(e.target.files);e.target.value="";};
+$("rmDrop").ondragover=e=>{e.preventDefault();$("rmDrop").classList.add("drag");};
+$("rmDrop").ondragleave=()=>$("rmDrop").classList.remove("drag");
+$("rmDrop").ondrop=e=>{e.preventDefault();$("rmDrop").classList.remove("drag");if(e.dataTransfer.files.length)rmAddFiles(e.dataTransfer.files);};
+$("rmPlayBtn").onclick=async()=>{
+  if(rmIdx<0){if(rmQueue.length)rmPlayIdx(0);return;}
+  rmPaused=!rmPaused;
+  await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:rmPaused?"pause":"resume"})});
+  $("rmPlayBtn").textContent=rmPaused?"▶️ Resume":"⏸️ Pause";
+};
+$("rmStopBtn").onclick=rmStop;
+$("rmPrevBtn").onclick=()=>rmPlayIdx(rmIdx>0?rmIdx-1:rmQueue.length-1);
+$("rmNextBtn").onclick=()=>rmNext(false);
+$("rmLoopBtn").onclick=()=>{rmLoop=(rmLoop+1)%3;$("rmLoopBtn").textContent=rmLoop===0?"🔁 Off":(rmLoop===1?"🔁 All":"🔂 One");};
+$("rmShufBtn").onclick=()=>{rmShuf=!rmShuf;$("rmShufBtn").textContent=rmShuf?"🔀 On":"🔀 Off";};
+$("rmClrBtn").onclick=()=>{rmQueue=[];rmIdx=-1;rmStop();rmRenderQueue();};
+$("rmVol").oninput=async()=>{
+  const v=+$("rmVol").value;$("rmVolTxt").textContent=v+"%";
+  await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:"volume",volume:v})}).catch(()=>{});
+};
+$("rmSeek").onchange=async()=>{
+  if(!rmTotal||rmIdx<0)return;
+  rmGen++;const f=Math.floor((+$("rmSeek").value/1000)*rmTotal);
+  rmSent=f;rmBaseFrame=f;
+  await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:"start",gen:rmGen,title:rmQueue[rmIdx].name})});
+  rmPump();
+};
+rmRenderQueue();
 
 function makeQrSvg(text){
   const b=[];const u=new TextEncoder().encode(text);
@@ -4299,6 +4467,23 @@ void handle_client(int fd) {
     handle_info(fd);
     return;
   }
+  if (method == "GET" && path == "/api/audio/status") {
+    const auto st = onion::daemon::remote_audio::status();
+    std::string j = "{\"ok\":true,\"ready\":";
+    j += st.ready ? "true" : "false";
+    j += ",\"playing\":";
+    j += st.playing ? "true" : "false";
+    j += ",\"paused\":";
+    j += st.paused ? "true" : "false";
+    j += ",\"gen\":" + std::to_string(st.gen);
+    j += ",\"buffered_ms\":" + std::to_string(st.buffered_ms);
+    j += ",\"played_ms\":" + std::to_string(st.played_ms);
+    j += ",\"volume\":" + std::to_string(st.volume);
+    j += ",\"title\":\"" + json_escape(st.title) + "\"";
+    j += ",\"error\":\"" + json_escape(st.error) + "\"}";
+    send_json(fd, 200, j);
+    return;
+  }
   if (method == "GET" && path == "/api/fs/list") {
     handle_fs_list(fd, query_param(query, "path"));
     return;
@@ -4630,6 +4815,29 @@ void handle_client(int fd) {
     send_json(fd, 200, json);
     return;
   }
+  if (method == "POST" && path == "/api/audio/push") {
+    const uint64_t gen = std::strtoull(query_param(query, "gen").c_str(), nullptr, 10);
+    if (content_len == 0 || content_len > 2ULL * 1024ULL * 1024ULL) {
+      send_json(fd, 400, "{\"ok\":false,\"message\":\"Invalid PCM size\"}");
+      return;
+    }
+    std::vector<uint8_t> pcm(static_cast<size_t>(content_len));
+    size_t got = 0;
+    if (req.size() > body_off) {
+      got = std::min<size_t>(req.size() - body_off, pcm.size());
+      std::memcpy(pcm.data(), req.data() + body_off, got);
+    }
+    while (got < pcm.size()) {
+      const ssize_t n = recv(fd, pcm.data() + got, pcm.size() - got, 0);
+      if (n <= 0)
+        break;
+      got += static_cast<size_t>(n);
+    }
+    const bool ok = (got == pcm.size()) &&
+                    onion::daemon::remote_audio::push_pcm(gen, pcm.data(), pcm.size());
+    send_json(fd, 200, ok ? "{\"ok\":true}" : "{\"ok\":false}");
+    return;
+  }
   if (method == "POST" && path == "/api/fs/upload") {
     std::string dir = query_param(query, "dir");
     while (dir.size() > 1 && dir.back() == '/')
@@ -4793,6 +5001,35 @@ void handle_client(int fd) {
     const bool ok = (::unlink(pkg_path.c_str()) == 0);
     send_json(fd, ok ? 200 : 500,
               ok ? "{\"ok\":true}" : "{\"ok\":false}");
+    return;
+  }
+
+  if (method == "POST" && path == "/api/audio/control") {
+    std::string cmd;
+    (void)extract_json_string(body, "cmd", cmd);
+    if (cmd == "start") {
+      std::string title;
+      (void)extract_json_string(body, "title", title);
+      uint64_t gen = 1;
+      if (const size_t gp = body.find("\"gen\":"); gp != std::string::npos)
+        gen = std::strtoull(body.c_str() + gp + 6, nullptr, 10);
+      onion::daemon::remote_audio::start(gen, title);
+    } else if (cmd == "pause") {
+      onion::daemon::remote_audio::pause();
+    } else if (cmd == "resume") {
+      onion::daemon::remote_audio::resume();
+    } else if (cmd == "stop") {
+      onion::daemon::remote_audio::stop();
+    } else if (cmd == "volume") {
+      int vol = 85;
+      if (const size_t vp = body.find("\"volume\":"); vp != std::string::npos)
+        vol = std::atoi(body.c_str() + vp + 9);
+      onion::daemon::remote_audio::set_volume(vol);
+    }
+    const auto st = onion::daemon::remote_audio::status();
+    send_json(fd, 200,
+              std::string("{\"ok\":") + (st.ready ? "true" : "false") +
+                  ",\"error\":\"" + json_escape(st.error) + "\"}");
     return;
   }
 

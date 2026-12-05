@@ -24,7 +24,6 @@ along with this program; see the file COPYING. If not, see
 #include "ipc.hpp"
 #include "onion_icon_source_hook.hpp"
 #include "plugin_ui_bridge_client.hpp"
-#include "shellui_audio.hpp"
 #include "proc.h"
 #include "ps5/kernel.h"
 #include "startup_guard.hpp"
@@ -890,7 +889,6 @@ int main(int argc, char const* argv[]) {
   onion::shellui::dynamic_ui::configure(sw.version);
   if (!onion::shellui::plugin_ui_bridge::start())
     LOG_ERROR("Failed to start dynamic plugin UI bridge");
-  onion::shellui::audio_bridge::start();
   LOG_DEBUG("System Software Version: %s is_3xx: %s debug_settings_old: %s",
               sw.version_str, rt.is_3xx ? "Yes" : "No",
               shellui_debug_settings_uses_old_route() ? "Yes" : "No");

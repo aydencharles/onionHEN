@@ -705,7 +705,7 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
   </div>
 </div>
 <div class="toast" id="toast"></div>
-<div id="imgModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.88);display:grid;place-items:center;z-index:80;padding:18px" onclick="if(event.target===this){$('imgModalVid').pause();this.classList.add('hidden');}">
+<div id="imgModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.88);display:grid;place-items:center;z-index:80;padding:18px" onclick="if(event.target===this)closeMediaModal()">
   <div class="card" style="max-width:92vw;max-height:92vh;display:flex;flex-direction:column;gap:10px;padding:12px">
     <div class="row" style="justify-content:space-between">
       <span id="imgModalCap" class="sub" style="font-weight:600">--</span>
@@ -714,11 +714,14 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
         <button class="btn sec" style="padding:4px 9px;font-size:12px" id="imgNextBtn">▶ Next</button>
         <button class="btn" style="padding:4px 9px;font-size:12px" id="imgDlBtn">⬇️ Download</button>
         <button class="btn danger" style="padding:4px 9px;font-size:12px" id="imgDelBtn">🗑️</button>
-        <button class="btn sec" style="padding:4px 9px;font-size:12px" onclick="$('imgModalVid').pause();$('imgModal').classList.add('hidden')">✕</button>
+        <button class="btn sec" style="padding:4px 9px;font-size:12px" onclick="closeMediaModal()">✕</button>
       </span>
     </div>
     <img id="imgModalPic" style="max-width:88vw;max-height:76vh;border-radius:10px;object-fit:contain">
     <video id="imgModalVid" controls class="hidden" style="max-width:88vw;max-height:76vh;border-radius:10px;background:#000"></video>
+    <audio id="imgModalAud" controls class="hidden" style="width:min(76vw,560px);margin:14px 0"></audio>
+    <iframe id="imgModalFrame" class="hidden" style="width:82vw;height:74vh;border:0;border-radius:10px;background:#fff"></iframe>
+    <pre id="imgModalTxt" class="hidden" style="width:82vw;max-height:74vh;overflow:auto;margin:0;padding:14px;border-radius:10px;background:#0b101b;color:#e5e7eb;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word"></pre>
   </div>
 </div>
 <div id="qrModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.78);display:grid;place-items:center;z-index:84;padding:18px" onclick="if(event.target===this)this.classList.add('hidden')">
@@ -1079,6 +1082,66 @@ function fmRenderRoots(){
     rb.appendChild(b);
   }
 }
+function closeMediaModal(){
+  const v=$("imgModalVid"),a=$("imgModalAud"),f=$("imgModalFrame");
+  if(v){v.pause();v.removeAttribute("src");v.load();}
+  if(a){a.pause();a.removeAttribute("src");a.load();}
+  if(f)f.src="about:blank";
+  $("imgModal").classList.add("hidden");
+}
+function fmMediaKind(name){
+  const n=(name||"").toLowerCase();
+  if(/\.(png|jpe?g|webp|gif|bmp|svg|ico|avif)$/.test(n))return "image";
+  if(/\.(mp4|webm|mkv|mov|m4v|avi|ogv)$/.test(n))return "video";
+  if(/\.(mp3|wav|ogg|flac|m4a|aac|opus)$/.test(n))return "audio";
+  if(/\.pdf$/.test(n))return "pdf";
+  if(/\.(txt|log|json|ini|xml|cfg|conf|sh|md|ya?ml|csv|js|css|html?|c|cpp|h|hpp|py|sfo)$/.test(n))return "text";
+  return "";
+}
+function fmHideModalViews(){
+  const v=$("imgModalVid"),a=$("imgModalAud");
+  v.pause();v.classList.add("hidden");
+  a.pause();a.classList.add("hidden");
+  $("imgModalPic").classList.add("hidden");
+  $("imgModalFrame").classList.add("hidden");
+  $("imgModalTxt").classList.add("hidden");
+}
+async function fmPreviewList(items,idx,p){
+  if(idx<0||idx>=items.length)return;
+  const it=items[idx],kind=fmMediaKind(it.name);
+  if(!kind)return;
+  const url="/api/fs/download?path="+encodeURIComponent(it.full)+"&inline=1";
+  fmHideModalViews();
+  $("imgModalCap").textContent=`${it.name} (${fmtBytes(it.size)}) • ${idx+1}/${items.length}`;
+  $("imgPrevBtn").disabled=idx<=0;$("imgNextBtn").disabled=idx>=items.length-1;
+  $("imgPrevBtn").onclick=()=>fmPreviewList(items,idx-1,p);
+  $("imgNextBtn").onclick=()=>fmPreviewList(items,idx+1,p);
+  $("imgDlBtn").onclick=()=>location.href="/api/fs/download?path="+encodeURIComponent(it.full);
+  $("imgDelBtn").onclick=async()=>{
+    if(!confirm("Delete "+it.name+"?"))return;
+    const r=await fetch("/api/fs/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:it.full})});
+    const d=await r.json();if(!d.ok)return toast(d.message||"Delete failed");
+    closeMediaModal();fmLoad(p,fmPanes[p].cur);
+  };
+  if(kind==="image"){
+    $("imgModalPic").classList.remove("hidden");$("imgModalPic").src=url;
+  }else if(kind==="video"){
+    $("imgModalVid").classList.remove("hidden");$("imgModalVid").src=url;$("imgModalVid").play().catch(()=>{});
+  }else if(kind==="audio"){
+    $("imgModalAud").classList.remove("hidden");$("imgModalAud").src=url;$("imgModalAud").play().catch(()=>{});
+  }else if(kind==="pdf"){
+    $("imgModalFrame").classList.remove("hidden");$("imgModalFrame").src=url;
+  }else if(kind==="text"){
+    $("imgModalTxt").classList.remove("hidden");
+    if(it.size>2097152){$("imgModalTxt").textContent="File too large for inline text preview (>2 MB). Use Hex preview or Download.";}
+    else{
+      $("imgModalTxt").textContent="Loading...";
+      try{const r=await fetch(url);$("imgModalTxt").textContent=await r.text();}
+      catch(_){$("imgModalTxt").textContent="Failed to load text preview.";}
+    }
+  }
+  $("imgModal").classList.remove("hidden");
+}
 function fmRender(p){
   fmRenderCrumbs(p);
   const pn=fmPanes[p];
@@ -1086,8 +1149,11 @@ function fmRender(p){
   const list=$("fmList"+p);list.innerHTML="";
   const filtered=fmSorted(pn.entries).filter(e=>!q||e.name.toLowerCase().includes(q));
   if(!filtered.length){list.innerHTML='<div class="sub" style="padding:14px;text-align:center">Empty folder — drop files here to upload</div>';fmUpdateToolbar();return;}
+  const previewables=filtered.filter(e=>!e.dir&&fmMediaKind(e.name)!=="").map(e=>({name:e.name,size:e.size,full:fmJoin(pn.cur,e.name)}));
   for(const e of filtered){
     const full=fmJoin(pn.cur,e.name);
+    const kind=!e.dir?fmMediaKind(e.name):"";
+    const pIdx=kind?previewables.findIndex(x=>x.full===full):-1;
     const el=document.createElement("div");
     el.className="item"+(pn.sel.has(e.name)?" sel":"");
     const chk=document.createElement("input");
@@ -1097,11 +1163,12 @@ function fmRender(p){
       if(chk.checked)pn.sel.add(e.name);else pn.sel.delete(e.name);
       el.classList.toggle("sel",chk.checked);fmUpdateToolbar();
     };
-    const left=document.createElement("div");left.style.cssText="flex:1;min-width:0;cursor:"+(e.dir?"pointer":"default");
+    const left=document.createElement("div");left.style.cssText="flex:1;min-width:0;cursor:"+((e.dir||kind)?"pointer":"default");
     const nm=document.createElement("div");nm.className="name";nm.textContent=fmIcon(e)+e.name;
     const mt=document.createElement("div");mt.className="meta";mt.textContent=e.dir?"Folder":fmtBytes(e.size);
     left.append(nm,mt);
     if(e.dir)left.onclick=()=>{fmSetActive(p);fmLoad(p,full);};
+    else if(kind)left.onclick=()=>{fmSetActive(p);fmPreviewList(previewables,pIdx,p);};
     else left.onclick=()=>fmSetActive(p);
     const act=document.createElement("div");act.className="row";
     const mkBtn=(txt,cls,title,fn)=>{const b=document.createElement("button");b.className=cls;b.style.cssText="padding:5px 8px;font-size:11px";b.textContent=txt;b.title=title;b.onclick=ev=>{ev.stopPropagation();fmSetActive(p);fn();};return b;};
@@ -1141,7 +1208,8 @@ function fmRender(p){
       alert(e.name+"\nPath: "+d.path+"\nSize: "+fmtBytes(d.size)+" ("+d.size+" B)\nFiles: "+d.files+"\nMode: "+d.mode+(d.sha256?"\nSHA-256: "+d.sha256:""));
     }));
     if(!e.dir){
-      if(/\.(png|jpg|jpeg|webp|gif)$/i.test(e.name))act.appendChild(mkBtn("🖼️","btn sec","Preview image",()=>{$("imgModalVid").pause();$("imgModalVid").classList.add("hidden");$("imgModalPic").classList.remove("hidden");$("imgModalCap").textContent=e.name;$("imgPrevBtn").disabled=true;$("imgNextBtn").disabled=true;$("imgDlBtn").onclick=()=>location.href="/api/fs/download?path="+encodeURIComponent(full);$("imgModalPic").src="/api/fs/download?path="+encodeURIComponent(full)+"&inline=1";$("imgModal").classList.remove("hidden");}));
+      if(kind==="video"||kind==="audio")act.appendChild(mkBtn("▶️ Play","btn","Stream & play without downloading",()=>fmPreviewList(previewables,pIdx,p)));
+      else if(kind)act.appendChild(mkBtn("👁️ View","btn sec","Preview inline without downloading",()=>fmPreviewList(previewables,pIdx,p)));
       act.appendChild(mkBtn("🔍","btn sec","Hex preview (first 4 KB)",()=>openHex(full,e.name)));
       act.appendChild(mkBtn("⬇️","btn sec","Download",()=>location.href="/api/fs/download?path="+encodeURIComponent(full)));
       if(e.size<=524288)act.appendChild(mkBtn("📝","btn sec","Edit text",()=>fmOpenEdit(full)));
@@ -1764,18 +1832,20 @@ function mediaOpenIdx(idx){
   const url="/api/fs/download?path="+encodeURIComponent(m.path)+"&inline=1";
   $("imgModalCap").textContent=`${m.name} (${fmtBytes(m.size)}) • ${idx+1}/${mediaVis.length}`;
   $("imgPrevBtn").disabled=idx<=0;$("imgNextBtn").disabled=idx>=mediaVis.length-1;
+  $("imgPrevBtn").onclick=()=>mediaOpenIdx(mediaIdx-1);
+  $("imgNextBtn").onclick=()=>mediaOpenIdx(mediaIdx+1);
   $("imgDlBtn").onclick=()=>location.href="/api/fs/download?path="+encodeURIComponent(m.path);
   $("imgDelBtn").onclick=async()=>{
     if(!confirm("Delete "+m.name+"?"))return;
     const r=await fetch("/api/fs/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:m.path})});
     const d=await r.json();if(!d.ok)return toast(d.message||"Delete failed");
-    $("imgModalVid").pause();$("imgModal").classList.add("hidden");mediaLoad();
+    closeMediaModal();mediaLoad();
   };
+  fmHideModalViews();
   if(m.type==="video"){
-    $("imgModalPic").classList.add("hidden");$("imgModalVid").classList.remove("hidden");
+    $("imgModalVid").classList.remove("hidden");
     $("imgModalVid").src=url;$("imgModalVid").play().catch(()=>{});
   }else{
-    $("imgModalVid").pause();$("imgModalVid").classList.add("hidden");
     $("imgModalPic").classList.remove("hidden");$("imgModalPic").src=url;
   }
   $("imgModal").classList.remove("hidden");
@@ -1915,9 +1985,9 @@ $("elfDropZone").ondrop=e=>{e.preventDefault();$("elfDropZone").classList.remove
 
 document.addEventListener("keydown",e=>{
   if(!$("imgModal").classList.contains("hidden")){
-    if(e.key==="ArrowLeft")mediaOpenIdx(mediaIdx-1);
-    else if(e.key==="ArrowRight")mediaOpenIdx(mediaIdx+1);
-    else if(e.key==="Escape"){$("imgModalVid").pause();$("imgModal").classList.add("hidden");}
+    if(e.key==="ArrowLeft"&&!$("imgPrevBtn").disabled)$("imgPrevBtn").click();
+    else if(e.key==="ArrowRight"&&!$("imgNextBtn").disabled)$("imgNextBtn").click();
+    else if(e.key==="Escape")closeMediaModal();
   }else if(!$("hexModal").classList.contains("hidden")){
     if(e.key==="ArrowLeft"&&!$("hexPrevBtn").disabled)$("hexPrevBtn").click();
     else if(e.key==="ArrowRight"&&!$("hexNextBtn").disabled)$("hexNextBtn").click();
@@ -3526,8 +3596,29 @@ const char *guess_mime(const std::string &p) {
   if (ends(".jpg") || ends(".jpeg")) return "image/jpeg";
   if (ends(".webp")) return "image/webp";
   if (ends(".gif")) return "image/gif";
-  if (ends(".mp4")) return "video/mp4";
+  if (ends(".bmp")) return "image/bmp";
+  if (ends(".svg")) return "image/svg+xml";
+  if (ends(".ico")) return "image/x-icon";
+  if (ends(".avif")) return "image/avif";
+  if (ends(".mp4") || ends(".m4v")) return "video/mp4";
   if (ends(".webm")) return "video/webm";
+  if (ends(".mkv")) return "video/x-matroska";
+  if (ends(".mov")) return "video/quicktime";
+  if (ends(".avi")) return "video/x-msvideo";
+  if (ends(".ogv")) return "video/ogg";
+  if (ends(".mp3")) return "audio/mpeg";
+  if (ends(".wav")) return "audio/wav";
+  if (ends(".ogg") || ends(".opus")) return "audio/ogg";
+  if (ends(".flac")) return "audio/flac";
+  if (ends(".m4a") || ends(".aac")) return "audio/mp4";
+  if (ends(".pdf")) return "application/pdf";
+  if (ends(".html") || ends(".htm")) return "text/html; charset=utf-8";
+  if (ends(".json")) return "application/json; charset=utf-8";
+  if (ends(".xml")) return "application/xml; charset=utf-8";
+  if (ends(".txt") || ends(".log") || ends(".ini") || ends(".cfg") ||
+      ends(".conf") || ends(".sh") || ends(".md") || ends(".yml") ||
+      ends(".yaml") || ends(".csv"))
+    return "text/plain; charset=utf-8";
   return "application/octet-stream";
 }
 

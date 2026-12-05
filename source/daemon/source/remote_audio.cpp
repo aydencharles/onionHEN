@@ -27,6 +27,9 @@ int sceAudioOutAttachToApplicationByPid(int pid);
 int sceAudioOutDetachFromApplicationByPid(int pid);
 int sceAudioOutOpen(int userId, int type, int index, uint32_t len,
                     uint32_t freq, uint32_t param);
+int sceAudioOutSysOpen(int type, int index, uint32_t len, uint32_t freq,
+                       uint32_t param);
+int sceAudioOutSysClose(int handle);
 int sceAudioOutOutput(int handle, const void *ptr);
 int sceAudioOutSetVolume(int handle, int flag, int *vol);
 int sceAudioOutClose(int handle);
@@ -57,6 +60,7 @@ std::string g_title;
 bool g_thread_started = false;
 bool g_audio_inited = false;
 int g_port_handle = -1;
+bool g_using_sys = false;
 int g_attached_pid = -1;
 bool g_logged_out = false;
 std::string g_error;
@@ -67,6 +71,23 @@ int open_port_locked() {
   if (!g_audio_inited) {
     (void)sceAudioOutInit();
     g_audio_inited = true;
+  }
+
+  // Prefer SysOpen (system/daemon mixer port, bypasses app focus muting).
+  for (int t : {0, 1}) {
+    const int h = sceAudioOutSysOpen(t, 0, kFrameSamples, kSampleRate, 1);
+    if (h >= 0) {
+      g_port_handle = h;
+      g_using_sys = true;
+      g_logged_out = false;
+      int vol[8] = {32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768};
+      (void)sceAudioOutSetVolume(h, 0x3, vol);
+      g_error.clear();
+      LOG_INFO("remote_audio: SysOpen handle=%d type=%d", h, t);
+      return h;
+    }
+    LOG_INFO("remote_audio: SysOpen type=%d rc=0x%08x", t,
+             static_cast<unsigned>(h));
   }
 
   int target_pid = get_game_pid();
@@ -82,7 +103,8 @@ int open_port_locked() {
   }
 
   int32_t fg_user = 0xff;
-  if (sceUserServiceGetForegroundUser(&fg_user) != 0 || fg_user < 0)
+  const int fgrc = sceUserServiceGetForegroundUser(&fg_user);
+  if (fgrc != 0 || fg_user < 0)
     fg_user = 0xff;
 
   const struct {
@@ -99,12 +121,14 @@ int open_port_locked() {
     const int h = sceAudioOutOpen(a.uid, a.type, 0, kFrameSamples, kSampleRate, 1);
     if (h >= 0) {
       g_port_handle = h;
+      g_using_sys = false;
       g_logged_out = false;
       int vol[8] = {32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768};
       (void)sceAudioOutSetVolume(h, 0x3, vol);
       g_error.clear();
-      LOG_INFO("remote_audio: opened AudioOut handle=%d uid=%d type=%d", h,
-               a.uid, a.type);
+      LOG_INFO("remote_audio: opened AudioOut handle=%d uid=%d type=%d (fg=0x%x rc=0x%x)",
+               h, a.uid, a.type, static_cast<unsigned>(fg_user),
+               static_cast<unsigned>(fgrc));
       return h;
     }
     last_rc = h;
@@ -119,8 +143,12 @@ int open_port_locked() {
 
 void close_port_locked() {
   if (g_port_handle >= 0) {
-    (void)sceAudioOutClose(g_port_handle);
+    if (g_using_sys)
+      (void)sceAudioOutSysClose(g_port_handle);
+    else
+      (void)sceAudioOutClose(g_port_handle);
     g_port_handle = -1;
+    g_using_sys = false;
   }
   if (g_attached_pid > 0) {
     (void)sceAudioOutDetachFromApplicationByPid(g_attached_pid);

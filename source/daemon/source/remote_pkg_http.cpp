@@ -2074,7 +2074,7 @@ function rmRenderQueue(){
 }
 function rmAddFiles(files){
   const startEmpty=rmQueue.length===0;
-  const picked=Array.from(files).filter(f=>f.type.startsWith("audio/")||/\.(mp3|m4a|aac|flac|ogg|wav|opus|webm|mp4|aiff?|alac|wma)$/i.test(f.name));
+  const picked=Array.from(files).filter(f=>!/^\._/.test(f.name)&&(f.type.startsWith("audio/")||/\.(mp3|m4a|aac|flac|ogg|wav|opus|webm|mp4|aiff?|alac|wma)$/i.test(f.name)));
   picked.sort((a,b)=>(a.webkitRelativePath||a.name).localeCompare(b.webkitRelativePath||b.name));
   for(const f of picked)rmQueue.push(f);
   rmRenderQueue();
@@ -2129,7 +2129,7 @@ async function rmPlayIdx(i){
     $("rmPlayBtn").textContent="⏸️ Pause";$("rmState").textContent="Streaming";
     if(!rmPumpTmr)rmPumpTmr=setInterval(rmPump,180);
     rmPump();
-  }catch(e){$("rmState").textContent="Decode failed";toast("Cannot decode "+f.name);}
+  }catch(e){$("rmState").textContent="Decode failed";toast("Cannot decode "+f.name);if(rmQueue.length>1&&i+1<rmQueue.length)setTimeout(()=>rmPlayIdx(i+1),300);}
 }
 async function rmPump(){
   if(rmBusy||!rmPcmL||rmIdx<0)return;

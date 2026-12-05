@@ -1,15 +1,17 @@
 /* Copyright (C) 2026 OnionHEN / LightningMods
  *
- * Remote Music Player: lazy-loads libSceAudioOut.sprx and plays 48kHz stereo
- * S16 PCM chunks streamed from the Web Studio UI without writing to disk.
+ * Remote Music Player: links libSceAudioOut directly (NID-resolved by PS5
+ * rtld) and plays 48kHz stereo S16 PCM chunks streamed from the Web Studio UI
+ * without writing to disk.
  */
 #include "remote_audio.hpp"
 
 #include <onion/log.h>
 
 #include <algorithm>
-#include <atomic>
+#include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -17,11 +19,15 @@
 #include <unistd.h>
 #include <vector>
 
-extern "C" int sceKernelLoadStartModule(const char *name, size_t argc,
-                                        const void *argv, uint32_t flags,
-                                        void *opt, int *res);
-extern "C" int sceKernelDlsym(int handle, const char *symbol, void **addrp);
-extern "C" int sceUserServiceGetForegroundUser(int32_t *userId);
+extern "C" {
+int sceAudioOutInit(void);
+int sceAudioOutOpen(int userId, int type, int index, uint32_t len,
+                    uint32_t freq, uint32_t param);
+int sceAudioOutOutput(int handle, const void *ptr);
+int sceAudioOutSetVolume(int handle, int flag, int *vol);
+int sceAudioOutClose(int handle);
+int sceUserServiceGetForegroundUser(int32_t *userId);
+}
 
 namespace onion::daemon::remote_audio {
 namespace {
@@ -31,24 +37,6 @@ constexpr uint32_t kFrameSamples = 1024;
 constexpr size_t kFrameBytes = kFrameSamples * 4; // S16 stereo = 4 bytes/frame
 constexpr size_t kRingCapacity = 48000 * 4 * 5;   // 5 seconds = 960 KB
 
-struct AudioOutApi {
-  bool attempted = false;
-  bool loaded = false;
-  int mod = -1;
-  int (*init)(void) = nullptr;
-  int (*open)(int userId, int type, int index, uint32_t len, uint32_t freq,
-              uint32_t param) = nullptr;
-  int (*sys_open)(int type, int index, uint32_t len, uint32_t freq,
-                  uint32_t param) = nullptr;
-  int (*output)(int handle, const void *ptr) = nullptr;
-  int (*set_volume)(int handle, int flag, int *vol) = nullptr;
-  int (*close)(int handle) = nullptr;
-  int (*sys_close)(int handle) = nullptr;
-  bool using_sys = false;
-  std::string error;
-};
-
-AudioOutApi g_api;
 std::mutex g_mtx;
 std::condition_variable g_cv;
 std::vector<uint8_t> g_ring(kRingCapacity);
@@ -63,67 +51,17 @@ bool g_paused = false;
 int g_volume = 85;
 std::string g_title;
 bool g_thread_started = false;
+bool g_audio_inited = false;
 int g_port_handle = -1;
-
-bool ensure_api_locked() {
-  if (g_api.attempted)
-    return g_api.loaded;
-  g_api.attempted = true;
-
-  const char *paths[] = {
-      "/system/common/lib/libSceAudioOut.sprx",
-      "/system_ex/common_ex/lib/libSceAudioOut.sprx",
-      "/system/priv/lib/libSceAudioOut.sprx",
-  };
-  int last_mod_rc = 0;
-  for (const char *p : paths) {
-    int m = sceKernelLoadStartModule(p, 0, nullptr, 0, nullptr, nullptr);
-    if (m >= 0) {
-      g_api.mod = m;
-      break;
-    }
-    last_mod_rc = m;
-  }
-  if (g_api.mod < 0) {
-    char eb[96];
-    std::snprintf(eb, sizeof(eb), "libSceAudioOut.sprx load failed (0x%08x)",
-                  static_cast<unsigned>(last_mod_rc));
-    g_api.error = eb;
-    LOG_WARN("remote_audio: %s", g_api.error.c_str());
-    return false;
-  }
-
-  auto sym = [&](const char *name, auto &fn) -> bool {
-    void *addr = nullptr;
-    if (sceKernelDlsym(g_api.mod, name, &addr) < 0 || !addr) {
-      g_api.error = std::string("Missing symbol: ") + name;
-      return false;
-    }
-    fn = reinterpret_cast<decltype(fn)>(addr);
-    return true;
-  };
-
-  if (!sym("sceAudioOutInit", g_api.init) ||
-      !sym("sceAudioOutOpen", g_api.open) ||
-      !sym("sceAudioOutOutput", g_api.output) ||
-      !sym("sceAudioOutClose", g_api.close)) {
-    LOG_WARN("remote_audio: %s", g_api.error.c_str());
-    return false;
-  }
-  (void)sym("sceAudioOutSysOpen", g_api.sys_open);
-  (void)sym("sceAudioOutSysClose", g_api.sys_close);
-  (void)sym("sceAudioOutSetVolume", g_api.set_volume);
-
-  (void)g_api.init();
-  g_api.loaded = true;
-  return true;
-}
+std::string g_error;
 
 int open_port_locked() {
   if (g_port_handle >= 0)
     return g_port_handle;
-  if (!ensure_api_locked())
-    return -1;
+  if (!g_audio_inited) {
+    (void)sceAudioOutInit();
+    g_audio_inited = true;
+  }
 
   int32_t fg_user = 0xff;
   if (sceUserServiceGetForegroundUser(&fg_user) != 0 || fg_user < 0)
@@ -141,47 +79,28 @@ int open_port_locked() {
   };
   int last_rc = -1;
   for (const auto &a : attempts) {
-    const int h = g_api.open(a.uid, a.type, 0, kFrameSamples, kSampleRate, 1);
+    const int h = sceAudioOutOpen(a.uid, a.type, 0, kFrameSamples, kSampleRate, 1);
     if (h >= 0) {
       g_port_handle = h;
-      g_api.using_sys = false;
-      if (g_api.set_volume) {
-        int vol[2] = {32768, 32768};
-        (void)g_api.set_volume(h, 0x3, vol);
-      }
-      g_api.error.clear();
+      int vol[2] = {32768, 32768};
+      (void)sceAudioOutSetVolume(h, 0x3, vol);
+      g_error.clear();
       return h;
     }
     last_rc = h;
   }
-  if (g_api.sys_open) {
-    for (int t : {1, 0}) {
-      const int h = g_api.sys_open(t, 0, kFrameSamples, kSampleRate, 1);
-      if (h >= 0) {
-        g_port_handle = h;
-        g_api.using_sys = true;
-        g_api.error.clear();
-        return h;
-      }
-      last_rc = h;
-    }
-  }
   char eb[96];
   std::snprintf(eb, sizeof(eb), "sceAudioOutOpen failed (0x%08x)",
                 static_cast<unsigned>(last_rc));
-  g_api.error = eb;
-  LOG_WARN("remote_audio: %s", g_api.error.c_str());
+  g_error = eb;
+  LOG_WARN("remote_audio: %s", g_error.c_str());
   return -1;
 }
 
 void close_port_locked() {
   if (g_port_handle >= 0) {
-    if (g_api.using_sys && g_api.sys_close)
-      (void)g_api.sys_close(g_port_handle);
-    else if (g_api.close)
-      (void)g_api.close(g_port_handle);
+    (void)sceAudioOutClose(g_port_handle);
     g_port_handle = -1;
-    g_api.using_sys = false;
   }
 }
 
@@ -237,7 +156,7 @@ void audio_worker() {
       }
     }
 
-    (void)g_api.output(handle, frame.data());
+    (void)sceAudioOutOutput(handle, frame.data());
   }
 }
 
@@ -325,7 +244,7 @@ bool push_pcm(uint64_t gen, const uint8_t *data, size_t len_bytes) {
 Status status() {
   std::lock_guard<std::mutex> lk(g_mtx);
   Status s;
-  s.ready = !g_api.attempted || g_api.loaded;
+  s.ready = g_error.empty();
   s.playing = g_playing;
   s.paused = g_paused;
   s.gen = g_gen;
@@ -333,7 +252,7 @@ Status status() {
   s.played_ms = (g_played_bytes * 1000ULL) / (kSampleRate * 4ULL);
   s.volume = g_volume;
   s.title = g_title;
-  s.error = g_api.error;
+  s.error = g_error;
   return s;
 }
 

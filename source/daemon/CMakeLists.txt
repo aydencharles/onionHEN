@@ -39,6 +39,7 @@ target_link_libraries(daemon PRIVATE
   SceSystemService
   SceNotification
   SceUserService
+  SceAudioOut
   SceNetCtl
   SceSysCore
   kernel_sys

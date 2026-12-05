@@ -1,20 +1,23 @@
 /* Copyright (C) 2026 OnionHEN / LightningMods
  *
- * Remote Music Player: links libSceAudioOut directly (NID-resolved by PS5
- * rtld) and plays 48kHz stereo S16 PCM chunks streamed from the Web Studio UI
- * without writing to disk.
+ * Remote Music Player: streams 48kHz stereo S16 PCM chunks from Web Studio UI
+ * to ShellUI's active MAIN AudioOut bridge (127.0.0.1:9082), falling back to
+ * daemon's own libSceAudioOut MAIN port if ShellUI is unavailable.
  */
 #include "remote_audio.hpp"
 
 #include <onion/log.h>
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <chrono>
 #include <condition_variable>
-#include <cstdio>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -32,6 +35,7 @@ int sceUserServiceGetForegroundUser(int32_t *userId);
 namespace onion::daemon::remote_audio {
 namespace {
 
+constexpr uint16_t kShellUiAudioPort = 9082;
 constexpr uint32_t kSampleRate = 48000;
 constexpr uint32_t kFrameSamples = 1024;
 constexpr size_t kFrameBytes = kFrameSamples * 4; // S16 stereo = 4 bytes/frame
@@ -53,9 +57,36 @@ std::string g_title;
 bool g_thread_started = false;
 bool g_audio_inited = false;
 int g_port_handle = -1;
+int g_bridge_fd = -1;
 std::string g_error;
 
-int open_port_locked() {
+int connect_shellui_bridge() {
+  const int s = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (s < 0)
+    return -1;
+  struct sockaddr_in addr {};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(kShellUiAudioPort);
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (::connect(s, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0) {
+    ::close(s);
+    return -1;
+  }
+  return s;
+}
+
+bool send_all(int fd, const uint8_t *buf, size_t n) {
+  size_t off = 0;
+  while (off < n) {
+    const ssize_t w = ::send(fd, buf + off, n - off, 0);
+    if (w <= 0)
+      return false;
+    off += static_cast<size_t>(w);
+  }
+  return true;
+}
+
+int open_local_port_locked() {
   if (g_port_handle >= 0)
     return g_port_handle;
   if (!g_audio_inited) {
@@ -65,24 +96,23 @@ int open_port_locked() {
 
   int32_t fg_user = 0xff;
   if (sceUserServiceGetForegroundUser(&fg_user) != 0 || fg_user < 0)
-    fg_user = 0xff; // SCE_USER_SERVICE_USER_ID_SYSTEM
+    fg_user = 0xff;
 
-  // Try BGM port (1) with foreground user, then system user (0xff), then MAIN (0).
   const struct {
     int uid;
     int type;
   } attempts[] = {
-      {fg_user, 1},
-      {0xff, 1},
       {fg_user, 0},
       {0xff, 0},
+      {fg_user, 1},
+      {0xff, 1},
   };
   int last_rc = -1;
   for (const auto &a : attempts) {
     const int h = sceAudioOutOpen(a.uid, a.type, 0, kFrameSamples, kSampleRate, 1);
     if (h >= 0) {
       g_port_handle = h;
-      int vol[2] = {32768, 32768};
+      int vol[8] = {32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768};
       (void)sceAudioOutSetVolume(h, 0x3, vol);
       g_error.clear();
       return h;
@@ -97,7 +127,11 @@ int open_port_locked() {
   return -1;
 }
 
-void close_port_locked() {
+void close_outputs_locked() {
+  if (g_bridge_fd >= 0) {
+    ::close(g_bridge_fd);
+    g_bridge_fd = -1;
+  }
   if (g_port_handle >= 0) {
     (void)sceAudioOutClose(g_port_handle);
     g_port_handle = -1;
@@ -106,28 +140,35 @@ void close_port_locked() {
 
 void audio_worker() {
   std::vector<uint8_t> frame(kFrameBytes, 0);
-  int idle_ticks = 0;
 
   for (;;) {
-    int handle = -1;
+    int bridge = -1;
+    int local_h = -1;
     bool have_audio = false;
     int vol = 85;
 
     {
       std::unique_lock<std::mutex> lk(g_mtx);
       while (!g_playing) {
-        if (g_port_handle >= 0) {
-          ++idle_ticks;
-          if (idle_ticks > 20)
-            close_port_locked();
-        }
+        close_outputs_locked();
         g_cv.wait_for(lk, std::chrono::milliseconds(200));
       }
-      idle_ticks = 0;
-      handle = open_port_locked();
+      if (g_bridge_fd < 0) {
+        g_bridge_fd = connect_shellui_bridge();
+        if (g_bridge_fd >= 0 && g_port_handle >= 0) {
+          (void)sceAudioOutClose(g_port_handle);
+          g_port_handle = -1;
+        }
+      }
+      bridge = g_bridge_fd;
+      if (bridge < 0)
+        local_h = open_local_port_locked();
+      else
+        g_error.clear();
+
       vol = g_volume;
 
-      if (handle >= 0 && !g_paused && g_used >= kFrameBytes) {
+      if (!g_paused && g_used >= kFrameBytes) {
         const size_t first = std::min(kFrameBytes, kRingCapacity - g_rpos);
         std::memcpy(frame.data(), g_ring.data() + g_rpos, first);
         if (first < kFrameBytes) {
@@ -140,7 +181,7 @@ void audio_worker() {
       }
     }
 
-    if (handle < 0) {
+    if (bridge < 0 && local_h < 0) {
       ::usleep(50 * 1000);
       continue;
     }
@@ -156,7 +197,17 @@ void audio_worker() {
       }
     }
 
-    (void)sceAudioOutOutput(handle, frame.data());
+    if (bridge >= 0) {
+      if (!send_all(bridge, frame.data(), kFrameBytes)) {
+        std::lock_guard<std::mutex> lk(g_mtx);
+        if (g_bridge_fd == bridge) {
+          ::close(g_bridge_fd);
+          g_bridge_fd = -1;
+        }
+      }
+    } else if (local_h >= 0) {
+      (void)sceAudioOutOutput(local_h, frame.data());
+    }
   }
 }
 
@@ -180,7 +231,7 @@ void start(uint64_t gen, const std::string &title) {
   g_played_bytes = 0;
   g_paused = false;
   g_playing = true;
-  (void)open_port_locked();
+  g_error.clear();
   g_cv.notify_all();
 }
 

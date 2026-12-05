@@ -2057,7 +2057,21 @@ $("shutdownStackBtn").onclick=async()=>{
 
 /* Remote Music Player (Web Audio -> 48kHz S16 PCM -> PS5 sceAudioOut) */
 let rmQueue=[],rmIdx=-1,rmGen=0,rmPaused=false,rmLoop=0,rmShuf=false,rmCtx=null,rmPcmL=null,rmPcmR=null,rmTotal=0,rmSent=0,rmBaseFrame=0,rmPumpTmr=null,rmBusy=false;
+let rmLiveMode=false,rmAudEl=null,rmAudUrl="",rmProcNode=null,rmGainNode=null,rmSrcNode=null,rmLiveChunks=[],rmLiveSentSec=0;
 function rmFmtTime(sec){sec=Math.max(0,Math.floor(sec));const m=Math.floor(sec/60),s=sec%60;return m+":"+(s<10?"0":"")+s;}
+function rmCleanupLive(){
+  rmLiveMode=false;rmLiveChunks=[];
+  if(rmAudEl){try{rmAudEl.pause();}catch(_){}rmAudEl.src="";rmAudEl=null;}
+  if(rmAudUrl){try{URL.revokeObjectURL(rmAudUrl);}catch(_){}rmAudUrl="";}
+  if(rmProcNode){try{rmProcNode.disconnect();}catch(_){}rmProcNode.onaudioprocess=null;rmProcNode=null;}
+  if(rmSrcNode){try{rmSrcNode.disconnect();}catch(_){}rmSrcNode=null;}
+  if(rmGainNode){try{rmGainNode.disconnect();}catch(_){}rmGainNode=null;}
+}
+function rmEnsureCtx(){
+  if(!rmCtx)rmCtx=new (window.AudioContext||window.webkitAudioContext)();
+  if(rmCtx.state==="suspended")rmCtx.resume().catch(()=>{});
+  return rmCtx;
+}
 function rmRenderQueue(){
   const ql=$("rmQueue");ql.innerHTML="";$("rmCount").textContent=`(${rmQueue.length})`;
   if(!rmQueue.length){ql.innerHTML='<div class="sub" style="padding:14px;text-align:center">No songs yet — tap "+ Add Songs" to pick music from your phone or PC</div>';return;}
@@ -2107,8 +2121,8 @@ async function rmCollectDropped(items){
   return out;
 }
 function rmDecodeTo48k(ab){
-  if(!rmCtx)rmCtx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:48000});
-  return rmCtx.decodeAudioData(ab).then(buf=>{
+  const ctx=rmEnsureCtx();
+  return ctx.decodeAudioData(ab).then(buf=>{
     const sr=buf.sampleRate,len=buf.length,c0=buf.getChannelData(0),c1=buf.numberOfChannels>1?buf.getChannelData(1):c0;
     if(sr===48000)return {l:c0,r:c1,len};
     const outLen=Math.floor(len*48000/sr),ol=new Float32Array(outLen),or=new Float32Array(outLen);
@@ -2116,10 +2130,47 @@ function rmDecodeTo48k(ab){
     return {l:ol,r:or,len:outLen};
   });
 }
+async function rmStartLiveFallback(f,myGen){
+  const ctx=rmEnsureCtx();
+  rmAudEl=document.createElement("audio");
+  rmAudEl.preload="auto";
+  rmAudUrl=URL.createObjectURL(f);
+  rmAudEl.src=rmAudUrl;
+  await new Promise((res,rej)=>{
+    rmAudEl.oncanplay=()=>res();
+    rmAudEl.onerror=()=>rej(new Error("Audio element load error"));
+  });
+  if(myGen!==rmGen)return;
+  const r=await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:"start",gen:myGen,title:f.name})});
+  const d=await r.json();if(!d.ok){$("rmState").textContent=d.error||"Audio Error";return toast(d.error||"PS5 AudioOut failed");}
+  rmLiveMode=true;rmLiveSentSec=0;rmLiveChunks=[];
+  rmSrcNode=ctx.createMediaElementSource(rmAudEl);
+  rmProcNode=ctx.createScriptProcessor(4096,2,2);
+  rmGainNode=ctx.createGain();rmGainNode.gain.value=0;
+  const sr=ctx.sampleRate;
+  rmProcNode.onaudioprocess=ev=>{
+    if(!rmLiveMode||myGen!==rmGen||rmPaused)return;
+    const ib=ev.inputBuffer,c0=ib.getChannelData(0),c1=ib.numberOfChannels>1?ib.getChannelData(1):c0,len=ib.length;
+    const outLen=sr===48000?len:Math.floor(len*48000/sr);
+    const pcm=new Int16Array(outLen*2);
+    for(let k=0;k<outLen;k++){
+      const p=sr===48000?k:(k*sr/48000),i0=Math.floor(p),i1=Math.min(i0+1,len-1),t=p-i0;
+      const l=Math.max(-1,Math.min(1,c0[i0]*(1-t)+c0[i1]*t)),rr=Math.max(-1,Math.min(1,c1[i0]*(1-t)+c1[i1]*t));
+      pcm[k*2]=l<0?l*32768:l*32767;pcm[k*2+1]=rr<0?rr*32768:rr*32767;
+    }
+    rmLiveChunks.push(pcm);
+  };
+  rmSrcNode.connect(rmProcNode);rmProcNode.connect(rmGainNode);rmGainNode.connect(ctx.destination);
+  rmAudEl.onended=()=>{if(myGen===rmGen){if(rmLoop===2)rmPlayIdx(rmIdx);else rmNext(true);}};
+  await rmAudEl.play();
+  $("rmPlayBtn").textContent="⏸️ Pause";$("rmState").textContent="Streaming Hi-Res";
+  if(!rmPumpTmr)rmPumpTmr=setInterval(rmPump,120);
+}
 async function rmPlayIdx(i){
   if(i<0||i>=rmQueue.length)return;
-  rmIdx=i;rmGen++;const myGen=rmGen;rmPaused=false;rmRenderQueue();
-  const f=rmQueue[i];$("rmTitle").textContent=f.name;$("rmState").textContent="Decoding...";
+  rmCleanupLive();
+  rmIdx=i;rmGen++;const myGen=rmGen;rmPaused=false;rmPcmL=rmPcmR=null;rmTotal=rmSent=0;rmRenderQueue();
+  const f=rmQueue[i];$("rmTitle").textContent=f.name;$("rmState").textContent="Loading...";
   try{
     const dec=await rmDecodeTo48k(await f.arrayBuffer());
     if(myGen!==rmGen)return;
@@ -2129,12 +2180,35 @@ async function rmPlayIdx(i){
     $("rmPlayBtn").textContent="⏸️ Pause";$("rmState").textContent="Streaming";
     if(!rmPumpTmr)rmPumpTmr=setInterval(rmPump,180);
     rmPump();
-  }catch(e){$("rmState").textContent="Decode failed";toast("Cannot decode "+f.name);if(rmQueue.length>1&&i+1<rmQueue.length)setTimeout(()=>rmPlayIdx(i+1),300);}
+  }catch(_){
+    if(myGen!==rmGen)return;
+    try{await rmStartLiveFallback(f,myGen);}
+    catch(e2){$("rmState").textContent="Decode failed";toast("Cannot play "+f.name);if(rmQueue.length>1&&i+1<rmQueue.length)setTimeout(()=>rmPlayIdx(i+1),300);}
+  }
 }
 async function rmPump(){
-  if(rmBusy||!rmPcmL||rmIdx<0)return;
+  if(rmBusy||rmIdx<0)return;
+  if(!rmLiveMode&&!rmPcmL)return;
   rmBusy=true;
   try{
+    if(rmLiveMode){
+      if(rmLiveChunks.length){
+        const batch=rmLiveChunks.splice(0,rmLiveChunks.length);
+        let tot=0;for(const b of batch)tot+=b.length;
+        const merged=new Int16Array(tot);let off=0;
+        for(const b of batch){merged.set(b,off);off+=b.length;}
+        await fetch("/api/audio/push?gen="+rmGen,{method:"POST",body:merged.buffer});
+      }
+      const r=await fetch("/api/audio/status");const st=await r.json();
+      if(st.ok&&st.gen===rmGen&&rmAudEl){
+        const curSec=rmAudEl.currentTime||0,totSec=rmAudEl.duration||0;
+        $("rmTime").textContent=rmFmtTime(curSec)+" / "+rmFmtTime(totSec);
+        $("rmBuf").textContent="Buffer: "+(st.buffered_ms/1000).toFixed(1)+"s";
+        $("rmSeek").value=totSec>0?Math.min(1000,Math.floor(curSec*1000/totSec)):0;
+        $("rmState").textContent=st.paused?"Paused":(st.error?"Error: "+st.error:"Playing Hi-Res on PS5");
+      }
+      rmBusy=false;return;
+    }
     const r=await fetch("/api/audio/status");const st=await r.json();
     if(!st.ok||!st.playing||st.gen!==rmGen){rmBusy=false;return;}
     const curSec=(rmBaseFrame/48000)+(st.played_ms/1000),totSec=rmTotal/48000;
@@ -2167,7 +2241,7 @@ function rmNext(auto){
   else rmStop();
 }
 async function rmStop(){
-  rmGen++;rmPcmL=rmPcmR=null;rmTotal=rmSent=0;
+  rmGen++;rmPcmL=rmPcmR=null;rmTotal=rmSent=0;rmCleanupLive();
   if(rmPumpTmr){clearInterval(rmPumpTmr);rmPumpTmr=null;}
   await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:"stop"})}).catch(()=>{});
   $("rmState").textContent="Stopped";$("rmPlayBtn").textContent="▶️ Play";$("rmSeek").value=0;$("rmTime").textContent="0:00 / 0:00";$("rmBuf").textContent="Buffer: 0.0s";
@@ -2217,6 +2291,7 @@ $("rmDrop").ondrop=async e=>{
 $("rmPlayBtn").onclick=async()=>{
   if(rmIdx<0){if(rmQueue.length)rmPlayIdx(0);return;}
   rmPaused=!rmPaused;
+  if(rmLiveMode&&rmAudEl){if(rmPaused)rmAudEl.pause();else rmAudEl.play().catch(()=>{});}
   await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:rmPaused?"pause":"resume"})});
   $("rmPlayBtn").textContent=rmPaused?"▶️ Resume":"⏸️ Pause";
 };
@@ -2231,7 +2306,14 @@ $("rmVol").oninput=async()=>{
   await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:"volume",volume:v})}).catch(()=>{});
 };
 $("rmSeek").onchange=async()=>{
-  if(!rmTotal||rmIdx<0)return;
+  if(rmIdx<0)return;
+  if(rmLiveMode&&rmAudEl&&rmAudEl.duration){
+    rmAudEl.currentTime=(+$("rmSeek").value/1000)*rmAudEl.duration;
+    rmLiveChunks=[];rmGen++;
+    await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:"start",gen:rmGen,title:rmQueue[rmIdx].name})});
+    return;
+  }
+  if(!rmTotal)return;
   rmGen++;const f=Math.floor((+$("rmSeek").value/1000)*rmTotal);
   rmSent=f;rmBaseFrame=f;
   await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:"start",gen:rmGen,title:rmQueue[rmIdx].name})});

@@ -38,9 +38,13 @@ struct AudioOutApi {
   int (*init)(void) = nullptr;
   int (*open)(int userId, int type, int index, uint32_t len, uint32_t freq,
               uint32_t param) = nullptr;
+  int (*sys_open)(int type, int index, uint32_t len, uint32_t freq,
+                  uint32_t param) = nullptr;
   int (*output)(int handle, const void *ptr) = nullptr;
   int (*set_volume)(int handle, int flag, int *vol) = nullptr;
   int (*close)(int handle) = nullptr;
+  int (*sys_close)(int handle) = nullptr;
+  bool using_sys = false;
   std::string error;
 };
 
@@ -68,17 +72,23 @@ bool ensure_api_locked() {
 
   const char *paths[] = {
       "/system/common/lib/libSceAudioOut.sprx",
+      "/system_ex/common_ex/lib/libSceAudioOut.sprx",
       "/system/priv/lib/libSceAudioOut.sprx",
   };
+  int last_mod_rc = 0;
   for (const char *p : paths) {
     int m = sceKernelLoadStartModule(p, 0, nullptr, 0, nullptr, nullptr);
     if (m >= 0) {
       g_api.mod = m;
       break;
     }
+    last_mod_rc = m;
   }
   if (g_api.mod < 0) {
-    g_api.error = "libSceAudioOut.sprx load failed";
+    char eb[96];
+    std::snprintf(eb, sizeof(eb), "libSceAudioOut.sprx load failed (0x%08x)",
+                  static_cast<unsigned>(last_mod_rc));
+    g_api.error = eb;
     LOG_WARN("remote_audio: %s", g_api.error.c_str());
     return false;
   }
@@ -100,6 +110,8 @@ bool ensure_api_locked() {
     LOG_WARN("remote_audio: %s", g_api.error.c_str());
     return false;
   }
+  (void)sym("sceAudioOutSysOpen", g_api.sys_open);
+  (void)sym("sceAudioOutSysClose", g_api.sys_close);
   (void)sym("sceAudioOutSetVolume", g_api.set_volume);
 
   (void)g_api.init();
@@ -127,10 +139,12 @@ int open_port_locked() {
       {fg_user, 0},
       {0xff, 0},
   };
+  int last_rc = -1;
   for (const auto &a : attempts) {
     const int h = g_api.open(a.uid, a.type, 0, kFrameSamples, kSampleRate, 1);
     if (h >= 0) {
       g_port_handle = h;
+      g_api.using_sys = false;
       if (g_api.set_volume) {
         int vol[2] = {32768, 32768};
         (void)g_api.set_volume(h, 0x3, vol);
@@ -138,15 +152,36 @@ int open_port_locked() {
       g_api.error.clear();
       return h;
     }
+    last_rc = h;
   }
-  g_api.error = "sceAudioOutOpen failed";
+  if (g_api.sys_open) {
+    for (int t : {1, 0}) {
+      const int h = g_api.sys_open(t, 0, kFrameSamples, kSampleRate, 1);
+      if (h >= 0) {
+        g_port_handle = h;
+        g_api.using_sys = true;
+        g_api.error.clear();
+        return h;
+      }
+      last_rc = h;
+    }
+  }
+  char eb[96];
+  std::snprintf(eb, sizeof(eb), "sceAudioOutOpen failed (0x%08x)",
+                static_cast<unsigned>(last_rc));
+  g_api.error = eb;
+  LOG_WARN("remote_audio: %s", g_api.error.c_str());
   return -1;
 }
 
 void close_port_locked() {
-  if (g_port_handle >= 0 && g_api.close) {
-    (void)g_api.close(g_port_handle);
+  if (g_port_handle >= 0) {
+    if (g_api.using_sys && g_api.sys_close)
+      (void)g_api.sys_close(g_port_handle);
+    else if (g_api.close)
+      (void)g_api.close(g_port_handle);
     g_port_handle = -1;
+    g_api.using_sys = false;
   }
 }
 

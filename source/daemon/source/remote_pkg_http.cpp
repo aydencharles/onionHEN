@@ -540,11 +540,11 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
         <div><b>Tap to Pick Music Files</b> or drag &amp; drop files/folders here</div>
         <div class="sub">MP3, M4A/AAC, FLAC, OGG, WAV, OPUS — streams live to PS5 speakers without copying</div>
         <div class="row" style="justify-content:center;gap:8px;margin-top:8px">
-          <button class="btn" style="padding:6px 12px;font-size:12px" id="rmPickFilesBtn">🎵 Select Files</button>
-          <button class="btn sec" style="padding:6px 12px;font-size:12px" id="rmPickFolderBtn">📁 Select Folder</button>
+          <label for="rmFileIn" class="btn" style="padding:6px 12px;font-size:12px;cursor:pointer" onclick="event.stopPropagation()">🎵 Select Files</label>
+          <label for="rmFolderIn" class="btn sec" style="padding:6px 12px;font-size:12px;cursor:pointer" onclick="event.stopPropagation()">📁 Select Folder</label>
         </div>
-        <input id="rmFileIn" type="file" accept="audio/*" multiple class="hidden">
-        <input id="rmFolderIn" type="file" webkitdirectory directory multiple class="hidden">
+        <input id="rmFileIn" type="file" accept="audio/*" multiple style="position:fixed;left:-9999px;width:1px;height:1px;opacity:0">
+        <input id="rmFolderIn" type="file" webkitdirectory directory multiple style="position:fixed;left:-9999px;width:1px;height:1px;opacity:0">
       </div>
       <div style="padding:12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--border);margin-bottom:12px">
         <div style="font-weight:700;font-size:15px;margin-bottom:4px" id="rmTitle">No track selected</div>
@@ -572,8 +572,8 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
       <h2>
         <span>🎼 Playlist Queue <span class="sub" id="rmCount">(0)</span></span>
         <span class="row">
-          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="rmAddBtn">+ Songs</button>
-          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="rmAddDirBtn">📁 Folder</button>
+          <label for="rmFileIn" class="btn sec" style="padding:5px 10px;font-size:12px;cursor:pointer">+ Songs</label>
+          <label for="rmFolderIn" class="btn sec" style="padding:5px 10px;font-size:12px;cursor:pointer">📁 Folder</label>
           <button class="btn danger" style="padding:5px 10px;font-size:12px" id="rmClrBtn">Clear</button>
         </span>
       </h2>
@@ -2074,11 +2074,12 @@ function rmRenderQueue(){
 }
 function rmAddFiles(files){
   const startEmpty=rmQueue.length===0;
-  const picked=Array.from(files).filter(f=>f.type.startsWith("audio/")||/\.(mp3|m4a|aac|flac|ogg|wav|opus|webm|mp4)$/i.test(f.name));
+  const picked=Array.from(files).filter(f=>f.type.startsWith("audio/")||/\.(mp3|m4a|aac|flac|ogg|wav|opus|webm|mp4|aiff?|alac|wma)$/i.test(f.name));
   picked.sort((a,b)=>(a.webkitRelativePath||a.name).localeCompare(b.webkitRelativePath||b.name));
   for(const f of picked)rmQueue.push(f);
   rmRenderQueue();
   if(picked.length)toast(`Added ${picked.length} track(s)`);
+  else toast("No supported audio files found");
   if(startEmpty&&rmQueue.length>0)rmPlayIdx(0);
 }
 async function rmCollectDropped(items){
@@ -2124,7 +2125,7 @@ async function rmPlayIdx(i){
     if(myGen!==rmGen)return;
     rmPcmL=dec.l;rmPcmR=dec.r;rmTotal=dec.len;rmSent=0;rmBaseFrame=0;
     const r=await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:"start",gen:myGen,title:f.name})});
-    const d=await r.json();if(!d.ok){$("rmState").textContent="Audio Error";return toast(d.error||"PS5 AudioOut failed");}
+    const d=await r.json();if(!d.ok){$("rmState").textContent=d.error||"Audio Error";return toast(d.error||"PS5 AudioOut failed");}
     $("rmPlayBtn").textContent="⏸️ Pause";$("rmState").textContent="Streaming";
     if(!rmPumpTmr)rmPumpTmr=setInterval(rmPump,180);
     rmPump();
@@ -2171,11 +2172,7 @@ async function rmStop(){
   await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:"stop"})}).catch(()=>{});
   $("rmState").textContent="Stopped";$("rmPlayBtn").textContent="▶️ Play";$("rmSeek").value=0;$("rmTime").textContent="0:00 / 0:00";$("rmBuf").textContent="Buffer: 0.0s";
 }
-$("rmDrop").onclick=ev=>{if(ev.target.tagName!=="BUTTON")$("rmFileIn").click();};
-$("rmPickFilesBtn").onclick=ev=>{ev.stopPropagation();$("rmFileIn").click();};
-$("rmPickFolderBtn").onclick=ev=>{ev.stopPropagation();$("rmFolderIn").click();};
-$("rmAddBtn").onclick=()=>$("rmFileIn").click();
-$("rmAddDirBtn").onclick=()=>$("rmFolderIn").click();
+$("rmDrop").onclick=ev=>{if(ev.target.tagName!=="LABEL")$("rmFileIn").click();};
 $("rmFileIn").onchange=e=>{if(e.target.files.length)rmAddFiles(e.target.files);e.target.value="";};
 $("rmFolderIn").onchange=e=>{if(e.target.files.length)rmAddFiles(e.target.files);e.target.value="";};
 $("rmDrop").ondragover=e=>{e.preventDefault();$("rmDrop").classList.add("drag");};

@@ -316,9 +316,11 @@ bool build_root_model(ps5ui::Node &model) {
       });
   if (g_session_mode == FilterMode::All) {
     page.button("id_fb_saves_usb", "Backup All Saves -> USB0",
-                "Copy all user savedata to /mnt/usb0/ps5_savedata_backup")
+                "Copy all user savedata to /mnt/usb0/ps5_savedata_backup",
+                std::nullopt, "/user/data/OnionHEN/assets/icon_xml_save.png")
         .button("id_fb_saves_local", "Backup All Saves -> Local",
-                "Copy all user savedata to /data/OnionHEN/backups/savedata");
+                "Copy all user savedata to /data/OnionHEN/backups/savedata",
+                std::nullopt, "/user/data/OnionHEN/assets/icon_xml_save.png");
   }
   model = page.root();
   return true;
@@ -335,21 +337,29 @@ bool build_dir_model(std::uint64_t token, ps5ui::Node &model) {
   ps5ui::Page page("id_fb_page_" + std::to_string(token), title);
   if (g_session_mode == FilterMode::All) {
     const std::string tok_s = std::to_string(token);
+    const char *mode_icon =
+        (g_fb_mode == FbActionMode::Zip || g_fb_mode == FbActionMode::Unzip)
+            ? "/user/data/OnionHEN/assets/icon_xml_zip.png"
+            : (g_fb_mode == FbActionMode::InjectElf
+                   ? "/user/data/OnionHEN/assets/icon_xml_plugins.png"
+                   : "/user/data/OnionHEN/assets/icon_xml_tool.png");
     page.button("id_fb_mode_" + tok_s, fb_mode_label(g_fb_mode),
-                "Active directory: " + title);
+                "Active directory: " + title, std::nullopt, mode_icon);
     if (g_fb_mode == FbActionMode::Copy || g_fb_mode == FbActionMode::Move ||
         g_fb_mode == FbActionMode::Delete || g_fb_mode == FbActionMode::Zip) {
       page.button("id_fb_curdir_" + tok_s,
-                  "Apply Mode to THIS Folder", title);
+                  "Apply Mode to THIS Folder", title, std::nullopt, mode_icon);
     }
     if (g_fb_clip.valid) {
       page.button("id_fb_paste_" + tok_s,
                   std::string(g_fb_clip.is_move ? "Move Here: " : "Paste Here: ") +
                       g_fb_clip.name,
-                  "From: " + g_fb_clip.src_path);
+                  "From: " + g_fb_clip.src_path, std::nullopt,
+                  "/user/data/OnionHEN/assets/icon_xml_tool.png");
     }
     page.button("id_fb_mkdir_" + tok_s, "New Folder",
-                "Create a new folder in " + title);
+                "Create a new folder in " + title, std::nullopt,
+                "/user/data/OnionHEN/assets/icon_xml_folder.png");
   }
   fill_file_browser_dir_page(
       page, token, active.listing,

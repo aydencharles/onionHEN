@@ -774,6 +774,12 @@ constexpr const char* kIconHardDrive =
     "/user/data/OnionHEN/assets/icon_xml_hardrive.png";
 constexpr const char* kIconDiscLicense =
     "/user/data/OnionHEN/assets/icon_xml_disc_license.png";
+constexpr const char* kIconNetwork =
+    "/user/data/OnionHEN/assets/icon_xml_network.png";
+constexpr const char* kIconSave =
+    "/user/data/OnionHEN/assets/icon_xml_save.png";
+constexpr const char* kIconFolder =
+    "/user/data/OnionHEN/assets/icon_xml_folder.png";
 constexpr const char* kIconDonations =
     "/user/data/OnionHEN/assets/icon_xml_donations.png";
 constexpr const char* kIconThanks =
@@ -859,7 +865,7 @@ void append_toolbox_pkg_group(ps5ui::Group& g) {
                                             webui_url.c_str()));
           },
           toolbox_i18n::format("pkg.remote_webui.sub_fmt", webui_url.c_str()),
-          kIconMonitor)
+          kIconNetwork)
       .group(
           "id_toolbox_storage", "Storage & Backups",
           [&webui_url](ps5ui::Group& s) {
@@ -869,7 +875,7 @@ void append_toolbox_pkg_group(ps5ui::Group& g) {
                 .label("id_storage_webui_hint",
                        "Save Backup/Restore, DB Backup & Diag .zip: " + webui_url);
           },
-          "View /data, /user, and USB0 free space", kIconMonitor)
+          "View /data, /user, and USB0 free space", kIconSave)
       .link("id_game_add_content_manager", toolbox_i18n::tr("pkg.add_content"),
             "Addcontent/data/addcontent.xml",
             toolbox_i18n::tr("pkg.add_content.sub"), kIconPkg);
@@ -926,12 +932,13 @@ void append_toolbox_network_group(ps5ui::Group& g) {
     // Legacy Settings only drives its confirm Alert flow for button elements.
     // The handler consumes this non-navigating entry after confirmation.
     g.button("id_remote_play", toolbox_i18n::tr("remote_play.title"),
-             toolbox_i18n::tr("remote_play.sub"), std::nullopt, std::nullopt,
+             toolbox_i18n::tr("remote_play.sub"), std::nullopt, kIconNetwork,
              ps5ui::Style::None, std::move(remote_play_alert),
              toolbox_i18n::tr("account.activate.confirm_phrase"));
   } else {
     g.link("id_remote_play", toolbox_i18n::tr("remote_play.title"),
-           "remote_play.xml", toolbox_i18n::tr("remote_play.sub"));
+           "remote_play.xml", toolbox_i18n::tr("remote_play.sub"),
+           kIconNetwork);
   }
 }
 
@@ -1005,7 +1012,7 @@ void append_toolbox_display_group(ps5ui::Group& g) {
                    toolbox_val("id_overlay_offset_y"))
              .link("id_overlay_items", toolbox_i18n::tr("overlay.items"),
                    "overlay_metrics.xml",
-                   toolbox_i18n::tr("overlay.items.sub"));
+                   toolbox_i18n::tr("overlay.items.sub"), kIconOverlay);
        },
        toolbox_i18n::tr("overlay.group.sub"), kIconOverlay,
        "id_overlay_enabled")
@@ -1020,7 +1027,7 @@ void append_toolbox_display_group(ps5ui::Group& g) {
 
 void append_toolbox_account_group(ps5ui::Group& g) {
   g.link("id_account_activation", toolbox_i18n::tr("account.link"),
-         "account.xml", toolbox_i18n::tr("account.link.sub"));
+         "account.xml", toolbox_i18n::tr("account.link.sub"), kIconAccount);
 }
 
 void append_toolbox_system_group(ps5ui::Group& g) {
@@ -1316,8 +1323,9 @@ void generate_toolbox_xml(std::string& new_xml) {
           toolbox_i18n::tr("group.pkg.sub"), kIconPkg,
           "id_pkg_installer_menu")
       .link("id_file_browser", toolbox_i18n::tr("file_browser.title"),
-            "file_browser.xml", toolbox_i18n::tr("file_browser.root.sub"),
-            kIconHardDrive)
+            "file_browser.xml",
+            "Browse, Copy, Move, Delete, Zip & Backup Saves",
+            kIconFolder)
       .group(
           "id_group_payloads", toolbox_i18n::tr("group.payloads"),
           [](ps5ui::Group& g) { append_toolbox_payloads_group(g); },
@@ -1332,7 +1340,7 @@ void generate_toolbox_xml(std::string& new_xml) {
             append_toolbox_network_group(g);
             append_toolbox_account_group(g);
           },
-          toolbox_i18n::tr("group.network.sub"), kIconAccount,
+          toolbox_i18n::tr("group.network.sub"), kIconNetwork,
           "id_remote_play")
       .group(
           "id_group_display", toolbox_i18n::tr("group.display"),

@@ -451,6 +451,45 @@ ImportStatus import_file_to_destination(const std::string &source_shellui_path,
   return existed ? ImportStatus::Replaced : ImportStatus::Completed;
 }
 
+namespace {
+
+const char *icon_for_root(const RootLocation &root) {
+  if (root.is_usb || root.system_path.rfind("/mnt/usb", 0) == 0)
+    return "/user/data/OnionHEN/assets/icon_xml_usb.png";
+  return "/user/data/OnionHEN/assets/icon_xml_hardrive.png";
+}
+
+const char *icon_for_entry(const BrowserEntry &entry) {
+  switch (entry.kind) {
+  case FileKind::Directory:
+    return "/user/data/OnionHEN/assets/icon_xml_folder.png";
+  case FileKind::Pkg:
+    return "/user/data/OnionHEN/assets/icon_xml_package.png";
+  case FileKind::Payload:
+    return "/user/data/OnionHEN/assets/icon_xml_plugins.png";
+  case FileKind::Plugin:
+  case FileKind::Sprx:
+    return "/user/data/OnionHEN/assets/icon_xml_settings.png";
+  case FileKind::Cheat:
+  case FileKind::Patch:
+    return "/user/data/OnionHEN/assets/icon_xml_cheats.png";
+  case FileKind::Other:
+  default: {
+    const auto dot = entry.name.rfind('.');
+    if (dot != std::string::npos) {
+      std::string ext = entry.name.substr(dot);
+      for (char &c : ext)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      if (ext == ".zip" || ext == ".7z" || ext == ".tar" || ext == ".gz")
+        return "/user/data/OnionHEN/assets/icon_xml_zip.png";
+    }
+    return "/user/data/OnionHEN/assets/icon_xml_file.png";
+  }
+  }
+}
+
+} // namespace
+
 void fill_file_browser_root_page(ps5ui::Page &page,
                                  const std::vector<RootLocation> &roots,
                                  const ChildLinkBuilder &link_for_root) {
@@ -463,7 +502,7 @@ void fill_file_browser_root_page(ps5ui::Page &page,
     const std::string target_xml =
         link_for_root ? link_for_root(i, root.system_path) : std::string();
     page.link(std::string(kRootPrefix) + std::to_string(i), root.label,
-              target_xml, root.system_path);
+              target_xml, root.system_path, icon_for_root(root));
   }
 }
 
@@ -488,14 +527,16 @@ void fill_file_browser_dir_page(ps5ui::Page &page, std::uint64_t page_token,
       page.link(std::string(kDirPrefix) + std::to_string(page_token) + "_" +
                     std::to_string(i),
                 entry.name + "/", target_xml,
-                toolbox_i18n::tr("file_browser.folder_tag"));
+                toolbox_i18n::tr("file_browser.folder_tag"),
+                icon_for_entry(entry));
     } else {
       const ConfirmSpec confirm = confirm_spec_for(entry);
       page.button(
           std::string(kFilePrefix) + std::to_string(page_token) + "_" +
               std::to_string(i),
-          entry.name, format_file_subtitle(entry), std::nullopt, std::nullopt,
-          ps5ui::Style::None, confirm.message, confirm.phrase);
+          entry.name, format_file_subtitle(entry), std::nullopt,
+          icon_for_entry(entry), ps5ui::Style::None, confirm.message,
+          confirm.phrase);
     }
   }
   if (listing.truncated) {

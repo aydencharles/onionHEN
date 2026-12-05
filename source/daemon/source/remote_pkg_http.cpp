@@ -537,9 +537,14 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
       </h2>
       <div class="drop" id="rmDrop" style="padding:18px;margin-bottom:12px">
         <div style="font-size:22px">🎧</div>
-        <div><b>Tap to Pick Music from Phone / PC</b> or drop audio files here</div>
+        <div><b>Tap to Pick Music Files</b> or drag &amp; drop files/folders here</div>
         <div class="sub">MP3, M4A/AAC, FLAC, OGG, WAV, OPUS — streams live to PS5 speakers without copying</div>
+        <div class="row" style="justify-content:center;gap:8px;margin-top:8px">
+          <button class="btn" style="padding:6px 12px;font-size:12px" id="rmPickFilesBtn">🎵 Select Files</button>
+          <button class="btn sec" style="padding:6px 12px;font-size:12px" id="rmPickFolderBtn">📁 Select Folder</button>
+        </div>
         <input id="rmFileIn" type="file" accept="audio/*" multiple class="hidden">
+        <input id="rmFolderIn" type="file" webkitdirectory directory multiple class="hidden">
       </div>
       <div style="padding:12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--border);margin-bottom:12px">
         <div style="font-weight:700;font-size:15px;margin-bottom:4px" id="rmTitle">No track selected</div>
@@ -567,7 +572,8 @@ input[type=text]:focus,input[type=url]:focus{border-color:var(--accent);box-shad
       <h2>
         <span>🎼 Playlist Queue <span class="sub" id="rmCount">(0)</span></span>
         <span class="row">
-          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="rmAddBtn">+ Add Songs</button>
+          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="rmAddBtn">+ Songs</button>
+          <button class="btn sec" style="padding:5px 10px;font-size:12px" id="rmAddDirBtn">📁 Folder</button>
           <button class="btn danger" style="padding:5px 10px;font-size:12px" id="rmClrBtn">Clear</button>
         </span>
       </h2>
@@ -864,7 +870,7 @@ function applyPrefs(){
 $("quickTheme").onchange=()=>{localStorage.setItem("oh_theme",$("quickTheme").value);applyPrefs();};
 document.querySelectorAll(".tab").forEach(btn=>btn.onclick=()=>{
   document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b===btn));
-  ["pkg","fm","games","media","cheats","tools","logs","cfg","ui"].forEach(k=>$("tab-"+k).classList.toggle("hidden",btn.dataset.tab!==k));
+  ["pkg","fm","games","media","music","cheats","tools","logs","cfg","ui"].forEach(k=>$("tab-"+k).classList.toggle("hidden",btn.dataset.tab!==k));
   if(btn.dataset.tab==="fm"){
     fmLoad(0,fmPanes[0].cur);if(fmDual)fmLoad(1,fmPanes[1].cur);
     fetch("/api/fs/task").then(r=>r.json()).then(t=>{if(t.active)fmStartTaskPoll();}).catch(()=>{});
@@ -2068,9 +2074,36 @@ function rmRenderQueue(){
 }
 function rmAddFiles(files){
   const startEmpty=rmQueue.length===0;
-  for(const f of files){if(f.type.startsWith("audio/")||/\.(mp3|m4a|aac|flac|ogg|wav|opus|webm|mp4)$/i.test(f.name))rmQueue.push(f);}
+  const picked=Array.from(files).filter(f=>f.type.startsWith("audio/")||/\.(mp3|m4a|aac|flac|ogg|wav|opus|webm|mp4)$/i.test(f.name));
+  picked.sort((a,b)=>(a.webkitRelativePath||a.name).localeCompare(b.webkitRelativePath||b.name));
+  for(const f of picked)rmQueue.push(f);
   rmRenderQueue();
+  if(picked.length)toast(`Added ${picked.length} track(s)`);
   if(startEmpty&&rmQueue.length>0)rmPlayIdx(0);
+}
+async function rmCollectDropped(items){
+  const out=[];
+  async function walk(entry){
+    if(entry.isFile){
+      await new Promise(res=>entry.file(f=>{out.push(f);res();},()=>res()));
+    }else if(entry.isDirectory){
+      const rd=entry.createReader();
+      await new Promise(res=>{
+        const readBatch=()=>rd.readEntries(async ents=>{
+          if(!ents.length)return res();
+          for(const en of ents)await walk(en);
+          readBatch();
+        },()=>res());
+        readBatch();
+      });
+    }
+  }
+  for(const it of items){
+    const en=it.webkitGetAsEntry?it.webkitGetAsEntry():null;
+    if(en)await walk(en);
+    else{const f=it.getAsFile&&it.getAsFile();if(f)out.push(f);}
+  }
+  return out;
 }
 function rmDecodeTo48k(ab){
   if(!rmCtx)rmCtx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:48000});
@@ -2138,12 +2171,24 @@ async function rmStop(){
   await fetch("/api/audio/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:"stop"})}).catch(()=>{});
   $("rmState").textContent="Stopped";$("rmPlayBtn").textContent="▶️ Play";$("rmSeek").value=0;$("rmTime").textContent="0:00 / 0:00";$("rmBuf").textContent="Buffer: 0.0s";
 }
-$("rmDrop").onclick=()=>$("rmFileIn").click();
+$("rmDrop").onclick=ev=>{if(ev.target.tagName!=="BUTTON")$("rmFileIn").click();};
+$("rmPickFilesBtn").onclick=ev=>{ev.stopPropagation();$("rmFileIn").click();};
+$("rmPickFolderBtn").onclick=ev=>{ev.stopPropagation();$("rmFolderIn").click();};
 $("rmAddBtn").onclick=()=>$("rmFileIn").click();
+$("rmAddDirBtn").onclick=()=>$("rmFolderIn").click();
 $("rmFileIn").onchange=e=>{if(e.target.files.length)rmAddFiles(e.target.files);e.target.value="";};
+$("rmFolderIn").onchange=e=>{if(e.target.files.length)rmAddFiles(e.target.files);e.target.value="";};
 $("rmDrop").ondragover=e=>{e.preventDefault();$("rmDrop").classList.add("drag");};
 $("rmDrop").ondragleave=()=>$("rmDrop").classList.remove("drag");
-$("rmDrop").ondrop=e=>{e.preventDefault();$("rmDrop").classList.remove("drag");if(e.dataTransfer.files.length)rmAddFiles(e.dataTransfer.files);};
+$("rmDrop").ondrop=async e=>{
+  e.preventDefault();$("rmDrop").classList.remove("drag");
+  if(e.dataTransfer.items&&e.dataTransfer.items.length){
+    const list=await rmCollectDropped(e.dataTransfer.items);
+    if(list.length)rmAddFiles(list);
+  }else if(e.dataTransfer.files.length){
+    rmAddFiles(e.dataTransfer.files);
+  }
+};
 $("rmPlayBtn").onclick=async()=>{
   if(rmIdx<0){if(rmQueue.length)rmPlayIdx(0);return;}
   rmPaused=!rmPaused;

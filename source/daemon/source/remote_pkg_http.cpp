@@ -2573,7 +2573,7 @@ bool copy_file_buf(const std::string &src, const std::string &dst,
         fs_task_add_progress(static_cast<uint64_t>(n), 0);
     }
   } else {
-    constexpr off_t kSyncWindowBytes = 32 * 1024 * 1024;
+    constexpr off_t kSyncWindowBytes = 256 * 1024 * 1024;
     PipeRing ring;
     ring.in_fd = in_fd;
     ring.track_task = track_task;
@@ -2635,7 +2635,6 @@ bool copy_file_buf(const std::string &src, const std::string &dst,
 
       since_sync += static_cast<off_t>(n);
       if (since_sync >= kSyncWindowBytes) {
-        (void)fdatasync(out_fd);
         (void)posix_fadvise(out_fd, sync_off, since_sync, POSIX_FADV_DONTNEED);
         sync_off += since_sync;
         since_sync = 0;
@@ -3461,9 +3460,13 @@ void handle_fs_list(int fd, std::string dir_path) {
     uint64_t total_b;
   };
   std::vector<RootMeta> rmetas;
+  struct stat st_mnt {};
+  const bool has_mnt = (::stat("/mnt", &st_mnt) == 0);
   auto add_root = [&](const std::string &rp, const std::string &lbl) {
     struct stat st {};
     if (::stat(rp.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+      if (rp.rfind("/mnt/", 0) == 0 && has_mnt && st.st_dev == st_mnt.st_dev)
+        return;
       uint64_t fb = 0, tb = 0;
       get_fs_space(rp, fb, tb);
       rmetas.push_back({rp, lbl, fb, tb});

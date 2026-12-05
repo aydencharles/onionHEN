@@ -231,7 +231,7 @@ int main() {
       [](pid_t pid, void *info) -> int {
         return sceKernelGetAppInfo(pid, static_cast<app_info_t *>(info));
       },
-      []() -> int { return sceSystemServiceGetAppIdOfRunningBigApp(); });
+      []() -> int { return get_running_bigapp_id_fast(); });
 
   (void)onion_net_get_ip_address(&buz[0], sizeof(buz));
   if (!onion::daemon::app_lifecycle::start())

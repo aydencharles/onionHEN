@@ -398,6 +398,9 @@ struct Settings {
   int overlay_pos = 0; // 0/1 top edge, 2/3 bottom edge
   /** 0 left, 1 center, 2 right. Independent of overlay.edge. */
   int overlay_align = kOverlayAlignCenter;
+  /** Fine X/Y pixel offset for the overlay bar (-300..300). */
+  int overlay_offset_x = 0;
+  int overlay_offset_y = 0;
   /** 0 small, 1 medium, 2 large. Applies to the whole monitor bar. */
   int overlay_font_size = kOverlayFontMedium;
   /** Display order of the six metrics; values are kOverlayMetric*. */

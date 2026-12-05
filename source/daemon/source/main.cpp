@@ -21,6 +21,7 @@ along with this program; see the file COPYING. If not, see
 #include <onion/proc_query.h>
 #include <onion/platform.h>
 #include "daemon_ops.hpp"
+#include "remote_pkg_http.hpp"
 #include <stdio.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -52,6 +53,7 @@ along with this program; see the file COPYING. If not, see
 #include "sprx_plugin_manager_runtime.hpp"
 #include "startup_navigation.hpp"
 #include "welcome_toast.hpp"
+#include <onion/net.h>
 #include <onion/debug_settings_route_policy.hpp>
 #include <onion/fault_frame.h>
 #include <onion/fault_policy.h>
@@ -151,6 +153,9 @@ bool start_daemon_services() {
   if (!fps_sampler_start())
     LOG_WARN("[daemon] FPS sampler service failed to start");
 
+  if (!onion::daemon::remote_pkg_http::start())
+    LOG_WARN("[daemon] Remote PKG Web UI failed to start");
+
   return true;
 }
 
@@ -226,7 +231,7 @@ int main() {
       [](pid_t pid, void *info) -> int {
         return sceKernelGetAppInfo(pid, static_cast<app_info_t *>(info));
       },
-      []() -> int { return sceSystemServiceGetAppIdOfRunningBigApp(); });
+      []() -> int { return get_running_bigapp_id_fast(); });
 
   (void)onion_net_get_ip_address(&buz[0], sizeof(buz));
   if (!onion::daemon::app_lifecycle::start())
@@ -269,6 +274,12 @@ int main() {
   onion_notify_try_rich(welcome_toast_json.c_str(), "notify.boot.welcome");
   if (boot_settings.show_boot_thanks) {
     onion_notify_debug(/*show_watermark=*/1, "notify.boot.thanks");
+  }
+  {
+    char ip_buf[ONION_NET_IP_ADDRESS_SIZE] = {};
+    if (onion_net_get_ip_address(ip_buf, sizeof(ip_buf)) == ONION_NET_IP_OK) {
+      onion_notify(1, "Web UI & Remote PKG: http://%s:9080/", ip_buf);
+    }
   }
   LOG_INFO("StartUp thread created!! - welcome to OnionHEN");
 

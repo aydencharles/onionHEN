@@ -67,6 +67,11 @@ static int connect_port(uint16_t port) {
   }
 
   (void)fcntl(fd, F_SETFL, flags);
+  struct timeval io_tv;
+  io_tv.tv_sec = 5;
+  io_tv.tv_usec = 0;
+  (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &io_tv, sizeof(io_tv));
+  (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &io_tv, sizeof(io_tv));
   return fd;
 }
 

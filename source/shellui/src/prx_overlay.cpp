@@ -316,7 +316,10 @@ bool overlay_structure_changed(const onion::Settings &a,
          a.overlay_gpu != b.overlay_gpu || a.overlay_ram != b.overlay_ram ||
          a.overlay_ip != b.overlay_ip || a.overlay_fan != b.overlay_fan ||
          a.overlay_font_size != b.overlay_font_size ||
-         a.overlay_pos != b.overlay_pos;
+         a.overlay_pos != b.overlay_pos ||
+         a.overlay_align != b.overlay_align ||
+         a.overlay_offset_x != b.overlay_offset_x ||
+         a.overlay_offset_y != b.overlay_offset_y;
 }
 
 } // namespace

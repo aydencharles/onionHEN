@@ -8,9 +8,45 @@ find_program(RSVG_CONVERT_EXECUTABLE NAMES rsvg-convert)
 if(NOT RSVG_CONVERT_EXECUTABLE)
   find_program(IMAGEMAGICK_EXECUTABLE NAMES magick convert)
 endif()
-if(NOT RSVG_CONVERT_EXECUTABLE AND NOT IMAGEMAGICK_EXECUTABLE)
+set(_apple_svg2png_bin "")
+if(NOT RSVG_CONVERT_EXECUTABLE AND NOT IMAGEMAGICK_EXECUTABLE AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+  find_program(HOST_APPLE_CLANG NAMES clang PATHS /usr/bin NO_DEFAULT_PATH)
+  if(HOST_APPLE_CLANG)
+    set(_apple_svg2png_src "${CMAKE_CURRENT_BINARY_DIR}/generated/svg2png.m")
+    set(_apple_svg2png_bin "${CMAKE_CURRENT_BINARY_DIR}/generated/svg2png")
+    file(WRITE "${_apple_svg2png_src}"
+"#import <AppKit/AppKit.h>\n"
+"int main(int argc, char **argv) {\n"
+"  if (argc != 3) return 1;\n"
+"  @autoreleasepool {\n"
+"    NSImage *img = [[NSImage alloc] initWithContentsOfFile:[NSString stringWithUTF8String:argv[1]]];\n"
+"    if (!img || !img.valid) return 2;\n"
+"    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]\n"
+"        initWithBitmapDataPlanes:NULL pixelsWide:64 pixelsHigh:64\n"
+"        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO\n"
+"        colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];\n"
+"    [NSGraphicsContext saveGraphicsState];\n"
+"    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:rep]];\n"
+"    [img drawInRect:NSMakeRect(0, 0, 64, 64) fromRect:NSZeroRect\n"
+"          operation:NSCompositingOperationSourceOver fraction:1.0];\n"
+"    [NSGraphicsContext restoreGraphicsState];\n"
+"    NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];\n"
+"    if (![png writeToFile:[NSString stringWithUTF8String:argv[2]] atomically:YES]) return 3;\n"
+"  }\n"
+"  return 0;\n"
+"}\n")
+    add_custom_command(
+      OUTPUT "${_apple_svg2png_bin}"
+      COMMAND "${HOST_APPLE_CLANG}" -O2 -framework AppKit "${_apple_svg2png_src}" -o "${_apple_svg2png_bin}"
+      DEPENDS "${_apple_svg2png_src}"
+      COMMENT "Building host macOS AppKit SVG rasterizer"
+      VERBATIM
+    )
+  endif()
+endif()
+if(NOT RSVG_CONVERT_EXECUTABLE AND NOT IMAGEMAGICK_EXECUTABLE AND NOT _apple_svg2png_bin)
   message(FATAL_ERROR
-    "SVG icon conversion requires rsvg-convert (preferred) or ImageMagick")
+    "SVG icon conversion requires rsvg-convert (preferred), ImageMagick, or macOS AppKit")
 endif()
 
 set(_generated_icon_files)
@@ -27,7 +63,7 @@ foreach(_svg_file IN LISTS _icon_svg_files)
       COMMENT "Rasterizing ${_icon_name}.svg"
       VERBATIM
     )
-  else()
+  elseif(IMAGEMAGICK_EXECUTABLE)
     add_custom_command(
       OUTPUT "${_png_file}"
       COMMAND ${CMAKE_COMMAND} -E make_directory "${_icon_output_dir}"
@@ -35,6 +71,15 @@ foreach(_svg_file IN LISTS _icon_svg_files)
         -resize 64x64 "${_png_file}"
       DEPENDS "${_svg_file}"
       COMMENT "Rasterizing ${_icon_name}.svg"
+      VERBATIM
+    )
+  else()
+    add_custom_command(
+      OUTPUT "${_png_file}"
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${_icon_output_dir}"
+      COMMAND "${_apple_svg2png_bin}" "${_svg_file}" "${_png_file}"
+      DEPENDS "${_svg_file}" "${_apple_svg2png_bin}"
+      COMMENT "Rasterizing ${_icon_name}.svg (AppKit)"
       VERBATIM
     )
   endif()

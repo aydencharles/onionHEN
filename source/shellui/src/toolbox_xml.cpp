@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -38,6 +39,7 @@
 #include "overlay_metrics.hpp"
 #include "toolbox_route.hpp"
 
+#include <onion/net.h>
 #include <onion/payload_identity.h>
 
 bool get_running_app_tid(std::string& title_id, int& big_app_id);
@@ -772,6 +774,12 @@ constexpr const char* kIconHardDrive =
     "/user/data/OnionHEN/assets/icon_xml_hardrive.png";
 constexpr const char* kIconDiscLicense =
     "/user/data/OnionHEN/assets/icon_xml_disc_license.png";
+constexpr const char* kIconNetwork =
+    "/user/data/OnionHEN/assets/icon_xml_network.png";
+constexpr const char* kIconSave =
+    "/user/data/OnionHEN/assets/icon_xml_save.png";
+constexpr const char* kIconFolder =
+    "/user/data/OnionHEN/assets/icon_xml_folder.png";
 constexpr const char* kIconDonations =
     "/user/data/OnionHEN/assets/icon_xml_donations.png";
 constexpr const char* kIconThanks =
@@ -800,24 +808,77 @@ std::string toolbox_val(const char* id, const char* fallback = "0") {
   return v.empty() ? fallback : v;
 }
 
+std::string fmt_toolbox_fs(const char* path, const char* label) {
+  if (std::strcmp(path, "/mnt/usb0") == 0) {
+    struct stat st_usb {}, st_mnt {};
+    if (::stat(path, &st_usb) != 0 || ::stat("/mnt", &st_mnt) != 0 ||
+        st_usb.st_dev == st_mnt.st_dev) {
+      return std::string(label) + ": Not mounted";
+    }
+  }
+  struct statvfs sv {};
+  if (::statvfs(path, &sv) != 0 || sv.f_blocks == 0)
+    return std::string(label) + ": Not mounted";
+  const double free_gb = (static_cast<double>(sv.f_bavail) * sv.f_frsize) / (1024.0 * 1024.0 * 1024.0);
+  const double tot_gb = (static_cast<double>(sv.f_blocks) * sv.f_frsize) / (1024.0 * 1024.0 * 1024.0);
+  char buf[96];
+  std::snprintf(buf, sizeof(buf), "%s: %.1f GB free / %.1f GB", label, free_gb, tot_gb);
+  return std::string(buf);
+}
+
 void append_toolbox_pkg_group(ps5ui::Group& g) {
+  char ip_buf[ONION_NET_IP_ADDRESS_SIZE] = {};
+  const bool ip_ok =
+      (onion_net_get_ip_address(ip_buf, sizeof(ip_buf)) == ONION_NET_IP_OK);
+  const std::string webui_url =
+      std::string("http://") + (ip_ok ? ip_buf : "<PS5-IP>") + ":9080/";
+
   g.group(
        "id_pkg_installer_menu", toolbox_i18n::tr("pkg.installer"),
        [](ps5ui::Group& p) {
          p.link("id_game_package_installer",
                 toolbox_i18n::tr("pkg.installer.native"),
                 "PkgInstaller/data/pkginstaller.xml",
-                toolbox_i18n::tr("pkg.installer.native.sub"))
+                toolbox_i18n::tr("pkg.installer.native.sub"), kIconPkg)
              .link("id_custom_pkg_installer",
                    toolbox_i18n::tr("pkg.installer.custom"),
                    "file_browser_pkg.xml",
-                   toolbox_i18n::tr("pkg.installer.custom.sub"));
+                   toolbox_i18n::tr("pkg.installer.custom.sub"), kIconPkg);
        },
-       toolbox_i18n::tr("pkg.installer.sub"), std::nullopt,
+       toolbox_i18n::tr("pkg.installer.sub"), kIconPkg,
        "id_game_package_installer")
+      .group(
+          "id_remote_pkg_webui", toolbox_i18n::tr("pkg.remote_webui"),
+          [&webui_url](ps5ui::Group& r) {
+            r.label("id_remote_pkg_url",
+                    toolbox_i18n::format("pkg.remote_webui.url_fmt",
+                                         webui_url.c_str()),
+                    ps5ui::Style::Center)
+                .label("id_remote_pkg_step1",
+                       toolbox_i18n::tr("pkg.remote_webui.step1"))
+                .label("id_remote_pkg_step2",
+                       toolbox_i18n::tr("pkg.remote_webui.step2"))
+                .label("id_remote_pkg_step3",
+                       toolbox_i18n::tr("pkg.remote_webui.step3"))
+                .label("id_remote_pkg_cli",
+                       toolbox_i18n::format("pkg.remote_webui.cli_fmt",
+                                            webui_url.c_str()));
+          },
+          toolbox_i18n::format("pkg.remote_webui.sub_fmt", webui_url.c_str()),
+          kIconNetwork)
+      .group(
+          "id_toolbox_storage", "Storage & Backups",
+          [&webui_url](ps5ui::Group& s) {
+            s.label("id_storage_data", fmt_toolbox_fs("/data", "/data"))
+                .label("id_storage_user", fmt_toolbox_fs("/user", "/user"))
+                .label("id_storage_usb0", fmt_toolbox_fs("/mnt/usb0", "USB (/mnt/usb0)"))
+                .label("id_storage_webui_hint",
+                       "Save Backup/Restore, DB Backup & Diag .zip: " + webui_url);
+          },
+          "View /data, /user, and USB0 free space", kIconSave)
       .link("id_game_add_content_manager", toolbox_i18n::tr("pkg.add_content"),
             "Addcontent/data/addcontent.xml",
-            toolbox_i18n::tr("pkg.add_content.sub"));
+            toolbox_i18n::tr("pkg.add_content.sub"), kIconPkg);
 }
 
 void append_toolbox_payloads_group(ps5ui::Group& g) {
@@ -839,6 +900,11 @@ void append_toolbox_game_group(ps5ui::Group& g) {
               kIconDownload, ps5ui::Style::None,
               toolbox_i18n::tr("cheats.repo.download.confirm"),
               toolbox_i18n::tr("cheats.repo.download.confirm_phrase"))
+      .button("id_download_patches", toolbox_i18n::tr("patches.repo.download"),
+              toolbox_i18n::tr("patches.repo.download.desc"), std::nullopt,
+              kIconDownload, ps5ui::Style::None,
+              toolbox_i18n::tr("patches.repo.download.confirm"),
+              toolbox_i18n::tr("patches.repo.download.confirm_phrase"))
       .toggle("id_unlock_hfr_vrr", toolbox_i18n::tr("display.unlock_hfr_vrr"),
               toolbox_on("id_unlock_hfr_vrr"),
               toolbox_i18n::tr("display.unlock_hfr_vrr.sub"), std::nullopt,
@@ -866,12 +932,13 @@ void append_toolbox_network_group(ps5ui::Group& g) {
     // Legacy Settings only drives its confirm Alert flow for button elements.
     // The handler consumes this non-navigating entry after confirmation.
     g.button("id_remote_play", toolbox_i18n::tr("remote_play.title"),
-             toolbox_i18n::tr("remote_play.sub"), std::nullopt, std::nullopt,
+             toolbox_i18n::tr("remote_play.sub"), std::nullopt, kIconNetwork,
              ps5ui::Style::None, std::move(remote_play_alert),
              toolbox_i18n::tr("account.activate.confirm_phrase"));
   } else {
     g.link("id_remote_play", toolbox_i18n::tr("remote_play.title"),
-           "remote_play.xml", toolbox_i18n::tr("remote_play.sub"));
+           "remote_play.xml", toolbox_i18n::tr("remote_play.sub"),
+           kIconNetwork);
   }
 }
 
@@ -917,9 +984,35 @@ void append_toolbox_display_group(ps5ui::Group& g) {
                    },
                    toolbox_i18n::tr("overlay.font.sub"),
                    toolbox_val("id_overlay_font_size"))
+             .list("id_overlay_offset_x", toolbox_i18n::tr("overlay.offset_x"),
+                   [](ps5ui::ListBuilder& L) {
+                     L.item("id_ovx_m150", "-150 px", "-150")
+                         .item("id_ovx_m100", "-100 px", "-100")
+                         .item("id_ovx_m50", "-50 px", "-50")
+                         .item("id_ovx_m20", "-20 px", "-20")
+                         .item("id_ovx_0", "0 px", "0")
+                         .item("id_ovx_p20", "+20 px", "20")
+                         .item("id_ovx_p50", "+50 px", "50")
+                         .item("id_ovx_p100", "+100 px", "100")
+                         .item("id_ovx_p150", "+150 px", "150");
+                   },
+                   toolbox_i18n::tr("overlay.offset_x.sub"),
+                   toolbox_val("id_overlay_offset_x"))
+             .list("id_overlay_offset_y", toolbox_i18n::tr("overlay.offset_y"),
+                   [](ps5ui::ListBuilder& L) {
+                     L.item("id_ovy_m100", "-100 px", "-100")
+                         .item("id_ovy_m50", "-50 px", "-50")
+                         .item("id_ovy_m20", "-20 px", "-20")
+                         .item("id_ovy_0", "0 px", "0")
+                         .item("id_ovy_p20", "+20 px", "20")
+                         .item("id_ovy_p50", "+50 px", "50")
+                         .item("id_ovy_p100", "+100 px", "100");
+                   },
+                   toolbox_i18n::tr("overlay.offset_y.sub"),
+                   toolbox_val("id_overlay_offset_y"))
              .link("id_overlay_items", toolbox_i18n::tr("overlay.items"),
                    "overlay_metrics.xml",
-                   toolbox_i18n::tr("overlay.items.sub"));
+                   toolbox_i18n::tr("overlay.items.sub"), kIconOverlay);
        },
        toolbox_i18n::tr("overlay.group.sub"), kIconOverlay,
        "id_overlay_enabled")
@@ -934,7 +1027,7 @@ void append_toolbox_display_group(ps5ui::Group& g) {
 
 void append_toolbox_account_group(ps5ui::Group& g) {
   g.link("id_account_activation", toolbox_i18n::tr("account.link"),
-         "account.xml", toolbox_i18n::tr("account.link.sub"));
+         "account.xml", toolbox_i18n::tr("account.link.sub"), kIconAccount);
 }
 
 void append_toolbox_system_group(ps5ui::Group& g) {
@@ -1230,8 +1323,9 @@ void generate_toolbox_xml(std::string& new_xml) {
           toolbox_i18n::tr("group.pkg.sub"), kIconPkg,
           "id_pkg_installer_menu")
       .link("id_file_browser", toolbox_i18n::tr("file_browser.title"),
-            "file_browser.xml", toolbox_i18n::tr("file_browser.root.sub"),
-            kIconHardDrive)
+            "file_browser.xml",
+            "Browse, Copy, Move, Delete, Zip & Backup Saves",
+            kIconFolder)
       .group(
           "id_group_payloads", toolbox_i18n::tr("group.payloads"),
           [](ps5ui::Group& g) { append_toolbox_payloads_group(g); },
@@ -1246,7 +1340,7 @@ void generate_toolbox_xml(std::string& new_xml) {
             append_toolbox_network_group(g);
             append_toolbox_account_group(g);
           },
-          toolbox_i18n::tr("group.network.sub"), kIconAccount,
+          toolbox_i18n::tr("group.network.sub"), kIconNetwork,
           "id_remote_play")
       .group(
           "id_group_display", toolbox_i18n::tr("group.display"),

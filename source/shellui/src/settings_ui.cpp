@@ -47,6 +47,8 @@ OverlayLayout compute_layout_for(float screen_w, float screen_h,
   OverlayLayout out = onion::overlay::compute_overlay_layout(
       screen_w, screen_h, onion::overlay::bar_edge_from_pos(s.overlay_pos),
       onion::overlay::bar_align_from_value(s.overlay_align), metrics);
+  out.bar_x += static_cast<float>(s.overlay_offset_x);
+  out.bar_y += static_cast<float>(s.overlay_offset_y);
   out.screen_w = screen_w;
   out.screen_h = screen_h;
   return out;

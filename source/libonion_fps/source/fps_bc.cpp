@@ -83,8 +83,10 @@ bool contains_ascii_ci(std::string_view hay, std::string_view needle) {
 /* Walk the runtime symbol table of one module looking for any GNM flip NID.
  * On success the NID name is copied to `found` and the VA is returned. */
 uint64_t resolve_rtld(const onion::rtld::LoadedModule &mod, char *found,
-                      size_t found_cap) {
-  for (const char *nid : kNidNames) {
+                      size_t found_cap, size_t start_idx) {
+  constexpr size_t kNidCount = sizeof(kNidNames) / sizeof(kNidNames[0]);
+  for (size_t off = 0; off < kNidCount; ++off) {
+    const char *nid = kNidNames[(start_idx + off) % kNidCount];
     if (const auto addr = onion::rtld::resolve_export_by_nid(mod, nid)) {
       std::snprintf(found, found_cap, "%s", nid);
       return static_cast<uint64_t>(*addr);
@@ -133,7 +135,7 @@ void BcGnmHook::reset() {
   installed_ = false;
 }
 
-BcHookStatus BcGnmHook::install(pid_t pid) {
+BcHookStatus BcGnmHook::install(pid_t pid, size_t nid_start_idx) {
   reset();
   if (pid <= 0)
     return BcHookStatus::ProcessGone;
@@ -156,7 +158,7 @@ BcHookStatus BcGnmHook::install(pid_t pid) {
     any_candidate = true;
     LOG_INFO("fps-bc: gnm candidate %s imagebase=0x%llx", mod.path.c_str(),
              static_cast<unsigned long long>(mod.image_base));
-    fn = resolve_rtld(mod, found_name, sizeof(found_name));
+    fn = resolve_rtld(mod, found_name, sizeof(found_name), nid_start_idx);
     if (fn != 0) {
       gnm_mod = &mod;
       break;

@@ -1,0 +1,16 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="32" y1="4" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#bg)"/>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#shine)"/>
+  <rect x="4.75" y="4.75" width="54.5" height="54.5" rx="15.25" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="1.5"/>
+  <path d="M32 12L38 20H34V34.17L39 29.17V26H37V20H45V26H43V30.83L34 39.83V43.54C35.72 44.23 37 45.95 37 48C37 50.76 34.76 53 32 53C29.24 53 27 50.76 27 48C27 45.95 28.28 44.23 30 43.54V37.83L21 28.83V25.54C19.28 24.85 18 23.13 18 21C18 18.24 20.24 16 23 16C25.76 16 28 18.24 28 21C28 23.13 26.72 24.85 25 25.54V27.17L30 32.17V20H26L32 12Z" fill="#FFFFFF"/>
+</svg>

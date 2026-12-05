@@ -866,6 +866,10 @@ void apply_doc_fields(const IniDoc *parser, Settings *out) {
       parse_overlay_edge(ini_get(parser, "overlay.edge"), out->overlay_pos);
   out->overlay_align =
       parse_overlay_align(ini_get(parser, "overlay.align"), out->overlay_align);
+  out->overlay_offset_x = parse_int_range(
+      ini_get(parser, "overlay.offset_x"), out->overlay_offset_x, -300, 300);
+  out->overlay_offset_y = parse_int_range(
+      ini_get(parser, "overlay.offset_y"), out->overlay_offset_y, -300, 300);
   out->overlay_cpu =
       parse_bool(ini_get(parser, "overlay.show_cpu"), out->overlay_cpu);
   out->all_cpu_usage =
@@ -927,6 +931,8 @@ bool is_known_settings_key(std::string_view k) {
       "overlay.background",
       "overlay.edge",
       "overlay.align",
+      "overlay.offset_x",
+      "overlay.offset_y",
       "overlay.show_cpu",
       "overlay.cpu_usage_mode",
       "overlay.show_gpu",
@@ -1146,6 +1152,8 @@ std::string settings_serialize(const Settings &in) {
   b += "# align packs metrics to the left, center, or right of the bar.\n";
   b += "# Available values: left, center, right\n";
   b += "align=" + std::string(overlay_align_name(in.overlay_align)) + "\n";
+  b += "offset_x=" + std::to_string(in.overlay_offset_x) + "\n";
+  b += "offset_y=" + std::to_string(in.overlay_offset_y) + "\n";
   b += "# show_cpu displays CPU temperature and usage.\n";
   b += "# Available values: true, false\n";
   b += "show_cpu=" + bool_text(in.overlay_cpu) + "\n";
@@ -1361,6 +1369,10 @@ std::vector<SettingsKeyValue> settings_diff_kv(const Settings &before,
   }
   if (before.overlay_align != after.overlay_align)
     push("overlay.align", overlay_align_name(after.overlay_align));
+  if (before.overlay_offset_x != after.overlay_offset_x)
+    push("overlay.offset_x", std::to_string(after.overlay_offset_x));
+  if (before.overlay_offset_y != after.overlay_offset_y)
+    push("overlay.offset_y", std::to_string(after.overlay_offset_y));
   if (before.overlay_cpu != after.overlay_cpu)
     push("overlay.show_cpu", bool_text(after.overlay_cpu));
   if (before.all_cpu_usage != after.all_cpu_usage)

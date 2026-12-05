@@ -140,6 +140,7 @@ PROD_CXX_SRCS := \
 	$(UTIL_ROOT)/source/cheats/cheat_service.cpp \
 	$(UTIL_ROOT)/source/cheats/xml_patch_service.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/catalog_hen_collection.cpp \
+	$(UTIL_ROOT)/source/cheats/sync/catalog_ps_game_patch.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/catalog_registry.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/mirror_github.cpp \
 	$(UTIL_ROOT)/source/cheats/sync/mirror_cnb.cpp \

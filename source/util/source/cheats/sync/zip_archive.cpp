@@ -8,12 +8,18 @@
 
 #include <miniz.h>
 
+#include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
+#include <mutex>
 #include <set>
 #include <string>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
+#include <unordered_set>
 #include <vector>
 
 namespace onion::cheats::sync {
@@ -105,6 +111,23 @@ std::string parent_path(const std::string &path) {
   return slash == std::string::npos ? std::string() : path.substr(0, slash);
 }
 
+bool write_all_fd(int fd, const void *buf, size_t len) {
+  const auto *p = static_cast<const unsigned char *>(buf);
+  size_t off = 0;
+  while (off < len) {
+    const ssize_t n = ::write(fd, p + off, len - off);
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      return false;
+    }
+    if (n == 0)
+      return false;
+    off += static_cast<size_t>(n);
+  }
+  return true;
+}
+
 } // namespace
 
 SyncStatus extract_cheat_zip(const char *zip_path, const char *dest_root,
@@ -166,30 +189,110 @@ SyncStatus extract_cheat_zip(const char *zip_path, const char *dest_root,
     goto done;
   }
 
+  {
+    std::unordered_set<std::string> created_dirs;
+    for (const SelectedEntry &entry : selected) {
+      const std::string dir = parent_path(std::string(dest_root) + '/' + entry.relative);
+      if (!dir.empty() && created_dirs.insert(dir).second) {
+        if (!mkdir_tree(dir.c_str())) {
+          LOG_ERROR("cheat zip mkdir failed path=%s", dir.c_str());
+          result = SyncStatus::Io;
+          goto done;
+        }
+      }
+    }
+  }
+
   if (progress) {
     progress("extract", 0, static_cast<size_t>(total), progress_user);
   }
   {
-    mz_uint64 completed = 0;
-    for (const SelectedEntry &entry : selected) {
-      if (should_cancel && should_cancel(cancel_user)) {
-        result = SyncStatus::Cancelled;
-        goto done;
+    std::atomic<size_t> next_idx{0};
+    std::atomic<mz_uint64> completed{0};
+    std::atomic<size_t> done_files{0};
+    std::atomic<int> err_status{0}; /* 0=Ok, 1=Cancelled, 2=Io */
+    std::mutex progress_mu;
+
+    auto extract_loop = [&](mz_zip_archive *archive) {
+      for (;;) {
+        if (err_status.load(std::memory_order_acquire) != 0)
+          return;
+        if (should_cancel && should_cancel(cancel_user)) {
+          int expected = 0;
+          err_status.compare_exchange_strong(expected, 1,
+                                             std::memory_order_acq_rel);
+          return;
+        }
+        const size_t idx = next_idx.fetch_add(1, std::memory_order_relaxed);
+        if (idx >= selected.size())
+          return;
+
+        const SelectedEntry &entry = selected[idx];
+        const std::string dest = std::string(dest_root) + '/' + entry.relative;
+        size_t out_size = 0;
+        void *buf = mz_zip_reader_extract_to_heap(archive, entry.index,
+                                                  &out_size, 0);
+        if (!buf) {
+          LOG_ERROR("cheat zip extract failed path=%s err=%s", dest.c_str(),
+                    mz_zip_get_error_string(mz_zip_get_last_error(archive)));
+          int expected = 0;
+          err_status.compare_exchange_strong(expected, 2,
+                                             std::memory_order_acq_rel);
+          return;
+        }
+        const int fd = ::open(dest.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        const bool wrote =
+            (fd >= 0) && write_all_fd(fd, buf, out_size) && (::close(fd) == 0);
+        if (fd >= 0 && !wrote) {
+          ::close(fd);
+        }
+        mz_free(buf);
+        if (!wrote) {
+          (void)::unlink(dest.c_str());
+          LOG_ERROR("cheat zip write failed path=%s errno=%d", dest.c_str(),
+                    errno);
+          int expected = 0;
+          err_status.compare_exchange_strong(expected, 2,
+                                             std::memory_order_acq_rel);
+          return;
+        }
+        const mz_uint64 comp =
+            completed.fetch_add(entry.size, std::memory_order_relaxed) +
+            entry.size;
+        const size_t n = done_files.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (progress && ((n & 63u) == 0 || n == selected.size())) {
+          std::lock_guard<std::mutex> lock(progress_mu);
+          progress("extract", static_cast<size_t>(comp),
+                   static_cast<size_t>(total), progress_user);
+        }
       }
-      const std::string dest = std::string(dest_root) + '/' + entry.relative;
-      if (!mkdir_tree(parent_path(dest).c_str()) ||
-          !mz_zip_reader_extract_to_file(&zip, entry.index, dest.c_str(), 0)) {
-        (void)unlink(dest.c_str());
-        LOG_ERROR("cheat zip extract failed path=%s err=%s", dest.c_str(),
-                  mz_zip_get_error_string(mz_zip_get_last_error(&zip)));
-        result = SyncStatus::Io;
-        goto done;
-      }
-      completed += entry.size;
-      if (progress) {
-        progress("extract", static_cast<size_t>(completed),
-                 static_cast<size_t>(total), progress_user);
-      }
+    };
+
+    const size_t worker_count = selected.size() >= 64 ? 3 : 0;
+    std::vector<std::thread> workers;
+    workers.reserve(worker_count);
+    for (size_t w = 0; w < worker_count; ++w) {
+      workers.emplace_back([&]() {
+        mz_zip_archive wzip{};
+        if (mz_zip_reader_init_file(&wzip, zip_path, 0)) {
+          extract_loop(&wzip);
+          mz_zip_reader_end(&wzip);
+        }
+      });
+    }
+    extract_loop(&zip);
+    for (std::thread &t : workers) {
+      t.join();
+    }
+
+    const int st = err_status.load(std::memory_order_acquire);
+    if (st == 1) {
+      result = SyncStatus::Cancelled;
+      goto done;
+    }
+    if (st == 2) {
+      result = SyncStatus::Io;
+      goto done;
     }
   }
   LOG_DEBUG("cheat zip extracted files=%zu bytes=%llu", selected.size(),

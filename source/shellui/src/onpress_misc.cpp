@@ -6,10 +6,12 @@
 
 #include <cstring>
 
-static OnPressResult id_download_cheats(OnPressContext &ctx) {
+static OnPressResult start_catalog_sync(OnPressContext &ctx,
+                                        const char *catalog_id) {
   ctx.dirty = false;
   std::string reply;
-  if (!IPC_Client::get_instance(true).download_cheats(nullptr, nullptr, reply)) {
+  if (!IPC_Client::get_instance(true).download_cheats(catalog_id, nullptr,
+                                                      reply)) {
     notify("notify.cheats.sync.error", "ipc");
     return OnPressResult::Consumed;
   }
@@ -31,6 +33,14 @@ static OnPressResult id_download_cheats(OnPressContext &ctx) {
     notify("notify.cheats.sync.error", "navigation");
   }
   return OnPressResult::Consumed;
+}
+
+static OnPressResult id_download_cheats(OnPressContext &ctx) {
+  return start_catalog_sync(ctx, nullptr);
+}
+
+static OnPressResult id_download_patches(OnPressContext &ctx) {
+  return start_catalog_sync(ctx, "ps-game-patch");
 }
 
 static OnPressResult id_activate_account(OnPressContext &ctx) {
@@ -71,6 +81,7 @@ static OnPressResult id_presentation_card(OnPressContext &ctx) {
 
 static const OnPressExactEntry kRootExact[] = {
     {"id_download_cheats", id_download_cheats},
+    {"id_download_patches", id_download_patches},
     {"id_lm_test", id_lm_test},
     {"id_onionhen_credits", id_onionhen_credits},
     {"id_author_0xp0co", id_presentation_card},

@@ -70,6 +70,7 @@ OnionHEN is a practical homebrew stack for jailbroken PS5 consoles.
 - **Remote Play pairing** — enable the native PS5 Remote Play service, generate a pairing PIN, and register a client from the Network section
 - **User payload manager** — start and stop user-provided `.elf` payloads, with optional auto-start
 - **Custom PKG Installer** — scan up to eight configured `/data` or `/mnt` folders for PS4 PKG files and submit them to the system installer
+- **Remote PKG Installer & Web UI (`:9080`)** — open `http://<PS5-IP>:9080/` in any browser on the same LAN to drag-and-drop upload `.pkg` files (or paste an HTTP `.pkg` URL) for auto-install, manage PS5 files, sync cheats, and edit `config.ini` live (also viewable in `★ OnionHEN > Packages > Remote PKG & Web UI (:9080)`)
 - **Game overlay** — an in-game bar for FPS, CPU, GPU, RAM, temperatures, and network info
 - **Cheat engine** — local JSON, SHN, MC4, and ShnExt files in `/data/OnionHEN/cheats/` that can be toggled while a game is running
 - **Game Patches (XML)** — standalone menu and lifecycle for `PS-Game-Patch` XML files in `/data/OnionHEN/patches/xml/`, with persistent per-game toggle state and automatic application on game launch

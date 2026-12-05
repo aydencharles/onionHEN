@@ -2,6 +2,7 @@
 
 #include "daemon_housekeeping.hpp"
 #include "daemon_ops.hpp"
+#include "remote_pkg_http.hpp"
 #include "plugin_ipc_server.hpp"
 #include "plugin_manager_runtime.hpp"
 #include "app_lifecycle_runtime.hpp"
@@ -319,6 +320,7 @@ static void shutdown_restart_shellui(void) {
 
   /* Join all daemon background services deterministically in reverse order. */
   toolbox_inject_stop();
+  onion::daemon::remote_pkg_http::stop();
   onion::daemon::plugins::stop();
   fps_sampler_stop();
   onion::daemon::housekeeping::stop();

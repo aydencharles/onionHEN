@@ -1,5 +1,20 @@
 <svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <g transform="matrix(0.043504 0 0 0.043504 9.321118 9.321118)">
+  <defs>
+    <linearGradient id="bg" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF7A18"/>
+      <stop offset="100%" stop-color="#AF002D"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="32" y1="4" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#bg)"/>
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#shine)"/>
+  <rect x="4.75" y="4.75" width="54.5" height="54.5" rx="15.25" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="1.5"/>
+  <g transform="translate(32 32) scale(0.68) translate(-32 -32)">
+<g transform="matrix(0.043504 0 0 0.043504 9.321118 9.321118)">
   <path d="M218.453 213.333L253.013 170.667H765.013L805.12 213.333M512 746.667L277.333 512H426.667V426.667H597.333V512H746.667L512 746.667ZM876.373 223.147L817.067 151.467C805.547 136.96 788.053 128 768 128H256C235.947 128 218.453 136.96 206.507 151.467L147.627 223.147C135.253 237.653 128 256 128 277.333V810.667C128 857.6 166.4 896 213.333 896H810.667C857.6 896 896 857.6 896 810.667V277.333C896 256 888.747 237.653 876.373 223.147Z" fill="white"/>
+  </g>
   </g>
 </svg>

@@ -99,6 +99,8 @@ SyncStatus download_archive(IHttpTransport &http, const char *url,
     LOG_ERROR("cheat archive create failed path=%s errno=%d", path, errno);
     return SyncStatus::Io;
   }
+  std::vector<char> io_buf(256 * 1024);
+  (void)std::setvbuf(file, io_buf.data(), _IOFBF, io_buf.size());
 
   DownloadProgress bridge{progress, progress_user};
   HttpRequest req;

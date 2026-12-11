@@ -1,0 +1,157 @@
+name: Bug report
+description: Crash, hang, missing UI, or a feature that does not work
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Firmware, the jailbreak you used, and logs matter more than a long write-up.
+        For a kernel panic or a home-screen crash, load [klogsrv](https://github.com/ps5-payload-dev/klogsrv) before trying again. From a computer on the same network, run `nc <PS5-IP> 3232 > klog.txt`, reproduce the problem, then stop with Ctrl+C. `OnionHEN_crash.log` may be empty for these system crashes.
+
+  - type: input
+    id: version
+    attributes:
+      label: OnionHEN version
+      placeholder: "v1.0.0-beta5"
+    validations:
+      required: true
+
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware
+      placeholder: "7.61"
+    validations:
+      required: true
+
+  - type: input
+    id: console_model
+    attributes:
+      label: PS5 model
+      description: 'Include the family (base, Slim, or Pro) and CFI number if known; use Not sure if unknown.'
+      placeholder: 'PS5 Slim, CFI-20xx'
+    validations:
+      required: true
+
+  - type: dropdown
+    id: loader
+    attributes:
+      label: How was it loaded
+      options:
+        - PS5 Payload Manager (PLDMGR)
+        - elfldr on 9021
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: kstuff
+    attributes:
+      label: Kstuff at startup
+      description: OnionHEN does not include kstuff. It waits briefly, then stops if kstuff is not already running.
+      options:
+        - User kstuff was started before OnionHEN
+        - No kstuff was running
+        - Not sure or not applicable
+
+  - type: input
+    id: kstuff_build
+    attributes:
+      label: External kstuff version/build
+      description: If external kstuff was running, include its version and build type if known (for example, v1.10 lite or fpkg).
+      placeholder: 'v1.10 lite'
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Does not boot
+        - Toolbox missing
+        - Cheats
+        - Game Patches
+        - File Browser
+        - PKG install
+        - SPRX
+        - Plugins
+        - Monitor bar
+        - Overlay
+        - Fan control
+        - Payloads
+        - Rest Mode
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: game_running
+    attributes:
+      label: Was a game running
+      description: Rest Mode and Toolbox problems often depend on this.
+      options:
+        - No game was running
+        - A game was running
+        - Not applicable
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened
+      description: >-
+        Steps from loading OnionHEN, plus the Title ID and game version if a game is involved.
+        For cheat issues, paste the exact failing entry or attach its file; do not include an unrelated cheat collection.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+
+  - type: textarea
+    id: cheat_context
+    attributes:
+      label: Cheat file and entry details
+      description: >-
+        For a cheat or XML patch issue, attach only the one file that failed, or paste one exact entry. Include its name, the option you picked, and whether it failed while turning on or off. ZIP `.shn`, `.mc4`, `.ShnExt`, or `.xml` files before attaching. Do not attach game dumps.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: other_payloads
+    attributes:
+      label: Other homebrew also running
+      description: Loading another HEN or hotkey injector first can hang or power off the console.
+      options:
+        - label: None
+        - label: etaHEN
+        - label: CheatRunner
+        - label: PHU Tools
+        - label: YonCore
+        - label: Kylin Core
+        - label: Other
+
+  - type: textarea
+    id: payload_timing
+    attributes:
+      label: Payload load order and timing
+      description: List other payloads/plugins in the order they start, the delay before OnionHEN is loaded, and whether external USB storage is connected.
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: >-
+        Attach `/data/OnionHEN/OnionHEN_crash.log` for a daemon crash, plus relevant lines from `OnionHEN.log` and `OnionHEN_util_daemon.log`. For a kernel panic or ShellUI crash/restart, attach the `klog.txt` captured from klogsrv TCP port `3232` if available.
+      render: text
+    validations:
+      required: true

@@ -124,20 +124,6 @@ body:
     validations:
       required: false
 
-  - type: checkboxes
-    id: other_payloads
-    attributes:
-      label: Other homebrew also running
-      description: Loading another HEN or hotkey injector first can hang or power off the console.
-      options:
-        - label: None
-        - label: etaHEN
-        - label: CheatRunner
-        - label: PHU Tools
-        - label: YonCore
-        - label: Kylin Core
-        - label: Other
-
   - type: textarea
     id: payload_timing
     attributes:

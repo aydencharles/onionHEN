@@ -93,7 +93,9 @@ OnionHEN exists because of the PS5 homebrew and reverse-engineering community.
   </a>
 </p>
 
-- **Contributors**: [bobrass](https://github.com/bobrass), [Eskiell](https://github.com/Eskiell), [kvnhrt](https://github.com/kvnhrt), [Firat17aze](https://github.com/Firat17aze), [Modmycon](https://github.com/Modmycon)
+- **Contributors**: [kvnhrt](https://github.com/kvnhrt), [Modmycon](https://github.com/Modmycon), [bobrass](https://github.com/bobrass), [Eskiell](https://github.com/Eskiell), [Firat17aze](https://github.com/Firat17aze)
+- **Special thanks** to MasonStorm/RunningmanUk420 for helping add support for PS5 firmware 14.42.
+- **Special thanks** to songwufan/Kris for providing PS5 firmware 14.40.
 - **Lineage**: [etaHEN](https://github.com/LightningMods/etaHEN) (LightningMods) · [GoldHEN](https://github.com/GoldHEN/GoldHEN) (SiSTR0)
 - **Referenced**: [kstuff-lite](https://github.com/EchoStretch/kstuff-lite) (EchoStretch, sleirsgoevy) · [ps5-payload-manager](https://github.com/itsplk/ps5-payload-manager) (itsplk) · [HEN-Cheats-Collection](https://github.com/TeeKay87/HEN-Cheats-Collection) (TeeKay87 & PS5_Xiexiyu) · [PHU Games Tools](https://github.com/ArkSama) (ArkSama) · [PS-Game-Patch](https://github.com/illusionyy/PS-Game-Patch) & [ps-patch-system](https://github.com/illusionyy/ps-patch-system) (**illusionyy** — Forced 120Hz / VRR design & signatures)
 - **Plugins & Components**: [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) · [elfldr](https://github.com/ps5-payload-dev/elfldr) · [onionHEN-ftpsrv-plugin](https://github.com/OnionBuddies/onionHEN-ftpsrv-plugin) · [onionHEN-shadowmountplus-plugin](https://github.com/OnionBuddies/onionHEN-shadowmountplus-plugin) · [onionHEN-dpiv2-plugin](https://github.com/OnionBuddies/onionHEN-dpiv2-plugin) · [libhijacker](https://github.com/astrelsky/libhijacker) · [NineS](https://github.com/buzzer-re/NineS) · [cJSON](https://github.com/DaveGamble/cJSON) · [7-Zip LZMA SDK](https://www.7-zip.org/sdk.html) · [miniz](https://github.com/richgel999/miniz) · [mbedTLS](https://github.com/Mbed-TLS/mbedtls)

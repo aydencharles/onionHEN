@@ -93,7 +93,9 @@ OnionHEN 离不开 PS5 自制软件与逆向社区的长期积累。
   </a>
 </p>
 
-- **贡献者**：[bobrass](https://github.com/bobrass)、[Eskiell](https://github.com/Eskiell)、[kvnhrt](https://github.com/kvnhrt)、[Firat17aze](https://github.com/Firat17aze)、[Modmycon](https://github.com/Modmycon)
+- **贡献者**：[kvnhrt](https://github.com/kvnhrt)、[Modmycon](https://github.com/Modmycon)、[bobrass](https://github.com/bobrass)、[Eskiell](https://github.com/Eskiell)、[Firat17aze](https://github.com/Firat17aze)
+- **特别感谢** MasonStorm/RunningmanUk420 协助适配 PS5 14.42 固件。
+- **特别感谢** songwufan/Kris 提供 PS5 14.40 固件。
 - **渊源**：[etaHEN](https://github.com/LightningMods/etaHEN)（LightningMods）· [GoldHEN](https://github.com/GoldHEN/GoldHEN)（SiSTR0）
 - **参考项目**：[kstuff-lite](https://github.com/EchoStretch/kstuff-lite)（EchoStretch、sleirsgoevy）· [ps5-payload-manager](https://github.com/itsplk/ps5-payload-manager)（itsplk）· [HEN-Cheats-Collection](https://github.com/TeeKay87/HEN-Cheats-Collection)（TeeKay87 & PS5_Xiexiyu）· [PHU Games Tools](https://github.com/ArkSama)（ArkSama）· [PS-Game-Patch](https://github.com/illusionyy/PS-Game-Patch) & [ps-patch-system](https://github.com/illusionyy/ps-patch-system)（**illusionyy** — 强制 120Hz / VRR 方案与特征码）
 - **配套插件与组件**：[PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) · [elfldr](https://github.com/ps5-payload-dev/elfldr) · [onionHEN-ftpsrv-plugin](https://github.com/OnionBuddies/onionHEN-ftpsrv-plugin) · [onionHEN-shadowmountplus-plugin](https://github.com/OnionBuddies/onionHEN-shadowmountplus-plugin) · [onionHEN-dpiv2-plugin](https://github.com/OnionBuddies/onionHEN-dpiv2-plugin) · [libhijacker](https://github.com/astrelsky/libhijacker) · [NineS](https://github.com/buzzer-re/NineS) · [cJSON](https://github.com/DaveGamble/cJSON) · [7-Zip LZMA SDK](https://www.7-zip.org/sdk.html) · [miniz](https://github.com/richgel999/miniz) · [mbedTLS](https://github.com/Mbed-TLS/mbedtls)
